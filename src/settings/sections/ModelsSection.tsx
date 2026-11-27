@@ -1064,10 +1064,10 @@ function CostTrackerBlock() {
           <>
             <div className="grid grid-cols-3 gap-2">
               <div className="flex flex-col gap-0.5">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                <span className="text-[10.5px] text-muted-foreground">
                   Spent
                 </span>
-                <span className="text-sm font-medium tabular-nums">
+                <span className="text-lg font-semibold tabular-nums">
                   {formatUsd(totals.spentUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
@@ -1078,10 +1078,10 @@ function CostTrackerBlock() {
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                <span className="text-[10.5px] text-muted-foreground">
                   Saved (MemoChain)
                 </span>
-                <span className="text-sm font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                <span className="text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                   {formatUsd(totals.savedUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
@@ -1089,10 +1089,10 @@ function CostTrackerBlock() {
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                <span className="text-[10.5px] text-muted-foreground">
                   Net
                 </span>
-                <span className="text-sm font-medium tabular-nums">
+                <span className="text-lg font-semibold tabular-nums">
                   {formatUsd(totals.netUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
@@ -1103,7 +1103,7 @@ function CostTrackerBlock() {
 
             {perModel.length > 0 && (
               <div className="flex flex-col gap-1">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                <span className="text-[11px] text-muted-foreground">
                   By model
                 </span>
                 <div className="flex flex-col gap-0.5">
@@ -1116,7 +1116,10 @@ function CostTrackerBlock() {
                         className={cn("size-1.5 shrink-0 rounded-full", modelColor(m.modelId))}
                         aria-hidden="true"
                       />
-                      <span className="min-w-0 flex-1 truncate" title={`${m.modelId} · ${m.provider}`}>
+                      <span
+                        className="min-w-0 flex-1 truncate text-[11.5px] font-medium"
+                        title={`${m.modelId} · ${m.provider}`}
+                      >
                         {m.modelId}
                       </span>
                       <span className="shrink-0 tabular-nums text-muted-foreground">
@@ -1135,7 +1138,7 @@ function CostTrackerBlock() {
             {chartDays.length > 0 && (
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground">
                     {metric === "usd" ? "Spend per day" : "Tokens per day"} · stacked by model
                   </span>
                   <div className="flex items-center gap-1">
