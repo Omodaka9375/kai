@@ -237,3 +237,10 @@ export function formatUsd(v: number): string {
   if (Math.abs(v) < 0.01) return `$${v.toFixed(4)}`;
   return `$${v.toFixed(2)}`;
 }
+
+/** Compact token count: 340 / 12.3k / 4.56M — never "0.0k" for small runs. */
+export function formatTokens(v: number): string {
+  if (v < 1_000) return String(Math.round(v));
+  if (v < 1_000_000) return `${(v / 1_000).toFixed(1)}k`;
+  return `${(v / 1_000_000).toFixed(2)}M`;
+}

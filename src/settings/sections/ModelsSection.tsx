@@ -31,6 +31,7 @@ import { clearKey, getAllKeys, setKey } from "@/modules/ai/lib/keyring";
 import {
   aggregateUsage,
   clearUsageLedger,
+  formatTokens,
   formatUsd,
   readUsageLedger,
   type CostReport,
@@ -950,9 +951,27 @@ function MemoChainBlock() {
 // Gemini Omni Flash and xAI Grok Imagine. Other engines are available via
 // their official MCP servers in Settings → MCP.
 
+// Cost tracker chart constants (module scope: no per-render churn).
+type ChartDay = CostReport["perDay"][number];
+const RANGE_LABELS: Record<string, string> = { "7": "7d", "30": "30d", "180": "6mo", "365": "1y" };
+/** Fixed palette: top-6 models by spend get a color, the rest fold into "other". */
+const SEGMENT_COLORS = [
+  "bg-primary",
+  "bg-emerald-500",
+  "bg-sky-500",
+  "bg-amber-500",
+  "bg-violet-500",
+  "bg-rose-500",
+] as const;
+
 function CostTrackerBlock() {
   const [report, setReport] = useState<CostReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Chart state - MUST sit ABOVE the early returns below: hooks after a
+  // conditional return change the hook count when the async load lands
+  // ("Rendered more hooks than during the previous render").
+  const [rangeDays, setRangeDays] = useState<7 | 30 | 180 | 365>(30);
+  const [metric, setMetric] = useState<"usd" | "tokens">("usd");
 
   const load = () => {
     readUsageLedger(4000)
@@ -991,17 +1010,11 @@ function CostTrackerBlock() {
   const { totals, perModel, perDay } = report;
   const hasData = totals.requests > 0;
 
-  // Chart state: range (in days) + metric toggle (USD spend vs token count).
-  const [rangeDays, setRangeDays] = useState<7 | 30 | 180 | 365>(30);
-  const [metric, setMetric] = useState<"usd" | "tokens">("usd");
-
   // Range buckets oldest→newest; the range window is just a tail slice, but
   // for short ranges we also GROW the window with empty days at the head so
   // the chart shows the actual time span (a 30-day selector on a 2-day-old
   // ledger would otherwise render 2 lonely bars).
-  const RANGE_LABELS: Record<string, string> = { "7": "7d", "30": "30d", "180": "6mo", "365": "1y" };
   const realDays = perDay.slice(-rangeDays);
-  type ChartDay = CostReport["perDay"][number];
   const emptyDays: ChartDay[] = [];
   if (realDays.length > 0) {
     const first = new Date(realDays[0]!.day + "T00:00:00");
@@ -1017,16 +1030,6 @@ function CostTrackerBlock() {
   }
   const chartDays = [...emptyDays.reverse(), ...realDays];
 
-  // Stacked per-model bars: 6 fixed segment colors (palette from the model
-  // picker), models beyond 6th-by-spend lumped into "other".
-  const SEGMENT_COLORS = [
-    "bg-primary",
-    "bg-emerald-500",
-    "bg-sky-500",
-    "bg-amber-500",
-    "bg-violet-500",
-    "bg-rose-500",
-  ];
   const topModels = perModel.slice(0, 6).map((m) => m.modelId);
   const modelColor = (modelId: string) =>
     modelId === "other"
@@ -1039,7 +1042,7 @@ function CostTrackerBlock() {
       : b.tokens.input + b.tokens.output;
   const maxBar = Math.max(...chartDays.map(barValue), 0.0001);
   const fmtBar = (v: number) =>
-    metric === "usd" ? formatUsd(v) : `${(v / 1000).toFixed(1)}k tok`;
+    metric === "usd" ? formatUsd(v) : formatTokens(v);
 
   return (
     <div className="flex flex-col gap-3">
@@ -1109,12 +1112,16 @@ function CostTrackerBlock() {
                       key={m.modelId}
                       className="flex items-baseline justify-between gap-2 text-[11px]"
                     >
+                      <span
+                        className={cn("size-1.5 shrink-0 rounded-full", modelColor(m.modelId))}
+                        aria-hidden="true"
+                      />
                       <span className="min-w-0 flex-1 truncate" title={`${m.modelId} · ${m.provider}`}>
                         {m.modelId}
                       </span>
                       <span className="shrink-0 tabular-nums text-muted-foreground">
-                        {(m.tokens.input / 1000).toFixed(1)}k in ·{" "}
-                        {(m.tokens.output / 1000).toFixed(1)}k out
+                        {formatTokens(m.tokens.input)} in ·{" "}
+                        {formatTokens(m.tokens.output)} out
                       </span>
                       <span className="w-16 shrink-0 text-right tabular-nums">
                         {formatUsd(m.spentUsd)}
@@ -1136,6 +1143,7 @@ function CostTrackerBlock() {
                       <button
                         key={m}
                         type="button"
+                        aria-pressed={metric === m}
                         onClick={() => setMetric(m)}
                         className={cn(
                           "rounded-sm px-1.5 py-0.5 text-[10px] transition-colors",
@@ -1152,6 +1160,7 @@ function CostTrackerBlock() {
                       <button
                         key={r}
                         type="button"
+                        aria-pressed={rangeDays === r}
                         onClick={() => setRangeDays(r)}
                         className={cn(
                           "rounded-sm px-1.5 py-0.5 text-[10px] transition-colors",
@@ -1177,10 +1186,9 @@ function CostTrackerBlock() {
                         acc[s.modelId] = (acc[s.modelId] ?? 0) + s.usd;
                         return acc;
                       }, {});
-                    const order = ["other", ...[...topModels].slice(0, 5).reverse()];
-                    const segs = Object.entries(models).sort(
-                      (a, b) => order.indexOf(b[0]) - order.indexOf(a[0]),
-                    );
+                    // Ascending spend so the biggest segment renders at the
+                    // BASE of the stack (last child renders last = bottom-up).
+                    const segs = Object.entries(models).sort((a, b) => a[1] - b[1]);
                     const tip = `${d.day}: ${fmtBar(v)}${
                       segs.length > 1
                         ? "\n" + segs.map(([id, usd]) => `${id}: ${formatUsd(usd)}`).join("\n")
