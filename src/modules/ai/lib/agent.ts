@@ -27,7 +27,7 @@ import {
   type ProviderId,
   type ThinkingMode,
 } from "../config";
-import { isProxyManagedModel } from "../config";
+import { getModelPricing, isProxyManagedModel } from "../config";
 import { buildTools, type ToolContext } from "../tools/tools";
 import { repairEditToolCallInput } from "../tools/edit";
 import { primeXBearerPresence, xBearerKnownAbsent } from "../tools/social";
@@ -45,6 +45,7 @@ import {
   noteMemoChainCacheHitRatio,
   noteMemoChainSavings,
 } from "./memochain";
+import { appendUsageRows, buildUsageRow } from "./usageLedger";
 import {
   modelCanSee,
   swapImagePartsToText,
@@ -893,18 +894,38 @@ export async function runAgentStream(opts: RunAgentOptions) {
     memoMemoryBlock = sections?.summaryBlock ?? null;
     memoRecalledBlock = sections?.recalledBlock ?? null;
   }
+  // COST-TRACKER LEDGER (2026-11-27): per-run fold record + token usage
+  // accumulate across steps and flush as ONE ledger row in onFinish. The
+  // row's price snapshot is taken at append time - history stays immutable.
+  let ledgerFold: {
+    untrimmedInputTokens: number;
+    trimmedInputTokens: number;
+    recalledTokens: number;
+  } | null = null;
+  const ledgerUsage = {
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+  };
+
   // CUMULATIVE SAVINGS (2026-11-26 ask): the net tokens THIS request avoided
   // — (full history) − (what it actually sends: trimmed window + the memory
   // blocks the fold adds). Passthrough requests note 0 (nothing was skipped,
   // nothing was added); the counter only grows on genuinely avoided input.
   if (memoChain && memoSessionId) {
-    noteMemoChainSavings(
-      memoSessionId,
-      estimateHotWindowTokens(history) -
-        (estimateHotWindowTokens(historyForRun) +
-          (memoMemoryBlock ? estimateTokens(memoMemoryBlock) : 0) +
-          (memoRecalledBlock ? estimateTokens(memoRecalledBlock) : 0)),
-    );
+    const ledgerUntrimmed = estimateHotWindowTokens(history);
+    const ledgerTrimmed =
+      estimateHotWindowTokens(historyForRun) +
+      (memoMemoryBlock ? estimateTokens(memoMemoryBlock) : 0) +
+      (memoRecalledBlock ? estimateTokens(memoRecalledBlock) : 0);
+    noteMemoChainSavings(memoSessionId, ledgerUntrimmed - ledgerTrimmed);
+    // Cost-tracker fold record: the raw counterfactual for the ledger row.
+    ledgerFold = {
+      untrimmedInputTokens: ledgerUntrimmed,
+      trimmedInputTokens: ledgerTrimmed,
+      recalledTokens: 0,
+    };
   }
   const systemFinal = memoMemoryBlock
     ? `${systemWithNotices}\n\n${memoMemoryBlock}`
@@ -1209,10 +1230,14 @@ export async function runAgentStream(opts: RunAgentOptions) {
         );
         // Mid-run savings: the delta THIS step's request avoided (fresh tool
         // results folded back down before the request went out).
-        noteMemoChainSavings(
-          memoSessionId,
-          stepTokensBefore - estimateHotWindowTokens(messages),
-        );
+        const stepTokensAfter = estimateHotWindowTokens(messages);
+        noteMemoChainSavings(memoSessionId, stepTokensBefore - stepTokensAfter);
+        ledgerFold = {
+          untrimmedInputTokens:
+            (ledgerFold?.untrimmedInputTokens ?? 0) + stepTokensBefore,
+          trimmedInputTokens: (ledgerFold?.trimmedInputTokens ?? 0) + stepTokensAfter,
+          recalledTokens: 0,
+        };
       }
       // USER-MESSAGE IMAGE HANDOFF: vision model on a compat wire — splice
       // its queued screenshot into THIS request as a user message.
@@ -1347,6 +1372,11 @@ export async function runAgentStream(opts: RunAgentOptions) {
         const u = step.usage;
         const stepInput = u.inputTokens ?? 0;
         const stepCached = u.inputTokenDetails?.cacheReadTokens ?? 0;
+        // COST-TRACKER LEDGER: accumulate the run's real per-step usage.
+        ledgerUsage.inputTokens += stepInput;
+        ledgerUsage.cachedInputTokens += stepCached;
+        ledgerUsage.outputTokens += u.outputTokens ?? 0;
+        ledgerUsage.reasoningTokens += u.outputTokenDetails?.reasoningTokens ?? 0;
         // FEED THE PASSTHROUGH STREAK: the session's cache-hit ratio drives
         // the cache-aware passthrough above (mina parity).
         if (memoChain && memoSessionId && stepInput > 0) {
@@ -1382,6 +1412,28 @@ export async function runAgentStream(opts: RunAgentOptions) {
         hitStepCap: stepsSeen >= MAX_AGENT_STEPS,
         finishReason,
       });
+      // COST-TRACKER LEDGER: ONE content-free row per run with the price
+      // snapshot frozen NOW. Fire-and-forget; a failed append must never
+      // break the run. Rows with zero usage (aborted before any step
+      // reported) still land — request count is part of the story.
+      // LOCAL ENDPOINTS ARE OUT: a user-run OpenAI-compatible server
+      // (Ollama/LM Studio/vLLM) costs nothing per request; appending its
+      // runs would only inflate the "unpriced" count and the request total.
+      // The custom endpoint is the registry's unpriced placeholder, so the
+      // price-less check is exact (priced compat models, if ever added, stay
+      // in the tracker via their real MODEL_PRICING entry).
+      const localRun = provider === "openai-compatible" && getModelPricing(modelId) === null;
+      if (!localRun) {
+        appendUsageRows([
+          buildUsageRow({
+            sessionId: opts.toolContext.getSessionId() ?? "unknown",
+            modelId,
+            provider,
+            usage: ledgerUsage,
+            fold: ledgerFold,
+          }),
+        ]);
+      }
     },
   } as Parameters<typeof streamText>[0]);
 }

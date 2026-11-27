@@ -28,6 +28,13 @@ import {
   type VisionOverride,
 } from "@/modules/ai/config";
 import { clearKey, getAllKeys, setKey } from "@/modules/ai/lib/keyring";
+import {
+  aggregateUsage,
+  clearUsageLedger,
+  formatUsd,
+  readUsageLedger,
+  type CostReport,
+} from "@/modules/ai/lib/usageLedger";
 import { useOpenRouterModelsStore } from "@/modules/ai/store/openrouterModelsStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
@@ -130,6 +137,8 @@ export function ModelsSection() {
       />
 
       <MemoChainBlock />
+
+      <CostTrackerBlock />
 
       <FitCheckDialog
         open={fitOpen}
@@ -940,3 +949,190 @@ function MemoChainBlock() {
 // image generation/editing on Google, OpenAI, and xAI; video on Google
 // Gemini Omni Flash and xAI Grok Imagine. Other engines are available via
 // their official MCP servers in Settings → MCP.
+
+function CostTrackerBlock() {
+  const [report, setReport] = useState<CostReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => {
+    readUsageLedger(4000)
+      .then((rows) => setReport(aggregateUsage(rows)))
+      .catch((e) => setError(String(e)));
+  };
+
+  // Lazy + manual: the ledger can hold months of rows; re-reading on every
+  // Settings render would be waste. Reload when the section (re)mounts or
+  // after an explicit action (clear).
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (error) {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <Label>Cost tracker</Label>
+        <span className="text-[10.5px] text-muted-foreground">
+          Ledger unavailable: {error}
+        </span>
+      </div>
+    );
+  }
+
+  if (report === null) {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <Label>Cost tracker</Label>
+        <span className="text-[11px] text-muted-foreground">Reading ledger…</span>
+      </div>
+    );
+  }
+
+  const { totals, perModel, perDay } = report;
+  const hasData = totals.requests > 0;
+  const last14Days = perDay.slice(-14);
+  const maxDay = Math.max(...last14Days.map((d) => d.spentUsd), 0.0001);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <Label>Cost tracker</Label>
+        <span className="text-[10.5px] text-muted-foreground">
+          Every finished agent request appends a content-free ledger row with
+          the price snapshot taken at request time. Totals never change when
+          prices change — each request is priced at request time, not today&apos;s.
+        </span>
+      </div>
+      <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
+        {!hasData ? (
+          <span className="text-[11px] italic text-muted-foreground">
+            No usage recorded yet — send a chat message and the first request
+            will appear here.
+          </span>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  Spent
+                </span>
+                <span className="text-sm font-medium tabular-nums">
+                  {formatUsd(totals.spentUsd)}
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  {totals.requests} request{totals.requests === 1 ? "" : "s"}
+                  {totals.unpricedRequests > 0
+                    ? ` · ${totals.unpricedRequests} unpriced`
+                    : ""}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  Saved (MemoChain)
+                </span>
+                <span className="text-sm font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {formatUsd(totals.savedUsd)}
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  tokens the memory fold skipped
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  Net
+                </span>
+                <span className="text-sm font-medium tabular-nums">
+                  {formatUsd(totals.netUsd)}
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  spent minus savings
+                </span>
+              </div>
+            </div>
+
+            {perModel.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  By model
+                </span>
+                <div className="flex flex-col gap-0.5">
+                  {perModel.slice(0, 8).map((m) => (
+                    <div
+                      key={m.modelId}
+                      className="flex items-baseline justify-between gap-2 text-[11px]"
+                    >
+                      <span className="min-w-0 flex-1 truncate" title={`${m.modelId} · ${m.provider}`}>
+                        {m.modelId}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">
+                        {(m.tokens.input / 1000).toFixed(1)}k in ·{" "}
+                        {(m.tokens.output / 1000).toFixed(1)}k out
+                      </span>
+                      <span className="w-16 shrink-0 text-right tabular-nums">
+                        {formatUsd(m.spentUsd)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {last14Days.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                  Last {last14Days.length} day{last14Days.length === 1 ? "" : "s"}
+                </span>
+                <div className="flex items-end gap-1">
+                  {last14Days.map((d) => (
+                    <div
+                      key={d.day}
+                      className="flex-1"
+                      title={`${d.day}: ${formatUsd(d.spentUsd)}`}
+                    >
+                      <div
+                        className="w-full rounded-sm bg-primary/60"
+                        style={{
+                          height: `${Math.max(2, (d.spentUsd / maxDay) * 36)}px`,
+                        }}
+                      />
+                      <div className="mt-0.5 truncate text-center text-[8.5px] text-muted-foreground/70">
+                        {d.day.slice(5)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between">
+              <span className="text-[9.5px] text-muted-foreground/70">
+                ~/.kai/usage-ledger.jsonl · append-only
+              </span>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  clearUsageLedger();
+                  setReport({
+                    totals: {
+                      spentUsd: 0,
+                      savedUsd: 0,
+                      netUsd: 0,
+                      requests: 0,
+                      unpricedRequests: 0,
+                    },
+                    perModel: [],
+                    perDay: [],
+                  });
+                }}
+              >
+                Clear history
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,261 @@
+//! API usage ledger — append-only, GLOBAL record of every finished agent
+//! request's token usage and the price snapshot used to estimate its cost.
+//!
+//! Why: the Cost Tracker (Settings → Models) needs HISTORICAL spend that a
+//! price-table update cannot rewrite. `estimateCost` reads the live pricing
+//! table, so a tracker that recomputes from today's prices silently falsifies
+//! history every time a vendor changes rates (or we fix a stale entry). The
+//! ledger freezes the per-request price snapshot at write time; totals are
+//! sums of stored row costs, never recomputed.
+//!
+//! Format mirrors `session_journal.rs` (same lessons): one self-contained
+//! JSON object per line; a partial trailing line (crash mid-write) is skipped
+//! on read; the file is never rewritten in place — it rotates at 2 MB (the
+//! ledger is global and unbounded by session lifetime, so the cap is higher
+//! than the journal's). File: `~/.kai/usage-ledger.jsonl` (+ `.1` rotation).
+//!
+//! Content policy: rows are CONTENT-FREE by construction — ids, counts and
+//! prices only, no message text — but string values are scrubbed through the
+//! same credential-shape scanner the audit trail uses before serialization.
+
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use super::audit::{one_line, scrub};
+
+/// Rotate the ledger when it exceeds 2 MB. One row is ~300 bytes, so 2 MB is
+/// roughly 7k requests; the `.1` rotation keeps another 2 MB of history.
+const ROTATE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Hard cap on rows returned by one read (the UI aggregates; it never needs
+/// the full file in one shot).
+const READ_LIMIT: usize = 20_000;
+
+static LEDGER_LOCK: Mutex<()> = Mutex::new(());
+
+fn ledger_path() -> Result<PathBuf, String> {
+    // Test/DI override (same pattern as session_journal's KAI_JOURNAL_DIR).
+    if let Ok(p) = std::env::var("KAI_USAGE_LEDGER_PATH") {
+        if !p.trim().is_empty() {
+            return Ok(PathBuf::from(p));
+        }
+    }
+    let home = dirs::home_dir().ok_or_else(|| "no home directory".to_string())?;
+    Ok(home.join(".kai").join("usage-ledger.jsonl"))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Scrub every string VALUE in a row (keys are ours; values may carry model
+/// ids or session ids adjacent to paths). Newlines flatten so one row stays
+/// one line. Mirrors session_journal's scrub_event.
+fn scrub_value(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => {
+            *s = scrub(&one_line(s));
+        }
+        serde_json::Value::Array(items) => {
+            for it in items {
+                scrub_value(it);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (_k, val) in map.iter_mut() {
+                scrub_value(val);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Append a batch of usage rows. `rows_json` is a JSON array of row objects;
+/// each row's `ts` is stamped server-side when absent. Fire-and-forget: a
+/// failed append logs a warning and never propagates — the ledger must not
+/// break the run it observes.
+#[tauri::command]
+pub fn usage_ledger_append(rows_json: String) {
+    if let Err(e) = usage_ledger_append_inner(&rows_json) {
+        log::warn!("usage ledger append failed: {e}");
+    }
+}
+
+fn usage_ledger_append_inner(rows_json: &str) -> Result<(), String> {
+    let parsed: Vec<serde_json::Value> =
+        serde_json::from_str(rows_json).map_err(|e| format!("decode: {e}"))?;
+    if parsed.is_empty() {
+        return Ok(());
+    }
+    let path = ledger_path()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    }
+
+    let _guard = crate::modules::lock::mutex_lock(&LEDGER_LOCK);
+
+    rotate_if_needed(&path);
+
+    let ts = now_ms();
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("open {}: {e}", path.display()))?;
+    for mut row in parsed {
+        let obj = match row.as_object_mut() {
+            Some(o) => o,
+            None => continue, // skip non-object rows, never fail the batch
+        };
+        if !obj.contains_key("ts") {
+            obj.insert("ts".into(), serde_json::Value::from(ts));
+        }
+        for (_k, val) in obj.iter_mut() {
+            scrub_value(val);
+        }
+        let line = serde_json::to_string(&serde_json::Value::Object(obj.clone()))
+            .map_err(|e| format!("encode: {e}"))?;
+        writeln!(f, "{line}").map_err(|e| format!("append: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Rotate `<file>` → `<file>.1` when over the cap (best-effort).
+fn rotate_if_needed(path: &std::path::Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() < ROTATE_BYTES {
+        return;
+    }
+    let rotated = {
+        let mut p = path.as_os_str().to_os_string();
+        p.push(".1");
+        PathBuf::from(p)
+    };
+    let _ = std::fs::remove_file(&rotated);
+    let _ = std::fs::rename(path, &rotated);
+}
+
+/// Read ledger rows, NEWEST first (capped at READ_LIMIT). Corrupt lines are
+/// skipped, not fatal. Folds the `.1` rotation in (oldest first there, then
+/// the live file, then reverse — so the newest live row comes first).
+#[tauri::command]
+pub fn usage_ledger_read(limit: Option<u32>) -> Result<Vec<serde_json::Value>, String> {
+    let limit = limit.unwrap_or(2000).clamp(1, READ_LIMIT as u32) as usize;
+    let path = ledger_path()?;
+    let rotated = {
+        let mut p = path.as_os_str().to_os_string();
+        p.push(".1");
+        PathBuf::from(p)
+    };
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    for candidate in [&rotated, &path] {
+        let Ok(f) = File::open(candidate) else {
+            continue;
+        };
+        for line in BufReader::new(f).lines() {
+            let Ok(line) = line else { continue };
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Ok(row) = serde_json::from_str::<serde_json::Value>(&line) {
+                rows.push(row);
+            }
+        }
+    }
+    rows.reverse(); // file order is oldest→newest; UI wants newest first
+    rows.truncate(limit);
+    Ok(rows)
+}
+
+/// Wipe the ledger (Settings "clear" button).
+#[tauri::command]
+pub fn usage_ledger_clear() {
+    let Ok(path) = ledger_path() else {
+        return;
+    };
+    let _ = std::fs::remove_file(&path);
+    let mut r = path.as_os_str().to_os_string();
+    r.push(".1");
+    let _ = std::fs::remove_file(PathBuf::from(r));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn temp_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "kai-usage-ledger-{tag}-{}.jsonl",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn rows_roundtrip_newest_first_with_server_ts() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let p = temp_path("rt");
+        let _ = std::fs::remove_file(&p);
+        std::env::set_var("KAI_USAGE_LEDGER_PATH", &p);
+        usage_ledger_append(
+            serde_json::to_string(&vec![
+                serde_json::json!({"kind": "usage", "sessionId": "s-1", "modelId": "m-a"}),
+                serde_json::json!({"kind": "usage", "sessionId": "s-1", "modelId": "m-b"}),
+            ])
+            .unwrap(),
+        );
+        let rows = usage_ledger_read(Some(10)).unwrap();
+        assert_eq!(rows.len(), 2);
+        // newest first
+        assert_eq!(rows[0]["modelId"], "m-b");
+        assert_eq!(rows[1]["modelId"], "m-a");
+        assert!(rows[0]["ts"].is_number());
+        std::env::remove_var("KAI_USAGE_LEDGER_PATH");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn client_ts_is_preserved_not_overwritten() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let p = temp_path("ts");
+        let _ = std::fs::remove_file(&p);
+        std::env::set_var("KAI_USAGE_LEDGER_PATH", &p);
+        usage_ledger_append(
+            serde_json::to_string(&vec![
+                serde_json::json!({"ts": 123, "modelId": "m-a"}),
+                serde_json::json!({"modelId": "m-b"}), // no ts → server-stamped
+            ])
+            .unwrap(),
+        );
+        let rows = usage_ledger_read(Some(10)).unwrap();
+        assert_eq!(rows[1]["ts"], 123);
+        assert!(rows[0]["ts"].as_i64().unwrap() > 123);
+        std::env::remove_var("KAI_USAGE_LEDGER_PATH");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn clear_removes_ledger() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let p = temp_path("clear");
+        let _ = std::fs::remove_file(&p);
+        std::env::set_var("KAI_USAGE_LEDGER_PATH", &p);
+        usage_ledger_append(serde_json::to_string(&vec![
+            serde_json::json!({"modelId": "m-a"}),
+        ])
+        .unwrap());
+        usage_ledger_clear();
+        let rows = usage_ledger_read(Some(10)).unwrap();
+        assert!(rows.is_empty());
+        std::env::remove_var("KAI_USAGE_LEDGER_PATH");
+        let _ = std::fs::remove_file(&p);
+    }
+}

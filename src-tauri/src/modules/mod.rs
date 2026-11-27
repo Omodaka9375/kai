@@ -23,5 +23,6 @@ pub mod telegram;
 pub mod tray;
 pub mod voice;
 pub mod updater;
+pub mod usage_ledger;
 pub mod vault;
 pub mod workspace;

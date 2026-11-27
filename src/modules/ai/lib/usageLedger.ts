@@ -1,0 +1,221 @@
+/**
+ * API usage ledger client + Cost Tracker aggregation.
+ *
+ * Rows are appended once per finished agent run (agent.ts onFinish) with the
+ * PRICE SNAPSHOT taken at request time; totals below are sums of stored row
+ * costs and NEVER recomputed from today's MODEL_PRICING — that is the whole
+ * point (a price-table update must not rewrite history).
+ *
+ * Rust side: `usage_ledger.rs` (~/.kai/usage-ledger.jsonl, append-only,
+ * rotated, scrubbed). Fire-and-forget by design: a failed append must never
+ * break the run it observes.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { estimateCost, getModelPricing, type ModelPricing } from "../config";
+
+export const USAGE_LEDGER_SCHEMA_VERSION = 1;
+
+export type UsageLedgerRow = {
+  schemaVersion: number;
+  kind: "usage";
+  ts: number; // server-stamped when the row lands on disk
+  sessionId: string;
+  modelId: string;
+  provider: string;
+  usage: {
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+  };
+  /** $/1M price snapshot frozen at request time; null when unknown. */
+  price: { input: number; output: number; cacheRead: number | null } | null;
+  /** Cost of THIS request computed with the snapshot price. */
+  costUsd: number | null;
+  /** MemoChain fold delta for the run; zeros when no fold ran. */
+  fold: {
+    untrimmedInputTokens: number;
+    trimmedInputTokens: number;
+    recalledTokens: number;
+    /** (untrimmed − trimmed − recalled) × inputPrice; 0 when no fold. */
+    savedUsd: number;
+    savedTokens: number;
+  };
+};
+
+/** Build a ledger row. Pure so the oracle test can drive it directly. */
+export function buildUsageRow(input: {
+  sessionId: string;
+  modelId: string;
+  provider: string;
+  usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number; reasoningTokens: number };
+  fold: { untrimmedInputTokens: number; trimmedInputTokens: number; recalledTokens: number } | null;
+}): UsageLedgerRow {
+  const usage = input.usage;
+  const price: ModelPricing | null = getModelPricing(input.modelId);
+  // Cost frozen NOW, with NOW's price — historical rows are immutable.
+  const costUsd = estimateCost(input.modelId, {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cachedInputTokens: usage.cachedInputTokens,
+  });
+  // Savings counterfactual: tokens the fold removed from the request window,
+  // minus the tokens the memory blocks ADD back. Priced at the same snapshot.
+  const fold = input.fold;
+  const savedTokens =
+    fold === null
+      ? 0
+      : Math.max(
+          0,
+          fold.untrimmedInputTokens - fold.trimmedInputTokens - fold.recalledTokens,
+        );
+  const savedUsd =
+    fold === null || price === null
+      ? 0
+      : (savedTokens * price.input) / 1_000_000;
+  return {
+    schemaVersion: USAGE_LEDGER_SCHEMA_VERSION,
+    kind: "usage",
+    ts: 0, // server-stamped
+    sessionId: input.sessionId,
+    modelId: input.modelId,
+    provider: input.provider,
+    usage,
+    price: price
+      ? { input: price.input, output: price.output, cacheRead: price.cacheRead ?? null }
+      : null,
+    costUsd,
+    fold: {
+      untrimmedInputTokens: fold?.untrimmedInputTokens ?? 0,
+      trimmedInputTokens: fold?.trimmedInputTokens ?? 0,
+      recalledTokens: fold?.recalledTokens ?? 0,
+      savedUsd: fold === null ? 0 : savedUsd,
+      savedTokens: fold === null ? 0 : savedTokens,
+    },
+  };
+}
+
+/** Fire-and-forget append; never throws on the run path. */
+export function appendUsageRows(rows: UsageLedgerRow[]): void {
+  if (rows.length === 0) return;
+  void invoke("usage_ledger_append", { rowsJson: JSON.stringify(rows) }).catch(
+    (e) => {
+      console.debug("[kai] usage ledger append failed:", e);
+    },
+  );
+}
+
+export async function readUsageLedger(limit?: number): Promise<UsageLedgerRow[]> {
+  const raw = await invoke<Record<string, unknown>[]>("usage_ledger_read", {
+    limit: limit ?? 2000,
+  });
+  // Tolerate unknown/missing fields from future schema versions.
+  return raw.filter((r): r is UsageLedgerRow => r && typeof r === "object");
+}
+
+export function clearUsageLedger(): void {
+  void invoke("usage_ledger_clear").catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Aggregation
+// ---------------------------------------------------------------------------
+
+export type CostTotals = {
+  spentUsd: number;
+  savedUsd: number;
+  netUsd: number;
+  requests: number;
+  unpricedRequests: number;
+};
+
+export type ModelBreakdown = {
+  modelId: string;
+  provider: string;
+  spentUsd: number;
+  savedUsd: number;
+  requests: number;
+  tokens: { input: number; output: number; cached: number };
+};
+
+export type DayBucket = { day: string; spentUsd: number };
+
+export type CostReport = {
+  totals: CostTotals;
+  perModel: ModelBreakdown[];
+  perDay: DayBucket[]; // oldest → newest
+};
+
+/** Normalize a row's ts into a local YYYY-MM-DD day key. */
+export function dayKey(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Pure aggregation over rows — the store just caches this. */
+/** Pure aggregation over rows — the store just caches this. Local-endpoint
+ * rows (user-run OpenAI-compatible servers) are NOT API spend and are
+ * excluded entirely, including rows already on disk from before the append
+ * gate existed. */
+export function isLocalEndpointRow(
+  r: Pick<UsageLedgerRow, "modelId" | "provider" | "price">,
+): boolean {
+  // The custom endpoint (openai-compatible-custom) is the registry's
+  // placeholder for user-run endpoints — LM Studio, Ollama, vLLM, LAN boxes.
+  // It is permanently unpriced; a null price on that provider marks the row
+  // as local. Pairing provider AND null price keeps a future priced remote
+  // compat endpoint (if one is ever added) in the tracker.
+  return r.provider === "openai-compatible" && r.price === null;
+}
+
+export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
+  const apiRows = rows.filter((r) => !isLocalEndpointRow(r));
+  const totals: CostTotals = {
+    spentUsd: 0,
+    savedUsd: 0,
+    netUsd: 0,
+    requests: apiRows.length,
+    unpricedRequests: 0,
+  };
+  const byModel = new Map<string, ModelBreakdown>();
+  const byDay = new Map<string, number>();
+  for (const r of apiRows) {
+    const cost = r.costUsd ?? 0;
+    if (r.costUsd === null) totals.unpricedRequests += 1;
+    totals.spentUsd += cost;
+    totals.savedUsd += r.fold?.savedUsd ?? 0;
+    const m =
+      byModel.get(r.modelId) ??
+      ({
+        modelId: r.modelId,
+        provider: r.provider,
+        spentUsd: 0,
+        savedUsd: 0,
+        requests: 0,
+        tokens: { input: 0, output: 0, cached: 0 },
+      } satisfies ModelBreakdown);
+    m.spentUsd += cost;
+    m.savedUsd += r.fold?.savedUsd ?? 0;
+    m.requests += 1;
+    m.tokens.input += r.usage.inputTokens;
+    m.tokens.output += r.usage.outputTokens;
+    m.tokens.cached += r.usage.cachedInputTokens;
+    byModel.set(r.modelId, m);
+    const key = dayKey(r.ts);
+    byDay.set(key, (byDay.get(key) ?? 0) + cost);
+  }
+  totals.netUsd = totals.spentUsd - totals.savedUsd;
+  const perDay = [...byDay.entries()]
+    .map(([day, spentUsd]) => ({ day, spentUsd }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+  const perModel = [...byModel.values()].sort((a, b) => b.spentUsd - a.spentUsd);
+  return { totals, perModel, perDay };
+}
+
+export function formatUsd(v: number): string {
+  if (v === 0) return "$0.00";
+  if (Math.abs(v) < 0.01) return `$${v.toFixed(4)}`;
+  return `$${v.toFixed(2)}`;
+}
