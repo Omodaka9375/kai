@@ -246,6 +246,33 @@ export const MODELS = [
 
   // ── Google ────────────────────────────────────────────────────────────────
   {
+    id: "gemini-4-neon",
+    provider: "google",
+    label: "Gemini 4 Neon",
+    hint: "Latest",
+    description: "Frontier-level reasoning at Neon cost - balances depth and efficiency for complex agentic work.",
+    capabilities: { intelligence: 5, speed: 4, cost: 3 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "gemini-4-carbon",
+    provider: "google",
+    label: "Gemini 4 Carbon",
+    hint: "Flagship",
+    description: "Hardest, long-horizon projects - deep reasoning for complex verification.",
+    capabilities: { intelligence: 5, speed: 3, cost: 2 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "gemini-4-hydrogen",
+    provider: "google",
+    label: "Gemini 4 Hydrogen",
+    hint: "Fast",
+    description: "Fast everyday execution - the only Gemini 4 on the free API tier.",
+    capabilities: { intelligence: 4, speed: 5, cost: 5 },
+    tags: ["vision", "tools", "coding"],
+  },
+  {
     id: "gemini-3.6-flash",
     provider: "google",
     label: "Gemini 3.6 Flash",
@@ -773,6 +800,12 @@ export const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   "claude-haiku-4-5": 200_000,
   "claude-opus-4-6": 1_000_000,
   "gemini-3.6-flash": 1_000_000,
+  "gemini-4-neon": 1_048_576,
+  "gemini-4-carbon": 1_048_576,
+  "gemini-4-hydrogen": 1_048_576,
+  "google/gemini-4-neon": 1_048_576,
+  "google/gemini-4-carbon": 1_048_576,
+  "google/gemini-4-hydrogen": 1_048_576,
   "gemini-3.1-pro": 1_000_000,
   "gemini-3.5-flash": 1_000_000,
   "gemini-2.5-pro": 1_000_000,
@@ -909,6 +942,12 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3 },
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1 },
   "gemini-3.6-flash": { input: 0.75, output: 3.75, cacheRead: 0.075 },
+  // Gemini 4 pricing checked 2026-11-27: Carbon introductory $2/$10 through
+  // 2026-11-30, then $4/$20; Neon $3/$15 stable; Hydrogen $1.50/$7.50 stable
+  // (only Gemini 4 on the free tier).
+  "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.3 },
+  "gemini-4-carbon": { input: 2, output: 10, cacheRead: 0.2 },
+  "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.15 },
   "gemini-3.1-pro": { input: 2, output: 12, cacheRead: 0.2 },
   "gemini-3.5-flash": { input: 1.5, output: 9, cacheRead: 0.15 },
   "gemini-2.5-pro": { input: 1.25, output: 10, cacheRead: 0.125 },
