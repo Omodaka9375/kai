@@ -172,7 +172,7 @@ describe("MemoChain savings arithmetic", () => {
     expect(row.fold.savedUsd).toBe(0);
   });
 
-  it("aggregation sums per model, per day, and nets savings", () => {
+  it("aggregation sums per model, per day, and nets savings; a row without ts buckets to epoch day, never crashes", () => {
     const rows: UsageLedgerRow[] = fixtureRuns.map((r, i) => {
       const row = buildUsageRow({
         sessionId: r.sessionId,
@@ -181,7 +181,8 @@ describe("MemoChain savings arithmetic", () => {
         usage: r.usage,
         fold: r.fold as never,
       });
-      row.ts = i === 0 ? Date.UTC(2026, 10, 26) : Date.UTC(2026, 10, 27);
+      // ts is server-stamped; simulate a stamped read for the day bucketing.
+      if (i === 1) row.ts = Date.UTC(2026, 10, 27);
       return row;
     });
     const report = aggregateUsage(rows);
@@ -192,7 +193,7 @@ describe("MemoChain savings arithmetic", () => {
     expect(report.perModel).toHaveLength(1);
     expect(report.perModel[0]!.requests).toBe(2);
     expect(report.perModel[0]!.tokens.input).toBe(320_000);
-    expect(report.perDay.map((d) => d.day)).toEqual(["2026-11-26", "2026-11-27"]);
+    expect(report.perDay.map((d) => d.day)).toEqual(["1970-01-01", "2026-11-27"]);
     expect(report.perDay[0]!.spentUsd).toBeCloseTo(rows[0]!.costUsd!, 10);
   });
 });

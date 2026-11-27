@@ -112,7 +112,15 @@ fn usage_ledger_append_inner(rows_json: &str) -> Result<(), String> {
             Some(o) => o,
             None => continue, // skip non-object rows, never fail the batch
         };
-        if !obj.contains_key("ts") {
+        // Stamp when absent OR non-positive: the TS builder deliberately omits
+        // `ts`, but a legacy/buggy client that sent `0` must still get a real
+        // server stamp (a 0 buckets every request into "1970" in the UI).
+        let needs_stamp = obj
+            .get("ts")
+            .and_then(|v| v.as_i64())
+            .map(|t| t <= 0)
+            .unwrap_or(true);
+        if needs_stamp {
             obj.insert("ts".into(), serde_json::Value::from(ts));
         }
         for (_k, val) in obj.iter_mut() {
@@ -223,21 +231,26 @@ mod tests {
     }
 
     #[test]
-    fn client_ts_is_preserved_not_overwritten() {
+    fn positive_client_ts_is_preserved_zero_is_replaced() {
         let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
         let p = temp_path("ts");
         let _ = std::fs::remove_file(&p);
         std::env::set_var("KAI_USAGE_LEDGER_PATH", &p);
         usage_ledger_append(
             serde_json::to_string(&vec![
-                serde_json::json!({"ts": 123, "modelId": "m-a"}),
-                serde_json::json!({"modelId": "m-b"}), // no ts → server-stamped
+                serde_json::json!({"ts": 123, "modelId": "m-a"}), // real client ts → kept
+                serde_json::json!({"modelId": "m-b"}),            // absent → server-stamped
+                serde_json::json!({"ts": 0, "modelId": "m-c"}),   // legacy bug value → replaced
             ])
             .unwrap(),
         );
         let rows = usage_ledger_read(Some(10)).unwrap();
-        assert_eq!(rows[1]["ts"], 123);
+        assert_eq!(rows.len(), 3); // newest first: m-c, m-b, m-a
+        assert_eq!(rows[2]["ts"], 123); // preserved
+        // m-b and m-c both get the server stamp (> any plausible client 0/absent)
+        assert!(rows[1]["ts"].as_i64().unwrap() > 123);
         assert!(rows[0]["ts"].as_i64().unwrap() > 123);
+        assert_ne!(rows[0]["ts"], 0);
         std::env::remove_var("KAI_USAGE_LEDGER_PATH");
         let _ = std::fs::remove_file(&p);
     }

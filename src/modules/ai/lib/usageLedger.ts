@@ -19,7 +19,11 @@ export const USAGE_LEDGER_SCHEMA_VERSION = 1;
 export type UsageLedgerRow = {
   schemaVersion: number;
   kind: "usage";
-  ts: number; // server-stamped when the row lands on disk
+  /** Server-stamped by the Rust ledger when the row lands on disk. Absent
+   *  from rows built in-process (buildUsageRow) so the stamp is authoritative
+   *  — a client-side 0 would bucket every request into 1970 in the per-day
+   *  chart. */
+  ts?: number;
   sessionId: string;
   modelId: string;
   provider: string;
@@ -77,7 +81,7 @@ export function buildUsageRow(input: {
   return {
     schemaVersion: USAGE_LEDGER_SCHEMA_VERSION,
     kind: "usage",
-    ts: 0, // server-stamped
+    // ts intentionally absent — the Rust append stamps it (see row type).
     sessionId: input.sessionId,
     modelId: input.modelId,
     provider: input.provider,
@@ -203,7 +207,7 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
     m.tokens.output += r.usage.outputTokens;
     m.tokens.cached += r.usage.cachedInputTokens;
     byModel.set(r.modelId, m);
-    const key = dayKey(r.ts);
+    const key = dayKey(r.ts ?? 0);
     byDay.set(key, (byDay.get(key) ?? 0) + cost);
   }
   totals.netUsd = totals.spentUsd - totals.savedUsd;
