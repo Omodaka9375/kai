@@ -990,8 +990,56 @@ function CostTrackerBlock() {
 
   const { totals, perModel, perDay } = report;
   const hasData = totals.requests > 0;
-  const last14Days = perDay.slice(-14);
-  const maxDay = Math.max(...last14Days.map((d) => d.spentUsd), 0.0001);
+
+  // Chart state: range (in days) + metric toggle (USD spend vs token count).
+  const [rangeDays, setRangeDays] = useState<7 | 30 | 180 | 365>(30);
+  const [metric, setMetric] = useState<"usd" | "tokens">("usd");
+
+  // Range buckets oldest→newest; the range window is just a tail slice, but
+  // for short ranges we also GROW the window with empty days at the head so
+  // the chart shows the actual time span (a 30-day selector on a 2-day-old
+  // ledger would otherwise render 2 lonely bars).
+  const RANGE_LABELS: Record<string, string> = { "7": "7d", "30": "30d", "180": "6mo", "365": "1y" };
+  const realDays = perDay.slice(-rangeDays);
+  type ChartDay = CostReport["perDay"][number];
+  const emptyDays: ChartDay[] = [];
+  if (realDays.length > 0) {
+    const first = new Date(realDays[0]!.day + "T00:00:00");
+    for (
+      let d = new Date(first);
+      realDays.length + emptyDays.length < rangeDays;
+      d.setDate(d.getDate() - 1)
+    ) {
+      const dayStr = d.toLocaleDateString("sv-SE"); // YYYY-MM-DD
+      emptyDays.push({ day: dayStr, spentUsd: 0, tokens: { input: 0, output: 0 }, byModel: {} });
+      if (emptyDays.length > 400) break; // safety
+    }
+  }
+  const chartDays = [...emptyDays.reverse(), ...realDays];
+
+  // Stacked per-model bars: 6 fixed segment colors (palette from the model
+  // picker), models beyond 6th-by-spend lumped into "other".
+  const SEGMENT_COLORS = [
+    "bg-primary",
+    "bg-emerald-500",
+    "bg-sky-500",
+    "bg-amber-500",
+    "bg-violet-500",
+    "bg-rose-500",
+  ];
+  const topModels = perModel.slice(0, 6).map((m) => m.modelId);
+  const modelColor = (modelId: string) =>
+    modelId === "other"
+      ? "bg-muted-foreground/40"
+      : SEGMENT_COLORS[topModels.indexOf(modelId) === -1 ? 5 : topModels.indexOf(modelId)];
+
+  const barValue = (b: (typeof chartDays)[number]) =>
+    metric === "usd"
+      ? b.spentUsd
+      : b.tokens.input + b.tokens.output;
+  const maxBar = Math.max(...chartDays.map(barValue), 0.0001);
+  const fmtBar = (v: number) =>
+    metric === "usd" ? formatUsd(v) : `${(v / 1000).toFixed(1)}k tok`;
 
   return (
     <div className="flex flex-col gap-3">
@@ -1077,33 +1125,111 @@ function CostTrackerBlock() {
               </div>
             )}
 
-            {last14Days.length > 0 && (
+            {chartDays.length > 0 && (
               <div className="flex flex-col gap-1">
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  Last {last14Days.length} day{last14Days.length === 1 ? "" : "s"}
-                </span>
-                <div className="flex items-end gap-1">
-                  {last14Days.map((d) => (
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    {metric === "usd" ? "Spend per day" : "Tokens per day"} · stacked by model
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {(["usd", "tokens"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setMetric(m)}
+                        className={cn(
+                          "rounded-sm px-1.5 py-0.5 text-[10px] transition-colors",
+                          metric === m
+                            ? "bg-accent font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-accent/50",
+                        )}
+                      >
+                        {m === "usd" ? "USD" : "Tokens"}
+                      </button>
+                    ))}
+                    <span className="mx-0.5 w-px bg-border" />
+                    {([7, 30, 180, 365] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setRangeDays(r)}
+                        className={cn(
+                          "rounded-sm px-1.5 py-0.5 text-[10px] transition-colors",
+                          rangeDays === r
+                            ? "bg-accent font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-accent/50",
+                        )}
+                      >
+                        {RANGE_LABELS[String(r)]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-end gap-px" style={{ height: "44px" }}>
+                  {chartDays.map((d) => {
+                    const v = barValue(d);
+                    const models = Object.entries(d.byModel)
+                      .map(([modelId, usd]) => ({
+                        modelId: topModels.includes(modelId) ? modelId : "other",
+                        usd,
+                      }))
+                      .reduce<Record<string, number>>((acc, s) => {
+                        acc[s.modelId] = (acc[s.modelId] ?? 0) + s.usd;
+                        return acc;
+                      }, {});
+                    const order = ["other", ...[...topModels].slice(0, 5).reverse()];
+                    const segs = Object.entries(models).sort(
+                      (a, b) => order.indexOf(b[0]) - order.indexOf(a[0]),
+                    );
+                    const tip = `${d.day}: ${fmtBar(v)}${
+                      segs.length > 1
+                        ? "\n" + segs.map(([id, usd]) => `${id}: ${formatUsd(usd)}`).join("\n")
+                        : ""
+                    }`;
+                    const hasValue = v > 0;
+                    return (
+                      <div
+                        key={d.day}
+                        className="flex flex-1 flex-col justify-end"
+                        title={tip}
+                      >
+                        {hasValue ? (
+                          <div className="flex flex-col">
+                            {segs.map(([id, usd]) => (
+                              <div
+                                key={id}
+                                className={cn("w-full", modelColor(id))}
+                                style={{
+                                  height: `${Math.max(
+                                    1,
+                                    Math.round((usd / maxBar) * 40),
+                                  )}px`,
+                                }}
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <div
+                            className="w-full rounded-sm bg-muted-foreground/20"
+                            style={{ height: "2px" }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-px">
+                  {chartDays.map((d, i) => (
                     <div
                       key={d.day}
-                      className="flex-1"
-                      title={`${d.day}: ${formatUsd(d.spentUsd)}`}
+                      className="flex-1 truncate text-center text-[8px] text-muted-foreground/70"
                     >
-                      <div
-                        className="w-full rounded-sm bg-primary/60"
-                        style={{
-                          height: `${Math.max(2, (d.spentUsd / maxDay) * 36)}px`,
-                        }}
-                      />
-                      <div className="mt-0.5 truncate text-center text-[8.5px] text-muted-foreground/70">
-                        {d.day.slice(5)}
-                      </div>
+                      {i === 0 || i === chartDays.length - 1 ? d.day.slice(5) : ""}
                     </div>
                   ))}
                 </div>
               </div>
             )}
-
             <div className="flex items-center justify-between">
               <span className="text-[9.5px] text-muted-foreground/70">
                 ~/.kai/usage-ledger.jsonl · append-only

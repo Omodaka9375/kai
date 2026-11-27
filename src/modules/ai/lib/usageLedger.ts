@@ -143,7 +143,14 @@ export type ModelBreakdown = {
   tokens: { input: number; output: number; cached: number };
 };
 
-export type DayBucket = { day: string; spentUsd: number };
+export type DayBucket = {
+  day: string;
+  spentUsd: number;
+  /** input + output tokens billed that day (cached input counts as input). */
+  tokens: { input: number; output: number };
+  /** Per-model spend for the day — the stacked-bar segments. */
+  byModel: Record<string, number>;
+};
 
 export type CostReport = {
   totals: CostTotals;
@@ -158,7 +165,6 @@ export function dayKey(ts: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-/** Pure aggregation over rows — the store just caches this. */
 /** Pure aggregation over rows — the store just caches this. Local-endpoint
  * rows (user-run OpenAI-compatible servers) are NOT API spend and are
  * excluded entirely, including rows already on disk from before the append
@@ -184,7 +190,7 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
     unpricedRequests: 0,
   };
   const byModel = new Map<string, ModelBreakdown>();
-  const byDay = new Map<string, number>();
+  const byDay = new Map<string, DayBucket>();
   for (const r of apiRows) {
     const cost = r.costUsd ?? 0;
     if (r.costUsd === null) totals.unpricedRequests += 1;
@@ -208,12 +214,20 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
     m.tokens.cached += r.usage.cachedInputTokens;
     byModel.set(r.modelId, m);
     const key = dayKey(r.ts ?? 0);
-    byDay.set(key, (byDay.get(key) ?? 0) + cost);
+    const bucket = byDay.get(key) ?? {
+      day: key,
+      spentUsd: 0,
+      tokens: { input: 0, output: 0 },
+      byModel: {} as Record<string, number>,
+    };
+    bucket.spentUsd += cost;
+    bucket.tokens.input += r.usage.inputTokens;
+    bucket.tokens.output += r.usage.outputTokens;
+    bucket.byModel[r.modelId] = (bucket.byModel[r.modelId] ?? 0) + cost;
+    byDay.set(key, bucket);
   }
   totals.netUsd = totals.spentUsd - totals.savedUsd;
-  const perDay = [...byDay.entries()]
-    .map(([day, spentUsd]) => ({ day, spentUsd }))
-    .sort((a, b) => a.day.localeCompare(b.day));
+  const perDay = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
   const perModel = [...byModel.values()].sort((a, b) => b.spentUsd - a.spentUsd);
   return { totals, perModel, perDay };
 }
