@@ -916,9 +916,14 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   "grok-4.20-reasoning": { input: 1.25, output: 2.5, cacheRead: 0.2 },
   "grok-4.20-non-reasoning": { input: 1.25, output: 2.5, cacheRead: 0.2 },
   "grok-4-fast-reasoning": { input: 0.2, output: 0.5 },
-  "deepseek-v4-pro": { input: 0.786, output: 1.571, cacheRead: 0.2 },
-  "deepseek-v4-flash": { input: 0.09, output: 0.18, cacheRead: 0.018 },
-  "deepseek-reasoner": { input: 0.571, output: 2.286 },
+  // DeepSeek bills peak/off-peak (off-peak = half). Off-peak listed here;
+  // peak is 2x. Legacy deepseek-v4-flash is served by V4.1-Flash at the Flash
+  // price (docs.deepseek.com, checked 2026-11-27).
+  "deepseek-v4-pro": { input: 0.66, output: 1.98, cacheRead: 0.022 },
+  "deepseek-v4-flash": { input: 0.15, output: 0.6, cacheRead: 0.003 },
+  // R1/reasoner: last official DeepSeek listing (no longer on the pricing
+  // page; OpenRouter's r1-0528 mirrors it).
+  "deepseek-reasoner": { input: 0.55, output: 2.19, cacheRead: 0.14 },
   // Cerebras developer tier (cerebras.ai/pricing, checked 2026-11-15).
   "gpt-oss-120b": { input: 0.35, output: 0.75 },
   "z-ai/glm-5.2": { input: 0.62, output: 2.42, cacheRead: 0.14 },
