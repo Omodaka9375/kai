@@ -37,6 +37,7 @@ import {
   injectRecalledBeforeLastUser,
   memoChainCacheHitRatio,
   memoChainCachePassthrough,
+  memoChainExtractFactsAsync,
   memoChainFactSheet,
   memoChainFoldPrefix,
   memoChainMemorySections,
@@ -44,6 +45,7 @@ import {
   noteHotWindowTokens,
   noteMemoChainCacheHitRatio,
   noteMemoChainSavings,
+  suggestCheapFoldModelId,
 } from "./memochain";
 import { appendUsageRows, buildUsageRow } from "./usageLedger";
 import {
@@ -806,6 +808,21 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // handler its turn to fold the overflowing prefix FIRST.
   const memoChain = isProxyManagedModel(modelId);
   const memoSessionId = opts.sessionId ?? null;
+  // Cheap fold-model routing (MemoChain v0.2.0 Phase D): lazily build a
+  // fast/cheap non-reasoning model on the SAME cloud provider for background
+  // fact extraction (e.g. Opus/Sonnet -> Haiku, GPT-5 -> mini, Gemini Pro ->
+  // Flash). Null for local endpoints or already-cheap models; extraction
+  // falls back transparently to the active model if the fast model errors.
+  let cheapFoldModelPromise: Promise<LanguageModel | null> | null = null;
+  const resolveCheapFoldModel = (): Promise<LanguageModel | null> => {
+    if (!cheapFoldModelPromise) {
+      const cheapId = suggestCheapFoldModelId(provider, modelId);
+      cheapFoldModelPromise = cheapId
+        ? buildLanguageModel(provider, opts.keys, cheapId).catch(() => null)
+        : Promise.resolve(null);
+    }
+    return cheapFoldModelPromise;
+  };
   // MODEL-BOUND HOT WINDOW: starts as the full history; a successful fold
   // REPLACES it with the trimmed remainder (the capsule owns the folded
   // prefix now). The persisted Chat history is untouched - the trim is
@@ -837,9 +854,14 @@ export async function runAgentStream(opts: RunAgentOptions) {
         // messages were folded into the capsule (stripping already-folded
         // turns on later turns is silent).
         opts.onCompact?.({ droppedCount: folded.foldedMessages, kind: "memo-fold" });
-        // FACT SHEET: await BEFORE reading memoChainMemorySections below so
-        // the fold turn sees its own fact sheet and never races meta.json.
+        // FACT SHEET: await local observables synchronously so THIS turn
+        // sees them immediately, then launch LLM append-only fact extraction
+        // asynchronously in the background (zero latency hit on the fold turn;
+        // extracted facts persist to facts.json for all subsequent turns).
         await memoChainFactSheet(memoSessionId, folded.newlyFolded);
+        void resolveCheapFoldModel().then((cheap) =>
+          memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap),
+        );
       }
     }
     // Context-dropdown hot window: the trimmed remainder THIS request sends
@@ -1037,6 +1059,15 @@ export async function runAgentStream(opts: RunAgentOptions) {
         break;
     }
   }
+  // OpenAI prompt cache key hint (MemoChain v0.2.0 Phase A): gives OpenAI
+  // direct routes a stable routing key per MemoChain session so prefix caches
+  // hit reliably across turns.
+  if (memoChain && memoSessionId && provider === "openai") {
+    thinkingProviderOpts.openai = {
+      ...(thinkingProviderOpts.openai ?? {}),
+      promptCacheKey: `memochain:${memoSessionId}`,
+    };
+  }
   const hasProviderOpts = Object.keys(thinkingProviderOpts).length > 0;
 
   // Wrap model with DSML middleware to convert DSML tool calls from DeepSeek
@@ -1220,6 +1251,9 @@ export async function runAgentStream(opts: RunAgentOptions) {
             });
             opts.onCompact?.({ droppedCount: stepFold.foldedMessages, kind: "memo-fold" });
             await memoChainFactSheet(memoSessionId, stepFold.newlyFolded);
+            void resolveCheapFoldModel().then((cheap) =>
+              memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap),
+            );
           }
         }
         // Keep the mid-run hot window current too (prepareStep can attach

@@ -1,4 +1,4 @@
-mod modules;
+pub mod modules;
 
 use modules::lock::mutex_lock;
 use modules::{
@@ -1067,7 +1067,11 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
             modules::memochain::memochain_status,
             modules::memochain::memochain_session_info,
             modules::memochain::memochain_fold,
+            modules::memochain::memochain_archive_chunks,
             modules::memochain::memochain_set_summary,
+            modules::memochain::memochain_get_facts,
+            modules::memochain::memochain_append_facts,
+            modules::memochain::memochain_record_fallback,
             modules::memochain::memochain_recall,
             modules::memochain::memochain_verify,
             modules::memochain::memochain_delete,

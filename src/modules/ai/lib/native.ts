@@ -213,6 +213,28 @@ export type MemoChainSessionInfo = {
   foldedHashes: string[];
   weightsDigest: string | null;
   tampered: boolean;
+  activeFactsCount?: number;
+  foldFallbackCount?: number;
+};
+
+export type MemoChainStoredFact = {
+  id: string;
+  text: string;
+  step: number;
+  supersededBy: string | null;
+  source: string;
+};
+
+export type MemoChainFactUpdate = {
+  text: string;
+  supersedes?: string[];
+};
+
+export type MemoChainFactAppendStats = {
+  added: number;
+  superseded: number;
+  activeCount: number;
+  totalCount: number;
 };
 
 export type MemoChainFoldEntry = {
@@ -239,6 +261,8 @@ export type MemoChainRecalledChunk = {
 
 export type MemoChainRecallResult = {
   summary: string;
+  factsText?: string;
+  activeFactsCount?: number;
   step: number;
   stateDigest: string;
   chunks: MemoChainRecalledChunk[];
@@ -547,8 +571,24 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     invoke<MemoChainSessionInfo>("memochain_session_info", { sessionId }),
   memochainFold: (sessionId: string, entries: MemoChainFoldEntry[]) =>
     invoke<MemoChainFoldResult>("memochain_fold", { sessionId, entries }),
+  memochainArchiveChunks: (sessionId: string, entries: MemoChainFoldEntry[]) =>
+    invoke<number>("memochain_archive_chunks", { sessionId, entries }),
   memochainSetSummary: (sessionId: string, summary: string) =>
     invoke<boolean>("memochain_set_summary", { sessionId, summary }),
+  memochainGetFacts: (sessionId: string) =>
+    invoke<MemoChainStoredFact[]>("memochain_get_facts", { sessionId }),
+  memochainAppendFacts: (
+    sessionId: string,
+    updates: MemoChainFactUpdate[],
+    source?: string,
+  ) =>
+    invoke<MemoChainFactAppendStats>("memochain_append_facts", {
+      sessionId,
+      updates,
+      source: source ?? null,
+    }),
+  memochainRecordFallback: (sessionId: string) =>
+    invoke<number>("memochain_record_fallback", { sessionId }),
   memochainRecall: (sessionId: string, queryText: string, topK: number) =>
     invoke<MemoChainRecallResult>("memochain_recall", {
       sessionId,

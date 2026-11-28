@@ -77,6 +77,8 @@ export function MemoChainContextRows({
   const tampered = info?.tampered ?? false;
   const step = info?.step ?? 0;
   const folded = info?.foldedHashes?.length ?? 0;
+  const activeFacts = info?.activeFactsCount ?? 0;
+  const fallbacks = info?.foldFallbackCount ?? 0;
   // HOT WINDOW (2026-11-26 ask): the model-bound trimmed window the LAST
   // request actually carried (noted by agent.ts after each fold pass), NOT
   // the full-history estimate - the persisted Chat history grows forever, so
@@ -111,6 +113,16 @@ export function MemoChainContextRows({
       <Row label="Folded">
         {exists ? `${folded} msgs (${step} ${step === 1 ? "step" : "steps"})` : "none yet"}
       </Row>
+      {activeFacts > 0 && (
+        <Row label="Facts">
+          {activeFacts} active
+        </Row>
+      )}
+      {fallbacks > 0 && (
+        <Row label="Fallbacks">
+          <span className="text-amber-500">{fallbacks}</span>
+        </Row>
+      )}
       <Row label="Capsule">
         <span
           title={exists && info?.stateDigest ? info.stateDigest : undefined}

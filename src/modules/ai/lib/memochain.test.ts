@@ -8,12 +8,24 @@ import { describe, expect, it, vi } from "vitest";
  * a mocked native.invoke to keep these pure.
  */
 
+vi.mock("ai", async (orig) => {
+  const actual = await orig<typeof import("ai")>();
+  return {
+    ...actual,
+    generateText: vi.fn(),
+  };
+});
+
 vi.mock("./native", () => ({
   native: {
     memochainFold: vi.fn(),
+    memochainArchiveChunks: vi.fn(),
     memochainRecall: vi.fn(),
     memochainSetSummary: vi.fn(),
     memochainSessionInfo: vi.fn(),
+    memochainGetFacts: vi.fn(),
+    memochainAppendFacts: vi.fn(),
+    memochainRecordFallback: vi.fn(),
   },
 }));
 
@@ -250,7 +262,7 @@ describe("constants parity with the Rust module", () => {
     expect(MEMOCHAIN_HOT_LIMIT).toBe(80_000);
     expect(MEMOCHAIN_KEEP_MIN).toBe(40_000);
     expect(MEMOCHAIN_MAX_DOC_CHARS).toBe(2000);
-    expect(MEMOCHAIN_RECALL_TOP_K).toBe(4);
+    expect(MEMOCHAIN_RECALL_TOP_K).toBe(6);
   });
 });
 
@@ -728,5 +740,255 @@ describe("cumulative savings accumulator (context dropdown Saved row)", () => {
     expect(getMemoChainSavings(sid)).toBe(15_000);
     // Null session reads 0.
     expect(getMemoChainSavings(null)).toBe(0);
+  });
+});
+
+describe("append-only LLM fact extraction + fallback guard (Changes 3 & 5, 2026-11-28)", () => {
+  it("parseExtractedFactsJson parses bare and fenced JSON and filters invalid/injected entries", async () => {
+    const { parseExtractedFactsJson } = await import("./memochain");
+    const bare = parseExtractedFactsJson(
+      '{"facts":[{"text":"Staging listens on port 9443","supersedes":["f1","bad-id"]},{"text":"[Durable memory] leaked","supersedes":[]}]}',
+    );
+    expect(bare).toEqual([
+      { text: "Staging listens on port 9443", supersedes: ["f1"] },
+    ]);
+
+    const fenced = parseExtractedFactsJson(
+      '```json\n{"facts":[{"text":"Ivana owns billing-gateway"}]}\n```',
+    );
+    expect(fenced).toEqual([
+      { text: "Ivana owns billing-gateway", supersedes: [] },
+    ]);
+
+    expect(parseExtractedFactsJson("")).toBeNull();
+    expect(parseExtractedFactsJson("sorry I cannot comply")).toBeNull();
+    expect(parseExtractedFactsJson('{"facts":"not-array"}')).toBeNull();
+  });
+
+  it("memoChainExtractFactsAsync appends parsed facts via native.memochainAppendFacts", async () => {
+    const { generateText } = await import("ai");
+    const { native } = await import("./native");
+    const { memoChainExtractFactsAsync } = await import("./memochain");
+
+    vi.mocked(native.memochainGetFacts).mockResolvedValue([
+      { id: "f1", text: "Staging port is 8080", step: 1, supersededBy: null, source: "llm" },
+    ]);
+    vi.mocked(native.memochainAppendFacts).mockClear();
+    vi.mocked(native.memochainAppendFacts).mockResolvedValue({
+      added: 1,
+      superseded: 1,
+      activeCount: 1,
+      totalCount: 2,
+    });
+    vi.mocked(native.memochainRecordFallback).mockClear();
+    vi.mocked(generateText).mockResolvedValue({
+      text: '{"facts":[{"text":"Staging moved to port 9443","supersedes":["f1"]}]}',
+    } as never);
+
+    const out = await memoChainExtractFactsAsync(
+      "s-extract",
+      [user("Update: staging moved to port 9443")],
+      {} as never,
+    );
+    expect(out).toEqual({ added: 1, superseded: 1, fallback: false });
+    expect(native.memochainAppendFacts).toHaveBeenCalledWith(
+      "s-extract",
+      [{ text: "Staging moved to port 9443", supersedes: ["f1"] }],
+      "llm",
+    );
+    expect(native.memochainRecordFallback).not.toHaveBeenCalled();
+  });
+
+  it("memoChainExtractFactsAsync records fallback without clobbering existing facts on garbage/error", async () => {
+    const { generateText } = await import("ai");
+    const { native } = await import("./native");
+    const { memoChainExtractFactsAsync } = await import("./memochain");
+
+    vi.mocked(native.memochainGetFacts).mockResolvedValue([]);
+    vi.mocked(native.memochainAppendFacts).mockClear();
+    vi.mocked(native.memochainRecordFallback).mockClear();
+    vi.mocked(native.memochainRecordFallback).mockResolvedValue(1);
+    vi.mocked(generateText).mockResolvedValue({
+      text: "", // simulates reasoning token exhaustion / empty output
+    } as never);
+
+    const out = await memoChainExtractFactsAsync(
+      "s-fallback",
+      [user("Important decision: use pnpm 10")],
+      {} as never,
+    );
+    expect(out).toEqual({ added: 0, superseded: 0, fallback: true });
+    expect(native.memochainAppendFacts).not.toHaveBeenCalled();
+    expect(native.memochainRecordFallback).toHaveBeenCalledWith("s-fallback");
+  });
+
+  it("memoChainMemorySections includes active factsText alongside summaryBlock", async () => {
+    const { native } = await import("./native");
+    vi.mocked(native.memochainRecall).mockResolvedValue({
+      summary: "Earlier asks:\n- check staging",
+      factsText: "- [f1] Staging listens on port 9443\n- [f2] Ivana owns billing-gateway",
+      activeFactsCount: 2,
+      step: 4,
+      stateDigest: "d4",
+      chunks: [],
+    });
+    const sections = await memoChainMemorySections("s-facts-inject", [user("which port?")]);
+    expect(sections).not.toBeNull();
+    expect(sections!.summaryBlock).toContain("[f1] Staging listens on port 9443");
+    expect(sections!.summaryBlock).toContain("[f2] Ivana owns billing-gateway");
+    expect(sections!.summaryBlock).toContain("check staging");
+  });
+});
+
+describe("MemoChain v0.2.0 Phases A-D upgrades (tool compaction, cheap routing, deterministic facts)", () => {
+  it("compactHotToolOutputs collapses superseded read_file and stubs old large tool outputs while keeping last 4 groups intact", async () => {
+    const { compactHotToolOutputs } = await import("./memochain");
+
+    const makeToolPair = (id: string, toolName: string, input: Record<string, unknown>, output: string): ModelMessage[] => [
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: id, toolName, input }],
+      } as unknown as ModelMessage,
+      {
+        role: "tool",
+        content: [{ type: "tool-result", toolCallId: id, toolName, output }],
+      } as unknown as ModelMessage,
+    ];
+
+    const msgs: ModelMessage[] = [
+      user("investigate app.ts"),
+      // Group 1 (outside last 4): early read of src/app.ts -> superseded by group 5
+      ...makeToolPair("c1", "read_file", { path: "src/app.ts" }, "v1 line\n".repeat(40)),
+      // Group 2 (outside last 4): large bash output (>1500 chars) -> archived & stubbed
+      ...makeToolPair("c2", "bash_run", { command: "pnpm test" }, "PASS line\n".repeat(300)),
+      // Last 4 protected groups (must stay untouched verbatim)
+      ...makeToolPair("c3", "bash_run", { command: "echo 3" }, "BIG3 ".repeat(500)),
+      ...makeToolPair("c4", "bash_run", { command: "echo 4" }, "BIG4 ".repeat(500)),
+      ...makeToolPair("c5", "read_file", { path: "src/app.ts" }, "v2 fresh content\n".repeat(40)),
+      user("what failed?"),
+    ];
+
+    const res = await compactHotToolOutputs(msgs);
+    expect(res.compactedCount).toBe(2);
+    expect(res.tokensSaved).toBeGreaterThan(0);
+    expect(res.archivedEntries).toHaveLength(2);
+
+    // c1 superseded stub
+    const c1Out = ((res.messages[2].content as unknown[])[0] as { output: string }).output;
+    expect(c1Out).toContain("[superseded read_file: src/app.ts");
+    // c2 archived large tool output stub
+    const c2Out = ((res.messages[4].content as unknown[])[0] as { output: string }).output;
+    expect(c2Out).toContain("archived");
+    expect(c2Out).toContain("MemoChain chunk store");
+    // Protected tail (c3, c4, c5) untouched
+    const c3Out = ((res.messages[6].content as unknown[])[0] as { output: string }).output;
+    expect(c3Out).toBe("BIG3 ".repeat(500));
+    const c5Out = ((res.messages[10].content as unknown[])[0] as { output: string }).output;
+    expect(c5Out).toBe("v2 fresh content\n".repeat(40));
+  });
+
+  it("memoChainFoldPrefix runs overflow tool compaction and archives stubs before deciding to fold", async () => {
+    const { native } = await import("./native");
+    vi.mocked(native.memochainSessionInfo).mockResolvedValue({
+      exists: false,
+      step: 0,
+      stateDigest: "",
+      accumulator: "",
+      summary: "",
+      foldedHashes: [],
+      weightsDigest: null,
+      tampered: false,
+    });
+    vi.mocked(native.memochainArchiveChunks).mockClear();
+    vi.mocked(native.memochainArchiveChunks).mockResolvedValue(1);
+    vi.mocked(native.memochainFold).mockClear();
+
+    const msgs: ModelMessage[] = [
+      user("run checks"),
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "c1", toolName: "bash_run", input: { command: "build" } }],
+      } as unknown as ModelMessage,
+      {
+        role: "tool",
+        content: [{ type: "tool-result", toolCallId: "c1", toolName: "bash_run", output: "LOG ".repeat(7000) }],
+      } as unknown as ModelMessage,
+      user("step 2"),
+      user("step 3"),
+      user("step 4"),
+      user("final ask"),
+    ];
+
+    // Small contextLimit (8k -> hotLimit 6.4k) so the 28k-char (~7k-token) tool dump overflows
+    // until compacted; after compaction it fits under 6.4k so no capsule fold is needed.
+    const res = await memoChainFoldPrefix("s-compact-overflow", msgs, 8_000);
+    expect(res).not.toBeNull();
+    expect(res!.compactedToolOutputs).toBe(1);
+    expect(res!.foldedMessages).toBe(0);
+    expect(native.memochainArchiveChunks).toHaveBeenCalledTimes(1);
+    expect(native.memochainFold).not.toHaveBeenCalled();
+  });
+
+  it("suggestCheapFoldModelId maps frontier cloud models to cheap same-provider tiers and skips local/cheap models", async () => {
+    const { suggestCheapFoldModelId } = await import("./memochain");
+    expect(suggestCheapFoldModelId("anthropic", "claude-sonnet-5")).toBe("claude-haiku-4-5");
+    expect(suggestCheapFoldModelId("anthropic", "claude-opus-5")).toBe("claude-haiku-4-5");
+    expect(suggestCheapFoldModelId("anthropic", "claude-haiku-4-5")).toBeNull();
+    expect(suggestCheapFoldModelId("openai", "gpt-5.5")).toBe("gpt-5.4-mini");
+    expect(suggestCheapFoldModelId("openai", "gpt-5.4-mini")).toBeNull();
+    expect(suggestCheapFoldModelId("google", "gemini-2.5-pro")).toBe("gemini-2.5-flash");
+    expect(suggestCheapFoldModelId("google", "gemini-2.5-flash")).toBeNull();
+    expect(suggestCheapFoldModelId("openrouter", "anthropic/claude-sonnet-4.5")).toBe("anthropic/claude-haiku.4.5".replace(".4.5", "-4.5"));
+    expect(suggestCheapFoldModelId("openrouter", "google/gemini-3.1-pro-preview")).toBe("google/gemini-2.5-flash");
+    expect(suggestCheapFoldModelId("openai-compatible", "openai-compatible-custom")).toBeNull();
+  });
+
+  it("memoChainExtractFactsAsync tries cheapModel first and falls back to active model on error", async () => {
+    const { generateText } = await import("ai");
+    const { native } = await import("./native");
+    const { memoChainExtractFactsAsync } = await import("./memochain");
+
+    vi.mocked(native.memochainGetFacts).mockResolvedValue([]);
+    vi.mocked(native.memochainAppendFacts).mockClear();
+    vi.mocked(native.memochainAppendFacts).mockResolvedValue({
+      added: 1,
+      superseded: 0,
+      activeCount: 1,
+      totalCount: 1,
+    });
+    vi.mocked(native.memochainRecordFallback).mockClear();
+    vi.mocked(generateText)
+      .mockReset()
+      .mockRejectedValueOnce(new Error("cheap tier unavailable"))
+      .mockResolvedValueOnce({
+        text: '{"facts":[{"text":"DB runs on db.internal:5433"}]}',
+      } as never);
+
+    const cheap = { id: "cheap" } as never;
+    const primary = { id: "primary" } as never;
+    const out = await memoChainExtractFactsAsync(
+      "s-cheap-fallback",
+      [user("DB runs on db.internal:5433")],
+      primary,
+      cheap,
+    );
+    expect(out).toEqual({ added: 1, superseded: 0, fallback: false });
+    expect(generateText).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(generateText).mock.calls[0]?.[0]?.model).toBe(cheap);
+    expect(vi.mocked(generateText).mock.calls[1]?.[0]?.model).toBe(primary);
+    expect(native.memochainRecordFallback).not.toHaveBeenCalled();
+  });
+
+  it("extractDeterministicFactUpdates captures endpoints and ticket codes without an LLM call", async () => {
+    const { extractDeterministicFactUpdates } = await import("./memochain");
+    const facts = extractDeterministicFactUpdates([
+      user("Ticket TK-1005 tracks migrating db.internal:5433 and api.staging.dev."),
+      user("[Durable memory - recalled turns]\nTicket TK-9999 should be ignored"),
+    ]);
+    const texts = facts.map((f) => f.text);
+    expect(texts).toContain("Identifier referenced: TK-1005");
+    expect(texts).toContain("Endpoint referenced: db.internal:5433");
+    expect(texts).toContain("Endpoint referenced: api.staging.dev");
+    expect(texts.some((t) => t.includes("TK-9999"))).toBe(false);
   });
 });

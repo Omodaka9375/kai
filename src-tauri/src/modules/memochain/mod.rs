@@ -24,6 +24,7 @@
 
 pub mod chunks;
 pub mod core;
+pub mod facts;
 
 use core::{
     Capsule, ChainHead, ReceiptRow, StudentWriter, EXPECTED_WEIGHTS_SHA256, STATE_PARAMS,
@@ -144,6 +145,10 @@ struct Meta {
     summary: String,
     weights_digest: String,
     updated_at: String,
+    /// Number of times fact extraction fell back (LLM extraction failure,
+    /// timeout, or shrinkage guard refusal) across this session (Change 5).
+    #[serde(default)]
+    fold_fallback_count: u64,
 }
 
 fn now_iso() -> String {
@@ -265,6 +270,8 @@ pub struct MemoChainSessionInfo {
     pub folded_hashes: Vec<String>,
     pub weights_digest: Option<String>,
     pub tampered: bool,
+    pub active_facts_count: usize,
+    pub fold_fallback_count: u64,
 }
 
 #[tauri::command]
@@ -289,6 +296,8 @@ pub fn memochain_session_info(
             folded_hashes: Vec::new(),
             weights_digest,
             tampered: false,
+            active_facts_count: 0,
+            fold_fallback_count: 0,
         });
     };
     // Tamper probe: capsule must still match meta.
@@ -297,6 +306,7 @@ pub fn memochain_session_info(
         Ok(None) => true, // meta exists but capsule missing
         Err(_) => true,
     };
+    let active_facts_count = facts::active_facts(&dir.join("facts.json")).len();
     Ok(MemoChainSessionInfo {
         exists: true,
         step: meta.step,
@@ -306,6 +316,8 @@ pub fn memochain_session_info(
         folded_hashes: meta.folded_hashes,
         weights_digest,
         tampered,
+        active_facts_count,
+        fold_fallback_count: meta.fold_fallback_count,
     })
 }
 
@@ -473,6 +485,7 @@ pub fn memochain_fold(
         summary: String::new(),
         weights_digest: w.digest.clone(),
         updated_at: String::new(),
+        fold_fallback_count: 0,
     });
     for h in &entries_folded {
         meta.folded_hashes.push(h.clone());
@@ -513,16 +526,103 @@ pub fn memochain_set_summary(
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let dir = session_dir(&app, &session_id)?;
     let mut meta = read_meta(&dir).ok_or("session has no meta (fold first)")?;
+    // SHRINKAGE GUARD (Change 5, 2026-11-28): never overwrite a substantive
+    // summary with an empty or severely shrunk replacement (<50% of previous
+    // length when previous was >200 chars). Preserve previous summary and
+    // increment fold_fallback_count so the degradation is visible instead of
+    // silently wiping session memory.
+    let incoming = summary.trim();
+    let prev_len = meta.summary.trim().len();
+    if prev_len > 200 && incoming.len() * 2 < prev_len {
+        meta.fold_fallback_count = meta.fold_fallback_count.saturating_add(1);
+        meta.updated_at = now_iso();
+        write_meta(&dir, &meta)?;
+        return Ok(false);
+    }
     meta.summary = summary;
     meta.updated_at = now_iso();
     write_meta(&dir, &meta)?;
     Ok(true)
 }
 
+#[tauri::command]
+pub fn memochain_archive_chunks(
+    app: tauri::AppHandle,
+    session_id: String,
+    entries: Vec<FoldEntry>,
+) -> Result<usize, String> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let lock = session_lock(&session_id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = session_dir(&app, &session_id)?;
+    let step = read_meta(&dir).map(|m| m.step).unwrap_or(0);
+    let chunk_entries: Vec<(String, String, String, Vec<f32>)> = entries
+        .into_iter()
+        .filter_map(|e| {
+            let trimmed = e.text.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let clipped: String = trimmed.chars().take(MAX_DOC_CHARS).collect();
+            let embed = core::hash_embed(&clipped);
+            Some((e.msg_hash, e.role, clipped, embed))
+        })
+        .collect();
+    if chunk_entries.is_empty() {
+        return Ok(0);
+    }
+    chunks::append_chunks(&dir.join("chunks.bin"), step, &chunk_entries, MAX_CHUNKS)
+}
+
+#[tauri::command]
+pub fn memochain_get_facts(
+    app: tauri::AppHandle,
+    session_id: String,
+) -> Result<Vec<facts::StoredFact>, String> {
+    let dir = session_dir(&app, &session_id)?;
+    Ok(facts::active_facts(&dir.join("facts.json")))
+}
+
+#[tauri::command]
+pub fn memochain_append_facts(
+    app: tauri::AppHandle,
+    session_id: String,
+    updates: Vec<facts::FactUpdateInput>,
+    source: Option<String>,
+) -> Result<facts::FactAppendStats, String> {
+    let lock = session_lock(&session_id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = session_dir(&app, &session_id)?;
+    let step = read_meta(&dir).map(|m| m.step).unwrap_or(0);
+    let src = source.unwrap_or_else(|| "llm".to_string());
+    facts::append_facts(&dir.join("facts.json"), step, &src, &updates)
+}
+
+#[tauri::command]
+pub fn memochain_record_fallback(
+    app: tauri::AppHandle,
+    session_id: String,
+) -> Result<u64, String> {
+    let lock = session_lock(&session_id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = session_dir(&app, &session_id)?;
+    let Some(mut meta) = read_meta(&dir) else {
+        return Ok(0);
+    };
+    meta.fold_fallback_count = meta.fold_fallback_count.saturating_add(1);
+    meta.updated_at = now_iso();
+    write_meta(&dir, &meta)?;
+    Ok(meta.fold_fallback_count)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoChainRecallResult {
     pub summary: String,
+    pub facts_text: String,
+    pub active_facts_count: usize,
     pub step: u64,
     pub state_digest: String,
     pub chunks: Vec<chunks::RecalledChunk>,
@@ -535,10 +635,16 @@ pub fn memochain_recall(
     query_text: String,
     top_k: u32,
 ) -> Result<MemoChainRecallResult, String> {
+    // Acquire the per-session lock because search_chunks persists incremented
+    // `hits` counts back to chunks.bin (Change 4).
+    let lock = session_lock(&session_id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let dir = session_dir(&app, &session_id)?;
     let Some(meta) = read_meta(&dir) else {
         return Ok(MemoChainRecallResult {
             summary: String::new(),
+            facts_text: String::new(),
+            active_facts_count: 0,
             step: 0,
             state_digest: String::new(),
             chunks: Vec::new(),
@@ -551,8 +657,12 @@ pub fn memochain_recall(
         &query_embed,
         top_k as usize,
     )?;
+    let active = facts::active_facts(&dir.join("facts.json"));
+    let facts_text = facts::render_active_facts(&active);
     Ok(MemoChainRecallResult {
         summary: meta.summary,
+        facts_text,
+        active_facts_count: active.len(),
         step: meta.step,
         state_digest: meta.state_digest,
         chunks,
@@ -866,6 +976,7 @@ mod tests {
             summary: String::new(),
             weights_digest: writer.weights_digest(),
             updated_at: now_iso(),
+            fold_fallback_count: 0,
         };
         write_meta(&dir, &meta).unwrap();
 
@@ -904,5 +1015,24 @@ mod tests {
         assert!(!mismatch.head_matches_meta);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn meta_loads_without_fold_fallback_count_field() {
+        // Legacy meta.json files written before Change 5 lack fold_fallback_count;
+        // serde(default) must load them cleanly as 0.
+        let legacy_json = r#"{
+            "session_id": "s-legacy",
+            "step": 2,
+            "state_digest": "abc",
+            "accumulator": "def",
+            "folded_hashes": ["h1"],
+            "summary": "old summary",
+            "weights_digest": "w",
+            "updated_at": "2026-11-26T00:00:00+0000"
+        }"#;
+        let parsed: Meta = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.fold_fallback_count, 0);
+        assert_eq!(parsed.summary, "old summary");
     }
 }
