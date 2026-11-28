@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
-import { foldLimitsFor, getHotWindowTokens, getMemoChainSavings } from "../lib/memochain";
+import {
+  foldLimitsFor,
+  getHotWindowTokens,
+  getMemoChainSavings,
+  memoChainCachePassthrough,
+} from "../lib/memochain";
 import { native, type MemoChainSessionInfo } from "../lib/native";
-import { getModelContextLimit, getModelPricing } from "../config";
+import { getModelContextLimit } from "../config";
 
 /**
  * MemoChain context-dropdown stats (2026-11-26 ask): when a session's model
@@ -88,13 +93,14 @@ export function MemoChainContextRows({
   const usedWindow = getHotWindowTokens(sessionId) ?? used;
   // SAVED (2026-11-26 ask): cumulative estimated input tokens this session
   // did NOT pay for because the fold sent the trimmed window + a memory
-  // block instead of the full history. Priced when KAI knows the model's
-  // price; local/custom endpoints (no pricing) show the tokens-only row —
-  // "free" would be a lie (local inference costs electricity and VRAM), so
-  // no dollar figure is invented for them.
+  // block instead of the full history. PRICED-AT-NOTE-TIME (2026-11-28
+  // model-switch fix): each delta's dollars were computed with the price of
+  // the model that earned it and accumulated - the current model's price is
+  // NOT applied retroactively, so switching models mid-conversation shows
+  // the sum of what each model actually saved. Unpriced deltas (local
+  // endpoints) accumulate tokens only; the USD part shows the priced subset
+  // - "free" would be a lie (local inference costs electricity and VRAM).
   const saved = getMemoChainSavings(sessionId);
-  const savedPrice = getModelPricing(modelId)?.input ?? null;
-  const savedUsd = savedPrice !== null ? (saved * savedPrice) / 1_000_000 : null;
   return (
     <>
       <div className="mt-1 flex items-center justify-between text-muted-foreground">
@@ -103,16 +109,21 @@ export function MemoChainContextRows({
           {fmtTokens(usedWindow)} / {fmtTokens(hot)}
         </span>
       </div>
-      {saved > 0 && (
+      {saved.tokens > 0 && (
         <Row label="Saved">
-          {savedUsd !== null
-            ? `${fmtTokens(saved)} · $${savedUsd < 0.01 ? savedUsd.toFixed(4) : savedUsd < 1 ? savedUsd.toFixed(3) : savedUsd.toFixed(2)}`
-            : `${fmtTokens(saved)} tokens`}
+          {saved.usd > 0
+            ? `${fmtTokens(saved.tokens)} · $${saved.usd < 0.01 ? saved.usd.toFixed(4) : saved.usd < 1 ? saved.usd.toFixed(3) : saved.usd.toFixed(2)}`
+            : `${fmtTokens(saved.tokens)} tokens`}
         </Row>
       )}
       <Row label="Folded">
         {exists ? `${folded} msgs (${step} ${step === 1 ? "step" : "steps"})` : "none yet"}
       </Row>
+      {sessionId !== null && memoChainCachePassthrough(sessionId) && (
+        <Row label="Cache">
+          <span className="text-emerald-500">passthrough</span>
+        </Row>
+      )}
       {activeFacts > 0 && (
         <Row label="Facts">
           {activeFacts} active

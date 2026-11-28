@@ -40,6 +40,18 @@ import {
 } from "./native";
 import type { FenceState } from "./fence";
 import { fence } from "./fence";
+import { appendUsageRows, buildUsageRow } from "./usageLedger";
+
+/** Ledger context for the run that owns the background fact extraction.
+ *  agent.ts passes this per call (NOT a module global: two concurrent
+ *  Workspaces runs would overwrite each other's context and mis-attribute
+ *  the extraction spend) so the extraction's generateText spend lands in
+ *  the Cost Tracker as its own ledger row instead of being invisible. */
+export type FactExtractionLedgerCtx = {
+  sessionId: string;
+  modelId: string;
+  provider: string;
+} | null;
 
 /** SHA-256 hex digest via Web Crypto. Deliberately NOT node:crypto — this
  *  module ships in the browser bundle, where `node:crypto` externalizes to
@@ -179,20 +191,42 @@ export function resetMemoChainPassthrough(sessionId: string): void {
  *  tokens the request did NOT send (folded-away prefix) minus the memory
  *  blocks the fold ADDS (fact sheet + recall), floored at 0 — so a
  *  passthrough or no-fold request notes 0 and the counter only grows by
- *  genuinely avoided input. In-memory only; priced at display time via
- *  getModelPricing (local endpoints have no price -> tokens-only row). */
-const memoChainSavedTokens = new Map<string, number>();
+ *  genuinely avoided input. In-memory only.
+ *
+ *  PRICED-AT-NOTE-TIME (2026-11-28 mid-conversation model-switch fix):
+ *  each delta's dollar value is computed with the price of the model that
+ *  EARNED it and accumulated alongside the tokens. Pricing the cumulative
+ *  tokens at display time with the CURRENT model's price would reprice
+ *  everything a past, differently-priced model saved the moment the user
+ *  switches models mid-conversation - the same immutability rule the cost
+ *  ledger follows (a price-table or model change must not rewrite history).
+ *  Unpriced deltas (local endpoints) accumulate tokens only; the USD row
+ *  shows the priced subset. */
+const memoChainSavedTokens = new Map<string, { tokens: number; usd: number }>();
 
-export function noteMemoChainSavings(sessionId: string, savedTokens: number): void {
+export function noteMemoChainSavings(
+  sessionId: string,
+  savedTokens: number,
+  inputPricePerMillion?: number | null,
+): void {
   if (savedTokens <= 0) return;
-  memoChainSavedTokens.set(
-    sessionId,
-    (memoChainSavedTokens.get(sessionId) ?? 0) + Math.max(0, savedTokens),
-  );
+  const prev = memoChainSavedTokens.get(sessionId) ?? { tokens: 0, usd: 0 };
+  memoChainSavedTokens.set(sessionId, {
+    tokens: prev.tokens + Math.max(0, savedTokens),
+    usd:
+      prev.usd +
+      (inputPricePerMillion != null
+        ? (Math.max(0, savedTokens) * inputPricePerMillion) / 1_000_000
+        : 0),
+  });
 }
 
-export function getMemoChainSavings(sessionId: string | null): number {
-  return sessionId ? memoChainSavedTokens.get(sessionId) ?? 0 : 0;
+export function getMemoChainSavings(
+  sessionId: string | null,
+): { tokens: number; usd: number } {
+  return sessionId
+    ? memoChainSavedTokens.get(sessionId) ?? { tokens: 0, usd: 0 }
+    : { tokens: 0, usd: 0 };
 }
 
 /** Test isolation / session clear. */
@@ -215,6 +249,34 @@ const READ_TOOL_NAMES = new Set([
   "cat",
   "read",
 ]);
+
+/** Normalize a read key: path PLUS the paging window when the tool took
+ *  one. Keying on path alone collapsed a line-range read of a file to a
+ *  "superseded read" of a DIFFERENT slice of the same file (paging a file
+ *  line-by-line lost every page but the last). The window is serialized
+ *  into the key so only an actual re-read of the SAME page supersedes. */
+function readKeyWithWindow(path: string, input: unknown): string {
+  let obj: Record<string, unknown> | null = null;
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    obj = input as Record<string, unknown>;
+  } else if (typeof input === "string") {
+    try {
+      const parsed: unknown = JSON.parse(input);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      obj = null;
+    }
+  }
+  if (!obj) return path;
+  const parts: string[] = [];
+  for (const k of ["offset", "limit", "force", "start_line", "end_line"]) {
+    const v = obj[k];
+    parts.push(`${k}=${typeof v === "number" ? v : v === undefined ? "" : String(v)}`);
+  }
+  return `${path}#${parts.join("&")}`;
+}
 
 function extractReadPathFromInput(toolName: string, input: unknown): string | null {
   if (!READ_TOOL_NAMES.has(toolName.toLowerCase())) return null;
@@ -243,8 +305,8 @@ function extractReadPathFromInput(toolName: string, input: unknown): string | nu
 
 function collectToolCallMeta(
   messages: ModelMessage[],
-): Map<string, { toolName: string; readPath: string | null }> {
-  const meta = new Map<string, { toolName: string; readPath: string | null }>();
+): Map<string, { toolName: string; readKey: string | null }> {
+  const meta = new Map<string, { toolName: string; readKey: string | null }>();
   for (const m of messages) {
     if (m.role !== "assistant") continue;
     if (Array.isArray(m.content)) {
@@ -253,9 +315,10 @@ function collectToolCallMeta(
         const block = b as Record<string, unknown>;
         if (block.type === "tool-call" && typeof block.toolCallId === "string") {
           const name = typeof block.toolName === "string" ? block.toolName : "tool";
+          const p = extractReadPathFromInput(name, block.input);
           meta.set(block.toolCallId, {
             toolName: name,
-            readPath: extractReadPathFromInput(name, block.input),
+            readKey: p ? readKeyWithWindow(p, block.input) : null,
           });
         }
       }
@@ -274,7 +337,10 @@ function collectToolCallMeta(
               : "tool";
         meta.set(t.id, {
           toolName: name,
-          readPath: extractReadPathFromInput(name, t.function?.arguments),
+          readKey: (() => {
+            const p = extractReadPathFromInput(name, t.function?.arguments);
+            return p ? readKeyWithWindow(p, t.function?.arguments) : null;
+          })(),
         });
       }
     }
@@ -362,25 +428,26 @@ export async function compactHotToolOutputs(
 
   const toolMeta = collectToolCallMeta(hot);
 
-  // Latest index where each file path was read across the entire hot window
-  // (including the protected tail, so an old read superseded by a fresh read
-  // in the tail is also collapsed).
+  // Latest index where each READ KEY (path + paging window) was read across
+  // the entire hot window (including the protected tail, so an old read
+  // superseded by a fresh read in the tail is also collapsed). Keying by
+  // path alone would collapse DIFFERENT paged slices of the same file.
   const latestReadIdx = new Map<string, number>();
   for (let idx = 0; idx < hot.length; idx++) {
     const m = hot[idx];
     if (m.role !== "tool") continue;
     const nativeId = (m as { tool_call_id?: unknown }).tool_call_id;
     if (typeof nativeId === "string") {
-      const rp = toolMeta.get(nativeId)?.readPath;
-      if (rp) latestReadIdx.set(rp, idx);
+      const rk = toolMeta.get(nativeId)?.readKey;
+      if (rk) latestReadIdx.set(rk, idx);
     }
     if (Array.isArray(m.content)) {
       for (const b of m.content) {
         if (!b || typeof b !== "object") continue;
         const block = b as Record<string, unknown>;
         if (block.type === "tool-result" && typeof block.toolCallId === "string") {
-          const rp = toolMeta.get(block.toolCallId)?.readPath;
-          if (rp) latestReadIdx.set(rp, idx);
+          const rk = toolMeta.get(block.toolCallId)?.readKey;
+          if (rk) latestReadIdx.set(rk, idx);
         }
       }
     }
@@ -410,10 +477,10 @@ export async function compactHotToolOutputs(
         const toolName =
           meta?.toolName ??
           (typeof block.toolName === "string" ? block.toolName : "tool");
-        const readPath = meta?.readPath ?? null;
-        const superseded = Boolean(readPath && (latestReadIdx.get(readPath) ?? -1) > idx);
+        const readKey = meta?.readKey ?? null;
+        const superseded = Boolean(readKey && (latestReadIdx.get(readKey) ?? -1) > idx);
         if (!superseded && rawText.length < archiveMinChars) return rawBlock;
-        const stub = makeArchivedToolStub(toolName, rawText, superseded ? readPath : null);
+        const stub = makeArchivedToolStub(toolName, rawText, superseded ? (readKey?.split("#")[0] ?? null) : null);
         if (stub.length >= rawText.length) return rawBlock;
 
         archivedEntries.push({
@@ -447,10 +514,10 @@ export async function compactHotToolOutputs(
       const toolName =
         meta?.toolName ??
         String((m as { name?: unknown }).name ?? "tool");
-      const readPath = meta?.readPath ?? null;
-      const superseded = Boolean(readPath && (latestReadIdx.get(readPath) ?? -1) > idx);
+      const readKey = meta?.readKey ?? null;
+      const superseded = Boolean(readKey && (latestReadIdx.get(readKey) ?? -1) > idx);
       if (!superseded && rawText.length < archiveMinChars) continue;
-      const stub = makeArchivedToolStub(toolName, rawText, superseded ? readPath : null);
+      const stub = makeArchivedToolStub(toolName, rawText, superseded ? (readKey!.split("#")[0] ?? null) : null);
       if (stub.length >= rawText.length) continue;
       const origHash = await messageHash(m);
       archivedEntries.push({
@@ -505,13 +572,13 @@ export function suggestCheapFoldModelId(
       return null;
     case "openrouter":
       if (m.startsWith("anthropic/") && (m.includes("opus") || m.includes("sonnet"))) {
-        return "anthropic/claude-haiku-4.5";
+        return "openai/gpt-5.4-mini";
       }
       if (m.startsWith("openai/") && /(?:gpt-5|gpt-4o|gpt-4\.1|o1|o3|o4)/.test(m)) {
         return "openai/gpt-5.4-mini";
       }
       if (m.startsWith("google/") && m.includes("pro")) {
-        return "google/gemini-2.5-flash";
+        return "google/gemini-3.5-flash-lite";
       }
       return null;
     default:
@@ -1132,6 +1199,9 @@ export async function memoChainFoldPrefix(
     }
 
     let hot = alreadyPrefix > 0 ? conv.slice(alreadyPrefix) : conv;
+    // Pre-compaction copy: folding must hash the ORIGINAL messages so
+    // meta.folded_hashes matches what agent.ts re-sends next turn.
+    let hotUncompacted = hot;
     const { hotLimit, keepMin } = foldLimitsFor(contextLimit);
     const totalHotTokens = estimateHotWindowTokens(hot);
     let compactedToolOutputs = 0;
@@ -1146,6 +1216,8 @@ export async function memoChainFoldPrefix(
     if (totalHotTokens > hotLimit) {
       const compacted = await compactHotToolOutputs(hot);
       if (compacted.compactedCount > 0) {
+        // Keep the pre-compaction array for fold hashing (see toFold below).
+        hotUncompacted = hot;
         hot = compacted.messages;
         compactedToolOutputs = compacted.compactedCount;
         if (compacted.archivedEntries.length > 0) {
@@ -1171,7 +1243,13 @@ export async function memoChainFoldPrefix(
       };
     }
 
-    const toFold = hot.slice(0, decision.foldEnd);
+    // FOLD ORIGINALS, NOT STUBS: compactHotToolOutputs replaced tool outputs
+    // with stub text IN the hot array. If we hashed the stub into the capsule,
+    // meta.folded_hashes would record the STUB's hash; the next turn passes
+    // the ORIGINAL history from the Chat store, the hashes never match,
+    // alreadyPrefix stalls at 0 and folded history rides the request again.
+    // Fold from the pre-compaction array so hashes match the real history.
+    const toFold = hotUncompacted.slice(0, decision.foldEnd);
     const stats = await foldMessages(sessionId, toFold);
     const remaining = hot.slice(decision.foldEnd);
     return {
@@ -1375,6 +1453,7 @@ export async function memoChainExtractFactsAsync(
   folded: ModelMessage[],
   model: LanguageModel,
   cheapModel?: LanguageModel | null,
+  ledgerCtx?: FactExtractionLedgerCtx,
 ): Promise<{ added: number; superseded: number; fallback: boolean }> {
   if (folded.length === 0) return { added: 0, superseded: 0, fallback: false };
   const transcript = buildExtractionTranscript(folded);
@@ -1421,6 +1500,26 @@ export async function memoChainExtractFactsAsync(
         maxOutputTokens: 1024,
         abortSignal: controller.signal,
       });
+      // COST-TRACKER LEDGER: the extraction run is real API spend that must
+      // land in the ledger - without this row the tracker under-reports
+      // MemoChain-enabled sessions and extraction spend stays invisible.
+      if (ledgerCtx && res.usage) {
+        const u = res.usage;
+        appendUsageRows([
+          buildUsageRow({
+            sessionId: ledgerCtx.sessionId,
+            modelId: ledgerCtx.modelId,
+            provider: ledgerCtx.provider,
+            usage: {
+              inputTokens: u.inputTokens ?? 0,
+              cachedInputTokens: u.inputTokenDetails?.cacheReadTokens ?? 0,
+              outputTokens: u.outputTokens ?? 0,
+              reasoningTokens: u.outputTokenDetails?.reasoningTokens ?? 0,
+            },
+            fold: null,
+          }),
+        ]);
+      }
       return parseExtractedFactsJson(res.text ?? "");
     } catch {
       return null;

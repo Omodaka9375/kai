@@ -725,21 +725,42 @@ describe("cumulative savings accumulator (context dropdown Saved row)", () => {
     );
     const sid = "s-savings";
     resetMemoChainSavings(sid);
-    expect(getMemoChainSavings(sid)).toBe(0);
+    expect(getMemoChainSavings(sid).tokens).toBe(0);
     // No-fold / passthrough request: 0, no growth.
     noteMemoChainSavings(sid, 0);
-    expect(getMemoChainSavings(sid)).toBe(0);
-    // A fold avoiding 12k net tokens.
+    expect(getMemoChainSavings(sid).tokens).toBe(0);
+    // A fold avoiding 12k net tokens, unpriced (local endpoint).
     noteMemoChainSavings(sid, 12_000);
-    expect(getMemoChainSavings(sid)).toBe(12_000);
+    expect(getMemoChainSavings(sid).tokens).toBe(12_000);
     // Memory blocks cost more than the fold saved this request: floored, never negative.
     noteMemoChainSavings(sid, -500);
-    expect(getMemoChainSavings(sid)).toBe(12_000);
+    expect(getMemoChainSavings(sid).tokens).toBe(12_000);
     // Second fold accumulates.
     noteMemoChainSavings(sid, 3_000);
-    expect(getMemoChainSavings(sid)).toBe(15_000);
+    expect(getMemoChainSavings(sid).tokens).toBe(15_000);
     // Null session reads 0.
-    expect(getMemoChainSavings(null)).toBe(0);
+    expect(getMemoChainSavings(null).tokens).toBe(0);
+  });
+
+  it("prices each delta at note time - a model switch cannot reprice what earlier models saved", async () => {
+    const { getMemoChainSavings, noteMemoChainSavings, resetMemoChainSavings } = await import(
+      "./memochain"
+    );
+    const sid = "s-savings-switch";
+    resetMemoChainSavings(sid);
+    // 10k tokens saved by an expensive model ($5/M input) = $0.05.
+    noteMemoChainSavings(sid, 10_000, 5);
+    // User switches to a cheap model ($0.15/M): 10k more tokens saved = $0.0015.
+    noteMemoChainSavings(sid, 10_000, 0.15);
+    const after = getMemoChainSavings(sid);
+    expect(after.tokens).toBe(20_000);
+    // Sum of the two deltas at their OWN prices, NOT 20k x current price.
+    expect(after.usd).toBeCloseTo(0.05 + 0.0015, 10);
+    // Unpriced delta (local endpoint) adds tokens without touching USD.
+    noteMemoChainSavings(sid, 5_000, null);
+    const final = getMemoChainSavings(sid);
+    expect(final.tokens).toBe(25_000);
+    expect(final.usd).toBeCloseTo(0.0515, 10);
   });
 });
 
@@ -938,8 +959,8 @@ describe("MemoChain v0.2.0 Phases A-D upgrades (tool compaction, cheap routing, 
     expect(suggestCheapFoldModelId("openai", "gpt-5.4-mini")).toBeNull();
     expect(suggestCheapFoldModelId("google", "gemini-2.5-pro")).toBe("gemini-2.5-flash");
     expect(suggestCheapFoldModelId("google", "gemini-2.5-flash")).toBeNull();
-    expect(suggestCheapFoldModelId("openrouter", "anthropic/claude-sonnet-4.5")).toBe("anthropic/claude-haiku.4.5".replace(".4.5", "-4.5"));
-    expect(suggestCheapFoldModelId("openrouter", "google/gemini-3.1-pro-preview")).toBe("google/gemini-2.5-flash");
+    expect(suggestCheapFoldModelId("openrouter", "anthropic/claude-sonnet-4.5")).toBe("openai/gpt-5.4-mini");
+    expect(suggestCheapFoldModelId("openrouter", "google/gemini-3.1-pro-preview")).toBe("google/gemini-3.5-flash-lite");
     expect(suggestCheapFoldModelId("openai-compatible", "openai-compatible-custom")).toBeNull();
   });
 

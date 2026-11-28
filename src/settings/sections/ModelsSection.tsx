@@ -35,6 +35,7 @@ import {
   formatUsd,
   readUsageLedger,
   type CostReport,
+  type UsageLedgerRow,
 } from "@/modules/ai/lib/usageLedger";
 import { useOpenRouterModelsStore } from "@/modules/ai/store/openrouterModelsStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
@@ -972,10 +973,20 @@ function CostTrackerBlock() {
   // ("Rendered more hooks than during the previous render").
   const [rangeDays, setRangeDays] = useState<7 | 30 | 180 | 365>(30);
   const [metric, setMetric] = useState<"usd" | "tokens">("usd");
+  const [rowCap, setRowCap] = useState(false);
+  const truncationNotice = rowCap
+    ? `Showing the newest 4000 ledger rows - older history exists beyond the read cap.`
+    : "";
 
   const load = () => {
-    readUsageLedger(4000)
-      .then((rows) => setReport(aggregateUsage(rows)))
+    // Cap the read above the 4000-row UI aggregation window: if the ledger
+    // returned exactly the cap, older rows exist beyond it - surface that.
+    const CAP = 4000;
+    readUsageLedger(CAP)
+      .then((rows) => {
+        setRowCap(rows.length >= CAP);
+        setReport(aggregateUsage(rows as UsageLedgerRow[]));
+      })
       .catch((e) => setError(String(e)));
   };
 
@@ -1007,39 +1018,85 @@ function CostTrackerBlock() {
     );
   }
 
-  const { totals, perModel, perDay } = report;
-  const hasData = totals.requests > 0;
+  const { perModel, perDay } = report;
+  const hasData = report.totals.requests > 0;
 
-  // Range buckets oldest→newest; the range window is just a tail slice, but
-  // for short ranges we also GROW the window with empty days at the head so
-  // the chart shows the actual time span (a 30-day selector on a 2-day-old
-  // ledger would otherwise render 2 lonely bars).
-  const realDays = perDay.slice(-rangeDays);
-  const emptyDays: ChartDay[] = [];
-  if (realDays.length > 0) {
-    const first = new Date(realDays[0]!.day + "T00:00:00");
-    for (
-      let d = new Date(first);
-      realDays.length + emptyDays.length < rangeDays;
-      d.setDate(d.getDate() - 1)
-    ) {
-      const dayStr = d.toLocaleDateString("sv-SE"); // YYYY-MM-DD
-      emptyDays.push({ day: dayStr, spentUsd: 0, tokens: { input: 0, output: 0 }, byModel: {} });
-      if (emptyDays.length > 400) break; // safety
+  // RANGE-SCOPED KPIs: the header cards and By-model list follow the SAME
+  // range selector as the chart. Previously they showed all-time totals
+  // while the chart obeyed the selector.
+  const rangeStart = Date.now() - rangeDays * 86_400_000;
+  const scopedRowsDays = perDay.filter((d) => {
+    const t = new Date(d.day + "T00:00:00").getTime();
+    return t >= rangeStart;
+  });
+  const scopedTotals = {
+    spentUsd: scopedRowsDays.reduce((a, d) => a + d.spentUsd, 0),
+    requests: scopedRowsDays.reduce((a, d) => a + d.tokens.input + d.tokens.output, 0),
+  };
+
+  // CALENDAR-DAY WINDOW: take the last N CALENDAR days (not last N active
+  // days), filling inactive days with empty buckets so gaps show as gaps.
+  const chartDays: ChartDay[] = [];
+  if (perDay.length > 0) {
+    const byDay = new Map(perDay.map((d) => [d.day, d]));
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    for (let i = rangeDays - 1; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(d.getDate() - i);
+      const key = d.toLocaleDateString("sv-SE"); // YYYY-MM-DD
+      chartDays.push(
+        byDay.get(key) ?? {
+          day: key,
+          spentUsd: 0,
+          tokens: { input: 0, output: 0 },
+          byModel: {},
+          tokensByModel: {},
+        },
+      );
     }
   }
-  const chartDays = [...emptyDays.reverse(), ...realDays];
 
-  const topModels = perModel.slice(0, 6).map((m) => m.modelId);
+  // RANGE-SCOPED BY-MODEL: aggregate the chart days (which are the scoped
+  // calendar window) so the list matches the selector instead of showing
+  // all-time totals under a "selected range" label. Per-day buckets carry
+  // per-model USD (byModel) and per-model combined tokens (tokensByModel),
+  // so the scoped list shows USD + total tokens (in/out split stays
+  // all-time when the range does not cover the whole ledger).
+  const scopedByModel = new Map<
+    string,
+    { provider: string; spentUsd: number; tokens: { input: number; output: number } }
+  >();
+  for (const d of chartDays) {
+    for (const [modelId, usd] of Object.entries(d.byModel)) {
+      const m =
+        scopedByModel.get(modelId) ??
+        { provider: modelId, spentUsd: 0, tokens: { input: 0, output: 0 } };
+      m.spentUsd += usd;
+      m.tokens.input += d.tokensByModel[modelId] ?? 0;
+      scopedByModel.set(modelId, m);
+    }
+  }
+  const scopedModels = [...scopedByModel.entries()]
+    .map(([modelId, m]) => ({
+      modelId,
+      provider: m.provider,
+      spentUsd: m.spentUsd,
+      tokens: m.tokens,
+    }))
+    .sort((a, b) => b.spentUsd - a.spentUsd);
+  const listModels = scopedModels.length > 0 ? scopedModels : perModel;
+
+  const topModels = listModels.slice(0, 6).map((m) => m.modelId);
   const modelColor = (modelId: string) =>
     modelId === "other"
       ? "bg-muted-foreground/40"
       : SEGMENT_COLORS[topModels.indexOf(modelId) === -1 ? 5 : topModels.indexOf(modelId)];
 
-  const barValue = (b: (typeof chartDays)[number]) =>
-    metric === "usd"
-      ? b.spentUsd
-      : b.tokens.input + b.tokens.output;
+  // TOKENS-MODE FIX: segments must come from tokensByModel when the metric
+  // is tokens - byModel carries USD and produced 1px slivers at token scale.
+  const barValue = (b: ChartDay) =>
+    metric === "usd" ? b.spentUsd : b.tokens.input + b.tokens.output;
   const maxBar = Math.max(...chartDays.map(barValue), 0.0001);
   const fmtBar = (v: number) =>
     metric === "usd" ? formatUsd(v) : formatTokens(v);
@@ -1068,13 +1125,10 @@ function CostTrackerBlock() {
                   Spent
                 </span>
                 <span className="text-lg font-semibold tabular-nums">
-                  {formatUsd(totals.spentUsd)}
+                  {formatUsd(scopedTotals.spentUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  {totals.requests} request{totals.requests === 1 ? "" : "s"}
-                  {totals.unpricedRequests > 0
-                    ? ` · ${totals.unpricedRequests} unpriced`
-                    : ""}
+                  in the selected range
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">
@@ -1082,21 +1136,21 @@ function CostTrackerBlock() {
                   Saved (MemoChain)
                 </span>
                 <span className="text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {formatUsd(totals.savedUsd)}
+                  {formatUsd(report.totals.savedUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  tokens the memory fold skipped
+                  est. fold savings, all time
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">
                 <span className="text-[10.5px] text-muted-foreground">
-                  Net
+                  Without MemoChain
                 </span>
                 <span className="text-lg font-semibold tabular-nums">
-                  {formatUsd(totals.netUsd)}
+                  {formatUsd(report.totals.withoutMemoChainUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  spent minus savings
+                  spent plus savings
                 </span>
               </div>
             </div>
@@ -1104,10 +1158,10 @@ function CostTrackerBlock() {
             {perModel.length > 0 && (
               <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-muted-foreground">
-                  By model
+                  By model (selected range)
                 </span>
                 <div className="flex flex-col gap-0.5">
-                  {perModel.slice(0, 8).map((m) => (
+                  {listModels.slice(0, 8).map((m) => (
                     <div
                       key={m.modelId}
                       className="flex items-baseline justify-between gap-2 text-[11px]"
@@ -1123,8 +1177,7 @@ function CostTrackerBlock() {
                         {m.modelId}
                       </span>
                       <span className="shrink-0 tabular-nums text-muted-foreground">
-                        {formatTokens(m.tokens.input)} in ·{" "}
-                        {formatTokens(m.tokens.output)} out
+                        {formatTokens(m.tokens.input)} tokens
                       </span>
                       <span className="w-16 shrink-0 text-right tabular-nums">
                         {formatUsd(m.spentUsd)}
@@ -1180,21 +1233,26 @@ function CostTrackerBlock() {
                 <div className="flex items-end gap-px" style={{ height: "44px" }}>
                   {chartDays.map((d) => {
                     const v = barValue(d);
-                    const models = Object.entries(d.byModel)
-                      .map(([modelId, usd]) => ({
+                    // PER-METRIC SEGMENTS: in tokens mode the segment values
+                    // come from tokensByModel, in USD mode from byModel.
+                    const source: Record<string, number> =
+                      metric === "usd" ? d.byModel : d.tokensByModel;
+                    const models = Object.entries(source)
+                      .map(([modelId, val]) => ({
                         modelId: topModels.includes(modelId) ? modelId : "other",
-                        usd,
+                        val,
                       }))
                       .reduce<Record<string, number>>((acc, s) => {
-                        acc[s.modelId] = (acc[s.modelId] ?? 0) + s.usd;
+                        acc[s.modelId] = (acc[s.modelId] ?? 0) + s.val;
                         return acc;
                       }, {});
-                    // Ascending spend so the biggest segment renders at the
+                    // Ascending so the biggest segment renders at the
                     // BASE of the stack (last child renders last = bottom-up).
                     const segs = Object.entries(models).sort((a, b) => a[1] - b[1]);
+                    const fmtSeg = metric === "usd" ? formatUsd : formatTokens;
                     const tip = `${d.day}: ${fmtBar(v)}${
                       segs.length > 1
-                        ? "\n" + segs.map(([id, usd]) => `${id}: ${formatUsd(usd)}`).join("\n")
+                        ? "\n" + segs.map(([id, val]) => `${id}: ${fmtSeg(val)}`).join("\n")
                         : ""
                     }`;
                     const hasValue = v > 0;
@@ -1206,14 +1264,14 @@ function CostTrackerBlock() {
                       >
                         {hasValue ? (
                           <div className="flex flex-col">
-                            {segs.map(([id, usd]) => (
+                            {segs.map(([id, val]) => (
                               <div
                                 key={id}
                                 className={cn("w-full", modelColor(id))}
                                 style={{
                                   height: `${Math.max(
                                     1,
-                                    Math.round((usd / maxBar) * 40),
+                                    Math.round((val / maxBar) * 40),
                                   )}px`,
                                 }}
                               />
@@ -1241,31 +1299,55 @@ function CostTrackerBlock() {
                 </div>
               </div>
             )}
+            {(rowCap || truncationNotice) && (
+              <span className="text-[9.5px] text-amber-500">
+                {truncationNotice ??
+                  `Showing the newest ${4000} rows - older history exists beyond the read cap.`}
+              </span>
+            )}
             <div className="flex items-center justify-between">
               <span className="text-[9.5px] text-muted-foreground/70">
                 ~/.kai/usage-ledger.jsonl · append-only
               </span>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-destructive"
-                onClick={() => {
-                  clearUsageLedger();
-                  setReport({
-                    totals: {
-                      spentUsd: 0,
-                      savedUsd: 0,
-                      netUsd: 0,
-                      requests: 0,
-                      unpricedRequests: 0,
-                    },
-                    perModel: [],
-                    perDay: [],
-                  });
-                }}
-              >
-                Clear history
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="h-5 px-1.5 text-[10px] text-muted-foreground"
+                  onClick={load}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-destructive"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Delete the entire usage history? This cannot be undone.",
+                      )
+                    ) {
+                      clearUsageLedger();
+                      setRowCap(false);
+                      setReport({
+                        totals: {
+                          spentUsd: 0,
+                          savedUsd: 0,
+                          withoutMemoChainUsd: 0,
+                          netUsd: 0,
+                          requests: 0,
+                          unpricedRequests: 0,
+                        },
+                        perModel: [],
+                        perDay: [],
+                      });
+                    }
+                  }}
+                >
+                  Clear history
+                </Button>
+              </div>
             </div>
           </>
         )}

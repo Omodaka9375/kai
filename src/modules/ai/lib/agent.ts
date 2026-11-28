@@ -34,6 +34,7 @@ import { primeXBearerPresence, xBearerKnownAbsent } from "../tools/social";
 import { compactModelMessagesDetailed } from "./compact";
 import {
   estimateHotWindowTokens,
+  foldLimitsFor,
   injectRecalledBeforeLastUser,
   memoChainCacheHitRatio,
   memoChainCachePassthrough,
@@ -56,6 +57,7 @@ import {
 } from "../extraction";
 import { summarizeMediaOutputs } from "./media/modelSummary";
 import type { ProviderKeys } from "./keyring";
+import { useOpenRouterModelsStore } from "../store/openrouterModelsStore";
 import { createProxyFetch } from "./proxyFetch";
 import { normalizeForProvider } from "./providerNormalize";
 import { createDsmlMiddleware } from "./dsmlMiddleware";
@@ -204,8 +206,8 @@ export async function buildLanguageModel(
         baseURL: "https://openrouter.ai/api/v1",
         apiKey: key,
         headers: {
-          "HTTP-Referer": "https://Kai.ai",
-          "X-Title": "Kai",
+          "HTTP-Referer": "https://kaiide.com",
+          "X-Title": "KAI Terminal",
         },
         fetch: cloudFetch,
       })(resolvedModelId);
@@ -816,10 +818,18 @@ export async function runAgentStream(opts: RunAgentOptions) {
   let cheapFoldModelPromise: Promise<LanguageModel | null> | null = null;
   const resolveCheapFoldModel = (): Promise<LanguageModel | null> => {
     if (!cheapFoldModelPromise) {
+      // CHEAP-MODEL VALIDATION: a hard-coded id that is not in the registry
+      // (or not available to the user's account) made every fold pay a
+      // failed request before falling back. Validate against the live
+      // OpenRouter-synced catalog before building the model.
       const cheapId = suggestCheapFoldModelId(provider, modelId);
-      cheapFoldModelPromise = cheapId
-        ? buildLanguageModel(provider, opts.keys, cheapId).catch(() => null)
-        : Promise.resolve(null);
+      const modelsById = new Set(
+        useOpenRouterModelsStore.getState().models.map((m) => m.id),
+      );
+      cheapFoldModelPromise =
+        cheapId && modelsById.has(cheapId)
+          ? buildLanguageModel(provider, opts.keys, cheapId).catch(() => null)
+          : Promise.resolve(null);
     }
     return cheapFoldModelPromise;
   };
@@ -837,7 +847,14 @@ export async function runAgentStream(opts: RunAgentOptions) {
     memoChain && memoSessionId
       ? memoChainCachePassthrough(memoSessionId)
       : false;
-  if (memoChain && memoSessionId && !memoPassthrough) {
+  // PASSTHROUGH BUDGET GUARD: passthrough may skip folding only while the
+  // hot window still FITS the model. Without this the prompt could grow
+  // past the context limit on cache-heavy sessions with zero compaction
+  // (MemoChain skips, local compaction disabled) - a hard request failure.
+  const hotTokens = estimateHotWindowTokens(history);
+  const passthroughSafe =
+    memoPassthrough && contextLimit > 0 && hotTokens < contextLimit * 0.8;
+  if (memoChain && memoSessionId && !passthroughSafe) {
     // contextLimit carries the custom-endpoint context-size override, so a
     // toggled local model with a small window folds at ITS limit, not the
     // 80k cloud default (foldLimitsFor).
@@ -860,7 +877,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
         // extracted facts persist to facts.json for all subsequent turns).
         await memoChainFactSheet(memoSessionId, folded.newlyFolded);
         void resolveCheapFoldModel().then((cheap) =>
-          memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap),
+          memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap, extractionLedgerCtx),
         );
       }
     }
@@ -907,7 +924,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // Recalled chunks are fenced like tool output (untrusted-at-rest data).
   let memoMemoryBlock: string | null = null;
   let memoRecalledBlock: string | null = null;
-  if (memoChain && memoSessionId && !memoPassthrough) {
+  if (memoChain && memoSessionId && !passthroughSafe) {
     const sections = await memoChainMemorySections(
       memoSessionId,
       history,
@@ -937,18 +954,37 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // nothing was added); the counter only grows on genuinely avoided input.
   if (memoChain && memoSessionId) {
     const ledgerUntrimmed = estimateHotWindowTokens(history);
+    // The recall block and the stable fact-sheet block ARE sent by this
+    // request; they count toward the trimmed window, not as overhead on top.
+    const recalledTokens = memoRecalledBlock ? estimateTokens(memoRecalledBlock) : 0;
     const ledgerTrimmed =
       estimateHotWindowTokens(historyForRun) +
-      (memoMemoryBlock ? estimateTokens(memoMemoryBlock) : 0) +
-      (memoRecalledBlock ? estimateTokens(memoRecalledBlock) : 0);
-    noteMemoChainSavings(memoSessionId, ledgerUntrimmed - ledgerTrimmed);
+      (memoMemoryBlock ? estimateTokens(memoMemoryBlock) : 0);
+    const savedThisRequest = ledgerUntrimmed - ledgerTrimmed;
+    // PRICED-AT-NOTE-TIME: the delta is priced with THIS model's input
+    // price - the model that actually earned it - so a mid-conversation
+    // switch cannot reprice what earlier, differently-priced models saved.
+    noteMemoChainSavings(
+      memoSessionId,
+      savedThisRequest,
+      getModelPricing(modelId)?.input ?? null,
+    );
     // Cost-tracker fold record: the raw counterfactual for the ledger row.
+    // recalledTokens carries the per-turn recall overhead so savedTokens =
+    // untrimmed - trimmed - recalled in buildUsageRow stays honest.
     ledgerFold = {
       untrimmedInputTokens: ledgerUntrimmed,
       trimmedInputTokens: ledgerTrimmed,
-      recalledTokens: 0,
+      recalledTokens,
     };
   }
+  // Extraction ledger context: passed PER CALL to memoChainExtractFactsAsync
+  // (not a module global - two concurrent Workspaces runs would clobber each
+  // other's attribution). The background fact extraction is real API spend
+  // the tracker must see.
+  const extractionLedgerCtx = memoChain && memoSessionId
+    ? { sessionId: memoSessionId, modelId, provider }
+    : null;
   const systemFinal = memoMemoryBlock
     ? `${systemWithNotices}\n\n${memoMemoryBlock}`
     : systemWithNotices;
@@ -1238,7 +1274,17 @@ export async function runAgentStream(opts: RunAgentOptions) {
       // step's model-bound window (same hot-window contract as the pre-run
       // fold; the Chat history keeps everything). Same fail-open contract -
       // errors leave the step's messages untouched.
-      if (memoChain && memoSessionId && !memoPassthrough) {
+      // PER-STEP BUDGET CHECK (2026-11-28 review fix): passthroughSafe was
+      // decided at pre-run time from the pre-run history; mid-run tool
+      // results can push a passthrough step PAST the context limit with
+      // every trimmer disabled (local compaction off, fold gated off) - a
+      // hard request failure. Recompute the budget per step so passthrough
+      // still skips folding on healthy steps but an overflowing step folds
+      // like any other.
+      const stepOverBudget =
+        contextLimit > 0 &&
+        estimateHotWindowTokens(messages) >= foldLimitsFor(contextLimit).hotLimit;
+      if (memoChain && memoSessionId && (!passthroughSafe || stepOverBudget)) {
         const stepTokensBefore = estimateHotWindowTokens(messages);
         const stepFold = await memoChainFoldPrefix(memoSessionId, messages, contextLimit);
         if (stepFold) {
@@ -1252,7 +1298,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
             opts.onCompact?.({ droppedCount: stepFold.foldedMessages, kind: "memo-fold" });
             await memoChainFactSheet(memoSessionId, stepFold.newlyFolded);
             void resolveCheapFoldModel().then((cheap) =>
-              memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap),
+              memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap, extractionLedgerCtx),
             );
           }
         }
@@ -1265,12 +1311,16 @@ export async function runAgentStream(opts: RunAgentOptions) {
         // Mid-run savings: the delta THIS step's request avoided (fresh tool
         // results folded back down before the request went out).
         const stepTokensAfter = estimateHotWindowTokens(messages);
-        noteMemoChainSavings(memoSessionId, stepTokensBefore - stepTokensAfter);
+        noteMemoChainSavings(
+          memoSessionId,
+          stepTokensBefore - stepTokensAfter,
+          getModelPricing(modelId)?.input ?? null,
+        );
         ledgerFold = {
           untrimmedInputTokens:
             (ledgerFold?.untrimmedInputTokens ?? 0) + stepTokensBefore,
           trimmedInputTokens: (ledgerFold?.trimmedInputTokens ?? 0) + stepTokensAfter,
-          recalledTokens: 0,
+          recalledTokens: ledgerFold?.recalledTokens ?? 0,
         };
       }
       // USER-MESSAGE IMAGE HANDOFF: vision model on a compat wire — splice

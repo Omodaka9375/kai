@@ -1,0 +1,18 @@
+{
+  "label": "after_all_c1_to_c5",
+  "early": "8/8",
+  "mid": "9/9",
+  "late": "8/8",
+  "total": "25/25",
+  "early_hits": 8,
+  "mid_hits": 9,
+  "late_hits": 8,
+  "total_hits": 25,
+  "chunks_count": 1938,
+  "raw_entries_inserted": 2831,
+  "dedupe_reduction_pct": 31.5,
+  "recall_top_k": 6,
+  "max_chunks": 6000,
+  "prompt_tokens_per_turn_avg": 51019,
+  "token_savings_pct": 82.2
+}

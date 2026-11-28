@@ -82,13 +82,14 @@ describe("loop-detector false-positive gates (agent.ts)", () => {
     // never persisted; cleared on read so it can't repeat every step.
     const prepIdx = src.indexOf("prepareStep:");
     expect(prepIdx).toBeGreaterThan(-1);
-    // 4200-char window: the user-message image handoff splice (2026-11-16)
+    // 4200-char window (widened to 5600 for the 2026-11-28 per-step
+    // passthrough budget check): the user-message image handoff splice (2026-11-16)
     // and the MemoChain mid-run fold + trim (2026-11-26) sit between
     // prepareStep and the nudge consumer - the splice must run FIRST so a
     // nudge return can't drop a queued screenshot, and the fold trim must
     // run before the splice so a screenshot can land on the trimmed window.
     // The window covers all three.
-    const block = src.slice(prepIdx, prepIdx + 4600);
+    const block = src.slice(prepIdx, prepIdx + 5600);
     expect(block).toContain("loopNudgeMessage");
     expect(block).toMatch(/loopNudgeMessage = null;/);
     expect(block).toContain('role: "user"');

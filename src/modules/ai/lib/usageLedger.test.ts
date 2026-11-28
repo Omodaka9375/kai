@@ -157,7 +157,8 @@ describe("MemoChain savings arithmetic", () => {
     });
     expect(row.fold.savedTokens).toBe(108_000); // 180k - 60k - 12k
     const p = MODEL_PRICING[MODEL]!;
-    expect(row.fold.savedUsd).toBeCloseTo((108_000 * p.input) / 1_000_000, 12);
+    // Cache-read priced: skipped prefix would mostly have been a cache HIT.
+    expect(row.fold.savedUsd).toBeCloseTo((108_000 * (p.cacheRead ?? p.input)) / 1_000_000, 12);
   });
 
   it("a fold that adds back more than it trimmed cannot go negative", () => {
@@ -189,7 +190,9 @@ describe("MemoChain savings arithmetic", () => {
     const spent = rows[0]!.costUsd! + rows[1]!.costUsd!;
     expect(report.totals.spentUsd).toBeCloseTo(spent, 10);
     expect(report.totals.savedUsd).toBeCloseTo(rows[1]!.fold.savedUsd, 12);
-    expect(report.totals.netUsd).toBeCloseTo(spent - rows[1]!.fold.savedUsd, 10);
+    // netUsd is ACTUAL spend; withoutMemoChainUsd is the counterfactual.
+    expect(report.totals.netUsd).toBeCloseTo(spent, 10);
+    expect(report.totals.withoutMemoChainUsd).toBeCloseTo(spent + rows[1]!.fold.savedUsd, 10);
     expect(report.perModel).toHaveLength(1);
     expect(report.perModel[0]!.requests).toBe(2);
     expect(report.perModel[0]!.tokens.input).toBe(320_000);

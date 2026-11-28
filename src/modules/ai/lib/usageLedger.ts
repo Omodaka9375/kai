@@ -74,10 +74,15 @@ export function buildUsageRow(input: {
           0,
           fold.untrimmedInputTokens - fold.trimmedInputTokens - fold.recalledTokens,
         );
+  // SAVINGS PRICED AT CACHE-READ RATE: the folded-away prefix would mostly
+  // have been a cache HIT on providers with prompt caching, so pricing the
+  // skipped tokens at full input price overstated savings. When the model
+  // has a cacheRead price, use it; fall back to full input price for
+  // providers without cache pricing.
   const savedUsd =
     fold === null || price === null
       ? 0
-      : (savedTokens * price.input) / 1_000_000;
+      : (savedTokens * (price.cacheRead ?? price.input)) / 1_000_000;
   return {
     schemaVersion: USAGE_LEDGER_SCHEMA_VERSION,
     kind: "usage",
@@ -129,6 +134,8 @@ export function clearUsageLedger(): void {
 export type CostTotals = {
   spentUsd: number;
   savedUsd: number;
+  /** spent + saved: what the session WOULD have cost without the fold. */
+  withoutMemoChainUsd: number;
   netUsd: number;
   requests: number;
   unpricedRequests: number;
@@ -150,6 +157,8 @@ export type DayBucket = {
   tokens: { input: number; output: number };
   /** Per-model spend for the day — the stacked-bar segments. */
   byModel: Record<string, number>;
+  /** Per-model token counts for the day - tokens-mode chart segments. */
+  tokensByModel: Record<string, number>;
 };
 
 export type CostReport = {
@@ -185,6 +194,7 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
   const totals: CostTotals = {
     spentUsd: 0,
     savedUsd: 0,
+    withoutMemoChainUsd: 0,
     netUsd: 0,
     requests: apiRows.length,
     unpricedRequests: 0,
@@ -219,14 +229,20 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
       spentUsd: 0,
       tokens: { input: 0, output: 0 },
       byModel: {} as Record<string, number>,
+      tokensByModel: {} as Record<string, number>,
     };
     bucket.spentUsd += cost;
     bucket.tokens.input += r.usage.inputTokens;
     bucket.tokens.output += r.usage.outputTokens;
     bucket.byModel[r.modelId] = (bucket.byModel[r.modelId] ?? 0) + cost;
+    bucket.tokensByModel[r.modelId] =
+      (bucket.tokensByModel[r.modelId] ?? 0) +
+      r.usage.inputTokens +
+      r.usage.outputTokens;
     byDay.set(key, bucket);
   }
-  totals.netUsd = totals.spentUsd - totals.savedUsd;
+  totals.withoutMemoChainUsd = totals.spentUsd + totals.savedUsd;
+  totals.netUsd = totals.spentUsd;
   const perDay = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
   const perModel = [...byModel.values()].sort((a, b) => b.spentUsd - a.spentUsd);
   return { totals, perModel, perDay };
