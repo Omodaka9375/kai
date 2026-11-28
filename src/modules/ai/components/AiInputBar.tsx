@@ -926,7 +926,7 @@ const CTX_ITEMS: CtxItem[] = [
   },
 ];
 
-function InputContextMenu({
+export function InputContextMenu({
   x,
   y,
   textareaRef,

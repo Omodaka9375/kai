@@ -142,6 +142,16 @@ import { useChatFontSize } from "../lib/chatFont";
 import type { ProjectSwitcherItem } from "@/modules/workspace";
 import { projectIconFillCss } from "@/modules/workspace/projectIcons";
 import { CardTrustStrip } from "./TrustStrip";
+import { InputContextMenu } from "./AiInputBar";
+import {
+  addToUserDictionary,
+  replaceRange,
+  spellTargetAt,
+} from "../lib/spellcheck";
+import {
+  getSpellUserWords,
+  setSpellUserWords,
+} from "@/modules/settings/store";
 import { useProjectsMenu } from "@/app/projectsMenu";
 import { ACCEPTED_FILES } from "./composer";
 import { GRID_CHAT_MAX, gridLayoutFor } from "../store/projectChatGrid";
@@ -2048,6 +2058,7 @@ const CellInput = memo(function CellInput({
   // pills) for THIS card, cleared on send. Image path blocks persist at
   // send time (async, best-effort) - the same contract as the main composer.
   const [pasted, setPasted] = useState<CardAttachment[]>([]);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const pastedRef = useRef(pasted);
   pastedRef.current = pasted;
   const removePasted = useCallback(
@@ -2369,6 +2380,10 @@ const CellInput = memo(function CellInput({
         onKeyUp={updateTrigger}
         onClick={updateTrigger}
         onPaste={onPaste}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setCtxMenu({ x: e.clientX, y: e.clientY });
+        }}
         rows={1}
         placeholder={
           micTranscribing
@@ -2463,6 +2478,36 @@ const CellInput = memo(function CellInput({
         <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={2} />
       </button>
       </div>
+      {ctxMenu && (
+        <InputContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          textareaRef={textareaRef}
+          hasSelection={
+            textareaRef.current
+              ? textareaRef.current.selectionStart !== textareaRef.current.selectionEnd
+              : false
+          }
+          onSpellTarget={async () => {
+            const el = textareaRef.current;
+            if (!el) return null;
+            return spellTargetAt(el.value, el.selectionStart);
+          }}
+          onApplySpellFix={(replacement, start, end) => {
+            const el = textareaRef.current;
+            if (!el) return;
+            setText(replaceRange(el.value, start, end, replacement));
+            el.focus();
+            requestAnimationFrame(() => {
+              el.setSelectionRange(start + replacement.length, start + replacement.length);
+            });
+          }}
+          onAddToDictionary={async (word) => {
+            await addToUserDictionary(word, setSpellUserWords, getSpellUserWords);
+          }}
+          onDismiss={() => setCtxMenu(null)}
+        />
+      )}
     </>
   );
 });
