@@ -4,7 +4,13 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
-## [3.6.1]
+## [3.6.2]
+
+- MemoChain: fixed the "Unhandled rejection: Cannot access 'K' before initialization" banner - the background fact-extraction chain referenced a binding declared ~100 lines later, and the callback could fire during an await before initialization (async temporal dead zone). The ledger context is now declared before the fold block.
+- MemoChain: both folds (pre-run and mid-run) are fail-open in try/catch - a fold crash (Rust IPC error, capsule write failure, endpoint hiccup) logs a console warning and the run proceeds with the FULL history, never a killed request.
+- MemoChain: the fold budget now READS the per-model "Context memory" setting instead of capping at 80k - a 1M local model folds at 800k, an 8k Ollama model at 6.4k; the setting IS the budget (floors still guard degenerate values).
+
+---
 
 - Cost tracker (Settings -> Models): append-only usage ledger with frozen price snapshots, so past sessions keep the price they actually paid; local endpoints excluded, rows server-stamped.
 - Cost tracker chart: range selector (7d / 30d / 6mo / 1y), USD-vs-tokens metric toggle, stacked per-model bars, model color legend, plus a review pass (hooks above early returns, readable token formatting, a11y).
