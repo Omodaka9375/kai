@@ -854,6 +854,16 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const hotTokens = estimateHotWindowTokens(history);
   const passthroughSafe =
     memoPassthrough && contextLimit > 0 && hotTokens < contextLimit * 0.8;
+  // EXTRACTION LEDGER CONTEXT - hoisted ABOVE the pre-run fold block
+  // (TDZ fix, 2026-11-29): the fold's fire-and-forget extraction chain
+  // references this const in a .then callback. It used to be declared below,
+  // after the `await memoChainMemorySections(...)` yield; when the cheap-model
+  // promise resolved during that await, the callback fired and touched the
+  // not-yet-initialized binding -> "Cannot access 'K' before initialization"
+  // unhandled rejection. Declaration order must match access order.
+  const extractionLedgerCtx = memoChain && memoSessionId
+    ? { sessionId: memoSessionId, modelId, provider }
+    : null;
   if (memoChain && memoSessionId && !passthroughSafe) {
     // contextLimit carries the custom-endpoint context-size override, so a
     // toggled local model with a small window folds at ITS limit, not the
@@ -876,9 +886,13 @@ export async function runAgentStream(opts: RunAgentOptions) {
         // asynchronously in the background (zero latency hit on the fold turn;
         // extracted facts persist to facts.json for all subsequent turns).
         await memoChainFactSheet(memoSessionId, folded.newlyFolded);
-        void resolveCheapFoldModel().then((cheap) =>
-          memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap, extractionLedgerCtx),
-        );
+        // FAIL-OPEN: a background extraction failure must surface as a
+        // console warning, never as an unhandled-rejection banner.
+        void resolveCheapFoldModel()
+          .then((cheap) =>
+            memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap, extractionLedgerCtx),
+          )
+          .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
       }
     }
     // Context-dropdown hot window: the trimmed remainder THIS request sends
@@ -978,13 +992,11 @@ export async function runAgentStream(opts: RunAgentOptions) {
       recalledTokens,
     };
   }
-  // Extraction ledger context: passed PER CALL to memoChainExtractFactsAsync
+  // Extraction ledger context is hoisted ABOVE the pre-run fold block (see
+  // the TDZ fix note there) - it is passed PER CALL to memoChainExtractFactsAsync
   // (not a module global - two concurrent Workspaces runs would clobber each
   // other's attribution). The background fact extraction is real API spend
   // the tracker must see.
-  const extractionLedgerCtx = memoChain && memoSessionId
-    ? { sessionId: memoSessionId, modelId, provider }
-    : null;
   const systemFinal = memoMemoryBlock
     ? `${systemWithNotices}\n\n${memoMemoryBlock}`
     : systemWithNotices;
@@ -1297,9 +1309,12 @@ export async function runAgentStream(opts: RunAgentOptions) {
             });
             opts.onCompact?.({ droppedCount: stepFold.foldedMessages, kind: "memo-fold" });
             await memoChainFactSheet(memoSessionId, stepFold.newlyFolded);
-            void resolveCheapFoldModel().then((cheap) =>
-              memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap, extractionLedgerCtx),
-            );
+            // FAIL-OPEN: same contract as the pre-run chain above.
+            void resolveCheapFoldModel()
+              .then((cheap) =>
+                memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap, extractionLedgerCtx),
+              )
+              .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
           }
         }
         // Keep the mid-run hot window current too (prepareStep can attach
