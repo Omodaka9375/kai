@@ -16,6 +16,9 @@ dist-ssr
 *.local
 *.tsbuildinfo
 
+# Local docs (untracked)
+ARCHITECTURE-BREAKDOWN.md
+
 # Tauri / Rust
 src-tauri/target
 src-tauri/gen
