@@ -4,6 +4,23 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [3.6.1]
+
+- Cost tracker (Settings -> Models): append-only usage ledger with frozen price snapshots, so past sessions keep the price they actually paid; local endpoints excluded, rows server-stamped.
+- Cost tracker chart: range selector (7d / 30d / 6mo / 1y), USD-vs-tokens metric toggle, stacked per-model bars, model color legend, plus a review pass (hooks above early returns, readable token formatting, a11y).
+- Models: pricing table refreshed to 2026-11-27 rates; DeepSeek corrected to official vendor rates (peak/off-peak documented).
+- Models: Gemini 4 Neon, Carbon, Hydrogen added to the registry.
+- MemoChain: upgraded to v0.2.0 (Phases A-D parity with the standalone tooling).
+- MemoChain: per-step passthrough budget - a passthrough session re-checks the window every step and folds when fresh mid-run tool results push it past the context limit (previously a hard request failure).
+- MemoChain: savings priced at note time with the earning model's rate - switching models mid-conversation no longer reprices past savings.
+- Workspaces: card inputs show the themed AI input context menu on right-click.
+- Workspaces: card click flips the active project and closes the grid in one batched paint - the previous project can no longer flash through during the grid fade-out.
+- Agent: read_file conditional reads - every read returns an etag (content hash); echoing it back via if_none_match on a re-read returns a tiny not_modified stub instead of the full body (near-zero tokens, fold-safe since the etag IS the content hash).
+- Agent: central tool-output cap - every tool result's model-bound text (MCP included) is bounded by a 200k-char backstop; oversized strings clip with an in-band marker, oversized objects get a marked stub, never silent loss.
+- Agent: honest tool-savings ledger - only measured avoided bytes count (counterfactual minus actual, no zero-baseline rows), USD priced at note time, per-event cap; the context dropdown gains a "Tool savings" row beside the MemoChain Saved row.
+
+---
+
 ## [3.6.0]
 
 - MemoChain: cache-aware passthrough (mina parity) - folded prefixes replay from the capsule without re-sending them, and the context dropdown gains a Saved row showing what durable memory kept.
