@@ -868,32 +868,40 @@ export async function runAgentStream(opts: RunAgentOptions) {
     // contextLimit carries the custom-endpoint context-size override, so a
     // toggled local model with a small window folds at ITS limit, not the
     // 80k cloud default (foldLimitsFor).
-    const folded = await memoChainFoldPrefix(memoSessionId, history, contextLimit);
-    if (folded) {
-      historyForRun = folded.trimmedMessages;
-      if (folded.foldedMessages > 0) {
-        appendSessionEvent(memoSessionId, {
-          kind: "compact",
-          droppedCount: folded.foldedMessages,
-          contextLimit,
-        });
-        // MEMO-FOLD NOTICE (2026-11-26 honesty pass): only notify when NEW
-        // messages were folded into the capsule (stripping already-folded
-        // turns on later turns is silent).
-        opts.onCompact?.({ droppedCount: folded.foldedMessages, kind: "memo-fold" });
-        // FACT SHEET: await local observables synchronously so THIS turn
-        // sees them immediately, then launch LLM append-only fact extraction
-        // asynchronously in the background (zero latency hit on the fold turn;
-        // extracted facts persist to facts.json for all subsequent turns).
-        await memoChainFactSheet(memoSessionId, folded.newlyFolded);
-        // FAIL-OPEN: a background extraction failure must surface as a
-        // console warning, never as an unhandled-rejection banner.
-        void resolveCheapFoldModel()
-          .then((cheap) =>
-            memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap, extractionLedgerCtx),
-          )
-          .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+    // FAIL-OPEN GUARD (2026-11-29): a fold crash (Rust IPC error, capsule
+    // write failure, local-endpoint hiccup) must never kill the request -
+    // the run proceeds with the FULL window, exactly the pre-MemoChain
+    // behavior. historyForRun stays untouched on the error path.
+    try {
+      const folded = await memoChainFoldPrefix(memoSessionId, history, contextLimit);
+      if (folded) {
+        historyForRun = folded.trimmedMessages;
+        if (folded.foldedMessages > 0) {
+          appendSessionEvent(memoSessionId, {
+            kind: "compact",
+            droppedCount: folded.foldedMessages,
+            contextLimit,
+          });
+          // MEMO-FOLD NOTICE (2026-11-26 honesty pass): only notify when NEW
+          // messages were folded into the capsule (stripping already-folded
+          // turns on later turns is silent).
+          opts.onCompact?.({ droppedCount: folded.foldedMessages, kind: "memo-fold" });
+          // FACT SHEET: await local observables synchronously so THIS turn
+          // sees them immediately, then launch LLM append-only fact extraction
+          // asynchronously in the background (zero latency hit on the fold turn;
+          // extracted facts persist to facts.json for all subsequent turns).
+          await memoChainFactSheet(memoSessionId, folded.newlyFolded);
+          // FAIL-OPEN: a background extraction failure must surface as a
+          // console warning, never as an unhandled-rejection banner.
+          void resolveCheapFoldModel()
+            .then((cheap) =>
+              memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap, extractionLedgerCtx),
+            )
+            .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+        }
       }
+    } catch (e) {
+      console.warn("MemoChain pre-run fold failed (fail-open, full window kept):", e);
     }
     // Context-dropdown hot window: the trimmed remainder THIS request sends
     // (full history when nothing folded) — see noteHotWindowTokens in
@@ -1298,24 +1306,31 @@ export async function runAgentStream(opts: RunAgentOptions) {
         estimateHotWindowTokens(messages) >= foldLimitsFor(contextLimit).hotLimit;
       if (memoChain && memoSessionId && (!passthroughSafe || stepOverBudget)) {
         const stepTokensBefore = estimateHotWindowTokens(messages);
-        const stepFold = await memoChainFoldPrefix(memoSessionId, messages, contextLimit);
-        if (stepFold) {
-          messages = stepFold.trimmedMessages;
-          if (stepFold.foldedMessages > 0) {
-            appendSessionEvent(memoSessionId, {
-              kind: "compact",
-              droppedCount: stepFold.foldedMessages,
-              contextLimit,
-            });
-            opts.onCompact?.({ droppedCount: stepFold.foldedMessages, kind: "memo-fold" });
-            await memoChainFactSheet(memoSessionId, stepFold.newlyFolded);
-            // FAIL-OPEN: same contract as the pre-run chain above.
-            void resolveCheapFoldModel()
-              .then((cheap) =>
-                memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap, extractionLedgerCtx),
-              )
-              .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+        // FAIL-OPEN GUARD: same contract as the pre-run fold - a mid-run
+        // fold crash leaves `messages` untouched and the step proceeds with
+        // the full window.
+        try {
+          const stepFold = await memoChainFoldPrefix(memoSessionId, messages, contextLimit);
+          if (stepFold) {
+            messages = stepFold.trimmedMessages;
+            if (stepFold.foldedMessages > 0) {
+              appendSessionEvent(memoSessionId, {
+                kind: "compact",
+                droppedCount: stepFold.foldedMessages,
+                contextLimit,
+              });
+              opts.onCompact?.({ droppedCount: stepFold.foldedMessages, kind: "memo-fold" });
+              await memoChainFactSheet(memoSessionId, stepFold.newlyFolded);
+              // FAIL-OPEN: same contract as the pre-run chain above.
+              void resolveCheapFoldModel()
+                .then((cheap) =>
+                  memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap, extractionLedgerCtx),
+                )
+                .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+            }
           }
+        } catch (e) {
+          console.warn("MemoChain mid-run fold failed (fail-open, full window kept):", e);
         }
         // Keep the mid-run hot window current too (prepareStep can attach
         // fresh tool results, then fold them back down).
