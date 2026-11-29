@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { invoke } from "@tauri-apps/api/core";
+import { noteToolSavings } from "../lib/savingsLedger";
 import { isDocumentFile, parseDocument, parseDocx } from "../lib/documentParser";
 import { renderDocumentToPdf } from "../lib/pdfRender";
 import { djb2, readCacheEntry, READ_BYTE_CAP } from "../lib/hash";
@@ -41,8 +42,16 @@ export function buildFsTools(ctx: ToolContext) {
           .boolean()
           .optional()
           .describe("Bypass the unchanged-dedup cache and return the full content even if the file hasn't changed since the last read."),
+        etag: z
+          .string()
+          .optional()
+          .describe("Content hash returned with this read - echo it back via if_none_match on re-reads to get a tiny not_modified response instead of the full body."),
+        if_none_match: z
+          .string()
+          .optional()
+          .describe("HTTP-style conditional read: pass the etag from your previous read of this file. If unchanged, a tiny not_modified response is returned instead of the full content - near-zero tokens. The cache keeps the file readable for edits."),
       }),
-      execute: async ({ path, offset, limit, force }) => {
+      execute: async ({ path, offset, limit, force, if_none_match }) => {
         const reqPath = resolvePath(path, ctx.getCwd());
         const safety = await checkReadableCanonical(reqPath, native.canonicalize, await sandboxOverrideForContext(ctx));
         if (!safety.ok) return { error: safety.reason, path: reqPath };
@@ -79,8 +88,32 @@ export function buildFsTools(ctx: ToolContext) {
             };
 
           const hash = djb2(r.content);
+          // djb2 is a number; the model echoes the etag back as a string, so
+          // the wire form of the etag is the decimal string form.
+          const etag = String(hash);
           const entry = readCacheEntry(r.content);
           const isFullRead = offset === undefined && limit === undefined;
+          // CONDITIONAL READ (gortex etag pattern): the model passes back the
+          // etag from its previous read. A hash match short-circuits to a tiny
+          // not_modified stub - the content rides in the model's context
+          // already, so re-shipping it is pure waste. Works across turns (and
+          // post-MemoChain-fold) because the etag is the content hash itself.
+          if (!force && if_none_match !== undefined && if_none_match === etag) {
+            noteToolSavings(
+              ctx.getSessionId(),
+              "not-modified",
+              r.content.length,
+              120,
+            );
+            return {
+              path: abs,
+              not_modified: true,
+              etag,
+              size: r.size,
+              total_lines: r.content.split("\n").length,
+              hint: "Content unchanged since the etag you hold - nothing new to read. Reuse the content already in context.",
+            };
+          }
           const prior = ctx.readCache.get(abs);
           if (isFullRead && !force && prior && prior.hash === hash) {
             // Unchanged-preview path: the model is shown head+tail ONLY —
@@ -120,9 +153,21 @@ export function buildFsTools(ctx: ToolContext) {
               const tail = lines.slice(-TAIL).join("\n");
               preview = `${head}\n\n… (${lines.length - HEAD - TAIL} lines omitted) …\n\n${tail}`;
             }
+            // HONEST SAVINGS (gortex rule 2): only book avoided bytes when
+            // the model demonstrably already HAD the content - the prior
+            // cache entry IS that proof (a re-read of a file read earlier
+            // this session). The counterfactual is the full content the
+            // naive path would have shipped; the actual is the preview.
+            noteToolSavings(
+              ctx.getSessionId(),
+              "unchanged-read",
+              r.content.length,
+              preview.length,
+            );
             return {
               path: abs,
               unchanged: true,
+              etag,
               size: r.size,
               total_lines: lines.length,
               preview,
@@ -169,6 +214,7 @@ export function buildFsTools(ctx: ToolContext) {
             return {
               path: abs,
               content,
+              etag,
               size: r.size,
               total_lines: lines.length,
               ...(truncated
@@ -224,6 +270,7 @@ export function buildFsTools(ctx: ToolContext) {
           return {
             path: abs,
             content,
+            etag,
             size: r.size,
             total_lines: lines.length,
             start_line: start,

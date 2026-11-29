@@ -18,6 +18,8 @@ import { redactToolOutput } from "./redact";
 import { noteWrite } from "./autoVerify";
 import { noteRemoteSurfaceTouched } from "./provenance";
 import { presentationFor } from "./toolPresentations";
+import { capToolOutput, isCappedResult } from "./outputCap";
+import { noteToolSavings } from "./savingsLedger";
 
 type ToolDef = any;
 
@@ -90,8 +92,25 @@ export function withToolGuard(
 
     const wrapped = { ...toolDef };
     (wrapped as any).execute = async (...args: any[]) => {
-      const raw = await (execute as (...a: unknown[]) => unknown)(...args);
-      // Provenance: a remote fetch happened — stamp the session so any memory
+      let raw = await (execute as (...a: unknown[]) => unknown)(...args);
+      // CENTRAL OUTPUT CAP (gortex pattern, 2026-11-28): a budget-by-default
+      // backstop on the model-bound text of EVERY tool result, including MCP
+      // tools that skipped inline caps. Truncation is marked in-band so the
+      // model knows to re-read with narrower parameters instead of assuming
+      // it saw everything. Applies to stringified JSON/text only; tools with
+      // their own toModelOutput projections (images, structured content)
+      // pass through untouched.
+      const capped = capToolOutput(name, raw);
+      if (isCappedResult(capped)) {
+        noteToolSavings(
+          fenceState.sessionId,
+          "output-cap",
+          capped._counterfactualChars,
+          capped._actualChars,
+        );
+        raw = capped.value;
+      }
+      // Provenance: a remote fetch happened - stamp the session so any memory
       // entry written afterwards carries the injection-exposed marker.
       if (doFence && pres.remoteSurface) {
         noteRemoteSurfaceTouched(fenceState.sessionId);

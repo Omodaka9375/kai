@@ -7,6 +7,7 @@ import {
 } from "../lib/memochain";
 import { native, type MemoChainSessionInfo } from "../lib/native";
 import { getModelContextLimit } from "../config";
+import { getToolSavings } from "../lib/savingsLedger";
 
 /**
  * MemoChain context-dropdown stats (2026-11-26 ask): when a session's model
@@ -101,6 +102,10 @@ export function MemoChainContextRows({
   // endpoints) accumulate tokens only; the USD part shows the priced subset
   // - "free" would be a lie (local inference costs electricity and VRAM).
   const saved = getMemoChainSavings(sessionId);
+  // TOOL SAVINGS (gortex honest ledger, 2026-11-28): same honesty rules as
+  // the MemoChain row - only measured avoided bytes, priced subset only.
+  // read_file etag stubs + central output-cap clips accumulate here.
+  const toolSavings = getToolSavings(sessionId);
   return (
     <>
       <div className="mt-1 flex items-center justify-between text-muted-foreground">
@@ -114,6 +119,13 @@ export function MemoChainContextRows({
           {saved.usd > 0
             ? `${fmtTokens(saved.tokens)} · $${saved.usd < 0.01 ? saved.usd.toFixed(4) : saved.usd < 1 ? saved.usd.toFixed(3) : saved.usd.toFixed(2)}`
             : `${fmtTokens(saved.tokens)} tokens`}
+        </Row>
+      )}
+      {toolSavings.tokens > 0 && (
+        <Row label="Tool savings">
+          {toolSavings.usd > 0
+            ? `${fmtTokens(toolSavings.tokens)} � $${toolSavings.usd < 0.01 ? toolSavings.usd.toFixed(4) : toolSavings.usd < 1 ? toolSavings.usd.toFixed(3) : toolSavings.usd.toFixed(2)} (${toolSavings.events} avoided)`
+            : `${fmtTokens(toolSavings.tokens)} tokens (${toolSavings.events} avoided)`}
         </Row>
       )}
       <Row label="Folded">
