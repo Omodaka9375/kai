@@ -108,15 +108,23 @@ describe("Workspaces grid behavior (source pins)", () => {
   it("clicking a card opens the project AND closes the grid", () => {
     // The grid covers the whole workspace; a bare switch would leave the
     // clicked project hidden underneath (the click looks dead). AppShell
-    // wraps switchProject with a grid close.
+    // flips activeId and closes the grid. STALE-PROJECT FLASH FIX
+    // (2026-11-29): the flip must be the URGENT setActiveId(id) FIRST, then
+    // the grid close - both land in one batched paint. If the flip ever
+    // goes back through switchProject's startTransition, the grid fade
+    // paints while the flip is still pending and the user sees the OLD
+    // project flash before the clicked one.
     const shell = readFileSync(
       new URL("../../../app/AppShell.tsx", import.meta.url),
       "utf8",
     );
     const jsx = shell.indexOf("<SwitchProjectContextProvider");
-    const fn = shell.slice(jsx, jsx + 900);
-    expect(fn).toContain("setOpen(false)");
-    expect(fn).toContain("switchProject(id)");
+    const fn = shell.slice(jsx, jsx + 1500);
+    const flip = fn.indexOf("setActiveId(id)");
+    const close = fn.indexOf("setOpen(false)");
+    expect(flip).toBeGreaterThan(-1);
+    expect(close).toBeGreaterThan(-1);
+    expect(flip).toBeLessThan(close);
   });
 
   it("a card binds to the group panel's group when it is the active surface", () => {

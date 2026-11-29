@@ -415,8 +415,20 @@ export default function App() {
                   // grid so the workspace is visible underneath (the grid
                   // covers everything; a switch without a close leaves the
                   // clicked project hidden and the click looking dead).
+                  // STALE-PROJECT FLASH FIX (2026-11-29, option A): flip
+                  // activeId FIRST and URGENTLY - deliberately NOT via
+                  // switchProject, whose startTransition makes the flip a
+                  // low-priority commit. The grid's AnimatePresence exit is
+                  // urgent, so the fade painted while the flip was still
+                  // pending: the user saw the PREVIOUS project (the one
+                  // active under the grid) before the clicked one appeared.
+                  // Both updates here are in one event handler, so React
+                  // batches them into ONE paint: the grid removal and the
+                  // visibility flip commit together, and the first frame
+                  // without the grid already shows the CLICKED project
+                  // underneath the 150ms fade.
+                  setActiveId(id);
                   useProjectChatGridStore.getState().setOpen(false);
-                  switchProject(id);
                 }}
               >
                 <ProjectChatGrid items={items} />
