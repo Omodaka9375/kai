@@ -294,15 +294,19 @@ describe("foldLimitsFor (custom-endpoint context scaling, 2026-11-26)", () => {
     expect(l.keepMin).toBeLessThanOrEqual(l.hotLimit);
   });
 
-  it("caps 1M-context cloud models at 80k/40k so MemoChain still folds", () => {
+  it("scales with the user's Context memory setting (1M local model folds at 800k)", () => {
+    // 2026-11-29: the 80k hard cap is GONE - the per-model setting the user
+    // sets in Models Settings IS the budget. 1M -> 800k/500k, 200k -> 160k/100k.
     expect(foldLimitsFor(1_000_000)).toEqual({
-      hotLimit: MEMOCHAIN_HOT_LIMIT,
-      keepMin: MEMOCHAIN_KEEP_MIN,
+      hotLimit: 800_000,
+      keepMin: 500_000,
     });
     expect(foldLimitsFor(200_000)).toEqual({
-      hotLimit: MEMOCHAIN_HOT_LIMIT,
-      keepMin: MEMOCHAIN_KEEP_MIN,
+      hotLimit: 160_000,
+      keepMin: 100_000,
     });
+    // Degenerate windows keep the floors.
+    expect(foldLimitsFor(1_000)).toEqual({ hotLimit: 1_000, keepMin: 500 });
   });
 
   it("decideFold fires under a scaled hot limit (small-window fold works)", () => {

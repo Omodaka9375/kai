@@ -74,13 +74,13 @@ export const MEMOCHAIN_HOT_LIMIT = 80_000;
 /** Never fold below this many tokens even when the window overflows. */
 export const MEMOCHAIN_KEEP_MIN = 40_000;
 
-/** Fold budgets derived from the model's CONTEXT LIMIT (2026-11-26 local-
- *  endpoint toggle): the fixed 80k/40k defaults cap cloud/1M-context models
- *  so MemoChain actually folds instead of growing to 800k tokens, while a
- *  smaller local Ollama/LM Studio model (8k-32k window) scales down so it
- *  folds before overflowing its real window: hot = min(80k, 80% of limit),
- *  keep-floor = min(40k, 50% of limit). A missing/zero limit keeps the
- *  80k/40k defaults. */
+/** Fold budgets derived from the model's CONTEXT LIMIT - the per-model
+ *  "Context memory" the user sets in Settings -> Models (2026-11-29: the
+ *  setting is read, not capped): hot = 80% of the user's limit, keep-floor =
+ *  50%. A 1M local model folds at 800k, an 8k Ollama model at 6.4k. The
+ *  former 80k hard cap is gone - the user's setting IS the budget. Floors
+ *  (1k/500) still protect degenerate windows, and a missing/zero limit keeps
+ *  the 80k/40k defaults. */
 export function foldLimitsFor(contextLimit?: number): {
   hotLimit: number;
   keepMin: number;
@@ -88,14 +88,8 @@ export function foldLimitsFor(contextLimit?: number): {
   if (!contextLimit || contextLimit <= 0) {
     return { hotLimit: MEMOCHAIN_HOT_LIMIT, keepMin: MEMOCHAIN_KEEP_MIN };
   }
-  const hotLimit = Math.min(
-    MEMOCHAIN_HOT_LIMIT,
-    Math.max(1_000, Math.floor(contextLimit * 0.8)),
-  );
-  const keepMin = Math.min(
-    MEMOCHAIN_KEEP_MIN,
-    Math.max(500, Math.floor(contextLimit * 0.5)),
-  );
+  const hotLimit = Math.max(1_000, Math.floor(contextLimit * 0.8));
+  const keepMin = Math.max(500, Math.floor(contextLimit * 0.5));
   // keepMin can never exceed hotLimit (decideFold clamps too, but the
   // derived values should already be sane).
   return { hotLimit, keepMin: Math.min(keepMin, hotLimit) };
