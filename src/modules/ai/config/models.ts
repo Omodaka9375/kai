@@ -19,8 +19,11 @@ export type VisionOverride = "auto" | "on" | "off";
 
 /** Thinking / extended reasoning mode. Off = no thinking. Low/Med/High map to
  *  provider-specific budget tokens or effort levels. Only applies to models
- *  tagged "reasoning". */
-export type ThinkingMode = "off" | "low" | "medium" | "high";
+ *  tagged "reasoning". XHIGH (2026-11-30): Claude 5.x adaptive effort and the
+ *  OpenRouter gateway accept a level above high (xhigh / ~95% budget); the
+ *  ladder exposes it and each provider map translates or CLAMPS it - never
+ *  send a value the target API rejects. */
+export type ThinkingMode = "off" | "low" | "medium" | "high" | "xhigh";
 
 /** Token budgets per thinking mode for Anthropic (thinking.budgetTokens). */
 export const THINKING_BUDGET_ANTHROPIC: Record<ThinkingMode, number> = {
@@ -28,6 +31,7 @@ export const THINKING_BUDGET_ANTHROPIC: Record<ThinkingMode, number> = {
   low: 4000,
   medium: 16000,
   high: 32000,
+  xhigh: 64000,
 };
 
 /** Effort levels per thinking mode for Anthropic ADAPTIVE thinking
@@ -37,6 +41,9 @@ export const ANTHROPIC_ADAPTIVE_EFFORT: Record<ThinkingMode, string> = {
   low: "low",
   medium: "medium",
   high: "high",
+  // Claude 5.x effort enum goes to xhigh above high (OpenRouter's
+  // normalization table: low, medium, high, xhigh, max).
+  xhigh: "xhigh",
 };
 
 /** Reasoning effort strings per mode for OpenAI. */
@@ -45,6 +52,8 @@ export const THINKING_EFFORT_OPENAI: Record<ThinkingMode, string> = {
   low: "low",
   medium: "medium",
   high: "high",
+  // OpenAI's direct enum stops at high (minimal/low/medium/high) - clamp.
+  xhigh: "high",
 };
 
 /** Reasoning effort strings per mode for OpenRouter's `reasoning` param. */
@@ -53,6 +62,9 @@ export const THINKING_EFFORT_OPENROUTER: Record<ThinkingMode, string> = {
   low: "low",
   medium: "medium",
   high: "high",
+  // The gateway accepts xhigh natively and translates it to each
+  // upstream's own vocabulary (OpenRouter reasoning-tokens docs).
+  xhigh: "xhigh",
 };
 
 /** Reasoning effort strings per mode for DeepSeek's OpenAI-format
@@ -63,6 +75,9 @@ export const THINKING_EFFORT_DEEPSEEK: Record<ThinkingMode, string> = {
   low: "low",
   medium: "high",
   high: "high",
+  // DeepSeek accepts low/high/max; its enum has no xhigh - clamp to high
+  // ("max" would silently max out EVERY medium+ request, not just xhigh).
+  xhigh: "high",
 };
 
 /** Thinking budget tokens for Google Gemini. */
@@ -71,6 +86,7 @@ export const THINKING_BUDGET_GOOGLE: Record<ThinkingMode, number> = {
   low: 4096,
   medium: 8192,
   high: 16384,
+  xhigh: 32768,
 };
 
 /** Reasoning effort strings per mode for xAI (Grok). The chat endpoint only
@@ -80,6 +96,9 @@ export const THINKING_EFFORT_XAI: Record<ThinkingMode, string> = {
   low: "low",
   medium: "high",
   high: "high",
+  // xhigh exists from grok-4.6 onward but the chat endpoint enum we target
+  // is low/high only - clamp.
+  xhigh: "high",
 };
 
 /** Reasoning effort strings per mode for Groq. Groq's `reasoning_effort`
@@ -90,6 +109,8 @@ export const THINKING_EFFORT_GROQ: Record<ThinkingMode, string> = {
   low: "low",
   medium: "medium",
   high: "high",
+  // Groq's enum is none/default/low/medium/high - clamp.
+  xhigh: "high",
 };
 
 export type ModelInfo = {

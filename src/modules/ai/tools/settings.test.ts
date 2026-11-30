@@ -152,7 +152,7 @@ describe("settings (read) - coverage & options", () => {
       "powershell",
       "pwsh",
     ]);
-    expect(out.options.thinkingMode).toEqual(["off", "low", "medium", "high"]);
+    expect(out.options.thinkingMode).toEqual(["off", "low", "medium", "high", "xhigh"]);
     // Current values ride along - the model can answer "what's my theme".
     expect(out.settings.theme).toBe("system");
     expect(out.settings.networkPolicy).toBe("full");

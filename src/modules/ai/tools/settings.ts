@@ -74,7 +74,7 @@ import type { ToolContext } from "./context";
 
 /** Theme options shared by the read tool and the cosmetic schema. */
 const THEMES = ["system", "light", "dark"] as const;
-const THINKING_MODES = ["off", "low", "medium", "high"] as const;
+const THINKING_MODES = ["off", "low", "medium", "high", "xhigh"] as const;
 /** Documented defaultShell choices (a custom path is also accepted). */
 const SHELLS = ["auto", "cmd", "powershell", "pwsh"] as const;
 

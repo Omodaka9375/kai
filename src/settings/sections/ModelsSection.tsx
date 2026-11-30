@@ -564,7 +564,7 @@ function OpenAICompatibleBlock({
 
         <FieldRow label="Reasoning">
           <div className="flex items-center gap-0.5">
-            {(["off", "low", "medium", "high"] as ThinkingMode[]).map((mode) => (
+            {(["off", "low", "medium", "high", "xhigh"] as ThinkingMode[]).map((mode) => (
               <Button
                 key={mode}
                 size="sm"

@@ -87,12 +87,13 @@ const PROVIDER_SHORT_LABEL: Partial<Record<ProviderId, string>> = {
 
 type Tab = "all" | "favorites" | "recent";
 
-const THINKING_CYCLE: ThinkingMode[] = ["off", "low", "medium", "high"];
+const THINKING_CYCLE: ThinkingMode[] = ["off", "low", "medium", "high", "xhigh"];
 const THINKING_ICON_LABEL: Record<ThinkingMode, string> = {
   off: "off",
   low: "low",
   medium: "med",
   high: "high",
+  xhigh: "xhigh",
 };
 
 function cycleThinkingMode(current: ThinkingMode): ThinkingMode {
