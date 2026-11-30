@@ -329,6 +329,49 @@ describe("chatStore exports", () => {
   });
 
   describe("workspace switching", () => {
+    it("persists each session's META into its OWN project's file (background-card revert bug)", async () => {
+      // 2026-11-30 "Double Spark reverted to Nov 29": the global in-memory
+      // list holds every open project's metas, but persistActiveSessionsList
+      // used to write the whole list into the FOREGROUND project's file,
+      // where the owner filter dropped all other projects' metas - they
+      // were never persisted anywhere. A session chatted on a background
+      // Workspaces card lost its meta on restart (the messages:<id> blob
+      // survived, orphaned). Pin: after ANY persist from the foreground, a
+      // background project's list entry must land in ITS OWN scoped file.
+      const store = mod.useChatStore;
+      const { scopedPath } = await import("../lib/sessions");
+
+      const fgRoot = "D:/meta-route-fg";
+      const bgRoot = "D:/meta-route-bg";
+      // Foreground hydration first (sets the module scope).
+      await store.getState().hydrateSessions(fgRoot);
+
+      // A background project's session enters the global in-memory list
+      // (the Workspaces-card + path: newSessionForProject does exactly this).
+      const bgSession = {
+        id: "meta-route-bg-session",
+        title: "Background card chat",
+        createdAt: 2,
+        updatedAt: 2,
+        lastMessageCount: 1,
+        workspaceRoot: bgRoot,
+        workspaceEnv: { kind: "local" as const },
+      };
+      store.setState({ sessions: [bgSession, ...store.getState().sessions] });
+
+      // Any meta-list persist (setSessionAutoApprove is a pure list write).
+      mod.setSessionAutoApprove(bgSession.id, "all");
+
+      // The background session's meta must be in the BACKGROUND project's
+      // own scoped file - not only in the foreground's.
+      const bgFile = sessionFiles.get(scopedPath(bgRoot)) ?? new Map();
+      const bgList = (await (bgFile.get("sessions") ?? [])) as { id: string }[];
+      expect(
+        bgList.some((s) => s.id === bgSession.id),
+        `background session meta must land in ${scopedPath(bgRoot)}, got: ${JSON.stringify(Array.from(bgFile.keys()))}`,
+      ).toBe(true);
+    });
+
     it("activates the new project's own session on a project switch", async () => {
       const store = mod.useChatStore;
 

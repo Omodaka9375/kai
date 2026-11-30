@@ -66,6 +66,7 @@ import {
   setSessionsScope,
   type SessionMeta,
 } from "../lib/sessions";
+import type { WorkspaceEnv } from "@/modules/workspace/env";
 import { pushRecentModel, persistProjectModel } from "../lib/modelPrefs";
 import { normalizeWorkspacePath } from "../lib/workspacePath";
 import { isWorkspaceTrusted } from "@/modules/workspace/workspaceTrust";
@@ -1029,10 +1030,42 @@ function persistActiveSessionsList(sessions: SessionMeta[]): void {
   // (Older builds persisted a fresh "New chat" on every boot per project —
   // that litter is what the session picker was drowning in.)
   const real = sessions.filter((s) => !isGhostSession(s));
-  const rt = getActiveProjectRuntime();
-  void (rt
-    ? saveSessionsListForRoot(rt.root, real, rt.env)
-    : saveSessionsList(real));
+
+  // PER-SESSION-ROOT ROUTING (2026-11-30 "project reverted to Nov 29" bug):
+  // the global in-memory `sessions` list holds EVERY open project's metas,
+  // but this persist used to write the whole list into the FOREGROUND
+  // project's file (getActiveProjectRuntime()), where saveSessionsListForRoot's
+  // owner filter DROPPED every other project's metas — they were never
+  // persisted to ANY file. A session chatted on a background Workspaces card
+  // (blobs route per-session root via saveMessagesRerouted, metas did not)
+  // then lost its META on restart: loadAll() found no list entry, the picker
+  // "reverted" to the last state that ever had a foreground visit, and the
+  // messages:<id> blob stayed behind as an orphan. Group the list by each
+  // session's OWN recorded root and write every group into its own scoped
+  // file; sessions with no root stay in the legacy global file. The
+  // foreground project's group keeps the old fast path semantics.
+  const groups = new Map<
+    string,
+    { root: string | null | undefined; env?: WorkspaceEnv; metas: SessionMeta[] }
+  >();
+  for (const s of real) {
+    const root = sessionRoots.get(s.id) ?? s.workspaceRoot ?? getActiveProjectRuntime()?.root;
+    const env = s.workspaceEnv ?? undefined;
+    const file = scopedPath(root, env);
+    let g = groups.get(file);
+    if (!g) {
+      g = { root, env, metas: [] };
+      groups.set(file, g);
+    }
+    g.metas.push(s);
+  }
+  for (const g of groups.values()) {
+    void saveSessionsListForRoot(g.root, g.metas, g.env);
+  }
+  // No open runtime at all (headless/test): legacy global path.
+  if (groups.size === 0 && !getActiveProjectRuntime()) {
+    void saveSessionsList(real);
+  }
 }
 function persistActiveSessionId(id: string | null): void {
   // Ghost guard: never persist the id of a content-less placeholder — the
