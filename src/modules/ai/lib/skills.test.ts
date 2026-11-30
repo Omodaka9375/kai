@@ -443,3 +443,29 @@ describe("agent-authored skills refresh the live picker (2026-11-03 report)", ()
     expect(storeSrc).toContain('const CHANGED_EVENT = "Kai://ai-skills-changed";');
   });
 });
+
+describe("legacy snippet import is ONE-TIME (2026-11-30 deleted-skill resurrection)", () => {
+  // User report: a user-made skill (migrated from a legacy snippet) was
+  // deleted in Settings and came back after every restart. The migration
+  // had NO persisted marker - its only guard was module-scope `migrationRan`
+  // (resets every boot) + `skillExists` (false exactly when the skill was
+  // deleted), so the legacy kai-snippets.json row re-imported on every
+  // boot. Pin: a marker INSIDE the legacy file makes the import run once;
+  // deleting a migrated skill then sticks.
+  const storeSrc = readFileSync(new URL("../store/skillsStore.ts", import.meta.url), "utf8");
+
+  it("the import is guarded by a persisted marker in the legacy file", () => {
+    expect(storeSrc).toContain('const LEGACY_MIGRATED_KEY = "migratedToSkills";');
+    // The import loop lives INSIDE the not-yet-migrated branch...
+    const gateIdx = storeSrc.indexOf("get<boolean>(LEGACY_MIGRATED_KEY)");
+    const loopIdx = storeSrc.indexOf("legacySnippetToDraft(snip)");
+    expect(gateIdx).toBeGreaterThan(-1);
+    expect(loopIdx).toBeGreaterThan(gateIdx);
+    // ...and the marker is set + saved right after the loop, BEFORE the
+    // factory-seed block - so a later delete is never re-imported.
+    const setIdx = storeSrc.indexOf(`legacy.set(LEGACY_MIGRATED_KEY, true)`);
+    const seedIdx = storeSrc.indexOf("for (const seed of BUILTIN_SKILLS)");
+    expect(setIdx).toBeGreaterThan(loopIdx);
+    expect(seedIdx).toBeGreaterThan(setIdx);
+  });
+});

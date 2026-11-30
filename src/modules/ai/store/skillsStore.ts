@@ -36,6 +36,8 @@ import {
 const CHANGED_EVENT = "Kai://ai-skills-changed";
 const LEGACY_SNIPPETS_STORE = "kai-snippets.json";
 const LEGACY_SNIPPETS_KEY = "snippets";
+/** Marker key inside the legacy snippets file: the one-time import ran. */
+const LEGACY_MIGRATED_KEY = "migratedToSkills";
 
 type State = {
   hydrated: boolean;
@@ -72,22 +74,49 @@ async function readLegacySnippets(): Promise<LegacySnippetRow[]> {
   }
 }
 
+/** Open the legacy snippets LazyStore (shared by the marker + import paths). */
+async function legacyStore(): Promise<import("@tauri-apps/plugin-store").LazyStore | null> {
+  try {
+    const { LazyStore } = await import("@tauri-apps/plugin-store");
+    return new LazyStore(LEGACY_SNIPPETS_STORE, { defaults: {}, autoSave: 200 });
+  } catch {
+    return null;
+  }
+}
+
 async function migrateLegacyAndSeed(force = false): Promise<void> {
   if (migrationRan && !force) return;
   migrationRan = true;
   const root = await globalSkillsRoot();
   await invokeCreateDir(root);
-  // 1. Legacy snippets → global skill folders (skip ones already migrated).
-  const legacy = await readLegacySnippets();
-  for (const snip of legacy) {
-    const draft = legacySnippetToDraft(snip);
-    if (!draft.name || !draft.content?.trim()) continue;
-    try {
-      if (!(await skillExists(root, draft.name, null))) {
-        await writeSkill(root, draft, null);
+  // 1. Legacy snippets → global skill folders (ONE-TIME, marker-guarded).
+  // The migration used to re-run every boot, re-importing a snippet the
+  // user had DELETED as a skill - "delete a skill and it comes back after
+  // restart" (2026-11-30). The marker (migratedToSkills inside the legacy
+  // file) makes the import run exactly once; deleting a migrated skill
+  // then sticks, because nothing re-creates it.
+  {
+    const legacy = await legacyStore();
+    if (legacy) {
+      const migrated = await legacy
+        .get<boolean>(LEGACY_MIGRATED_KEY)
+        .catch(() => false);
+      if (!migrated) {
+        const rows = await readLegacySnippets();
+        for (const snip of rows) {
+          const draft = legacySnippetToDraft(snip);
+          if (!draft.name || !draft.content?.trim()) continue;
+          try {
+            if (!(await skillExists(root, draft.name, null))) {
+              await writeSkill(root, draft, null);
+            }
+          } catch {
+            // one bad snippet never blocks the rest
+          }
+        }
+        await legacy.set(LEGACY_MIGRATED_KEY, true).catch(() => {});
+        await legacy.save().catch(() => {});
       }
-    } catch {
-      // one bad snippet never blocks the rest
     }
   }
   // 2. Factory seeds — add when missing (fresh install or deleted seed).
