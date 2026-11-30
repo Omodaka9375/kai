@@ -56,6 +56,22 @@ export const THINKING_EFFORT_OPENAI: Record<ThinkingMode, string> = {
   xhigh: "high",
 };
 
+/** Reasoning effort strings per mode for OpenAI-COMPATIBLE endpoints (vLLM,
+ *  Ollama, LM Studio, Z.AI, Fireworks, ...). DISTINCT from the OpenAI map on
+ *  xhigh (2026-11-30): local backends pass `reasoning_effort` through verbatim
+ *  and accept the full effort vocabulary (vLLM maps xhigh/max to its budget
+ *  tiers; DeepSeek-format backends accept max) - so xhigh is sent AS xhigh,
+ *  never clamped down to high. A backend that does not know the value ignores
+ *  or errors per its own docs; that is the user's choice, not ours to
+ *  pre-clamp. */
+export const THINKING_EFFORT_OPENAI_COMPATIBLE: Record<ThinkingMode, string> = {
+  off: "",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+};
+
 /** Reasoning effort strings per mode for OpenRouter's `reasoning` param. */
 export const THINKING_EFFORT_OPENROUTER: Record<ThinkingMode, string> = {
   off: "",

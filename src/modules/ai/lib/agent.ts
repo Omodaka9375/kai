@@ -20,6 +20,7 @@ import {
   ANTHROPIC_ADAPTIVE_EFFORT,
   THINKING_BUDGET_GOOGLE,
   THINKING_EFFORT_OPENAI,
+  THINKING_EFFORT_OPENAI_COMPATIBLE,
   THINKING_EFFORT_OPENROUTER,
   THINKING_EFFORT_DEEPSEEK,
   THINKING_EFFORT_GROQ,
@@ -1132,7 +1133,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
         // and the param never sent. See the four-key merge in
         // @ai-sdk/openai-compatible/dist getArgs().
         thinkingProviderOpts.openaiCompatible = {
-          reasoningEffort: THINKING_EFFORT_OPENAI[thinkingMode],
+          reasoningEffort: THINKING_EFFORT_OPENAI_COMPATIBLE[thinkingMode],
         };
         break;
       case "openrouter":
