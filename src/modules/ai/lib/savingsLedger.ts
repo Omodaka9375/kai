@@ -7,7 +7,10 @@
  *  - unchanged re-reads: read_file returned a preview / not_modified stub
  *    instead of the full file body (the model had the bytes already);
  *  - output caps: a central token budget truncated an oversized tool result
- *    that would otherwise have shipped whole.
+ *    that would otherwise have shipped whole;
+ *  - tool diet (/code, 2026-11-30): a Code-mode request shipped the ~17-tool
+ *    coding core instead of the full registry; counterfactual = full-set
+ *    schema chars, actual = diet chars, noted once per run.
  *
  * HONESTY RULES (the ledger's failure mode must be "looks worse than it
  * is", never "invented savings"):
@@ -25,7 +28,11 @@
  *     MemoChain savings immutability rule.
  */
 
-export type ToolSavingsKind = "unchanged-read" | "output-cap" | "not-modified";
+export type ToolSavingsKind =
+  | "unchanged-read"
+  | "output-cap"
+  | "not-modified"
+  | "tool-diet";
 
 type SavingsEntry = { tokens: number; usd: number; events: number };
 

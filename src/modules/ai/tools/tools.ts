@@ -32,6 +32,34 @@ import { buildReflexTools } from "./reflex";
 
 export { resolvePath, type ToolContext } from "./context";
 
+/** CODE MODE allowlist (2026-11-30): the coding core that ships when a
+ *  session runs /code. Every id must exist in the live registry - pinned
+ *  by codeMode.test.ts against the tools sources so a rename fails CI
+ *  instead of silently shrinking the diet. Curated for: locate -> read ->
+ *  edit -> run -> verify. */
+export const CODE_MODE_TOOLS: readonly string[] = [
+  // Locate
+  "grep",
+  "glob",
+  "list_directory",
+  "read_file",
+  "get_terminal_output",
+  // Edit (with undo + recovery)
+  "edit",
+  "batch_edit",
+  "write_file",
+  "replace_exact",
+  "checkpoint_undo",
+  "create_directory",
+  // Run / verify
+  "bash_run",
+  "bash_background",
+  "bash_logs",
+  "bash_list",
+  // Trajectory
+  "todo_write",
+];
+
 /** Core tools: filesystem, editing, shell, terminal — always available. */
 export function buildCoreTools(ctx: import("./context").ToolContext) {
   return {

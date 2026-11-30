@@ -2,6 +2,7 @@ import CheckListIcon from "@hugeicons/core-free-icons/CheckListIcon";
 import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import ArrowShrink01Icon from "@hugeicons/core-free-icons/ArrowShrink01Icon";
 import EraserIcon from "@hugeicons/core-free-icons/EraserIcon";
+import CodeIcon from "@hugeicons/core-free-icons/CodeIcon";
 import { usePlanStore } from "../store/planStore";
 
 /**
@@ -91,6 +92,12 @@ export const SLASH_COMMANDS: Record<string, SlashCommandMeta> = {
     label: "Toggle memory for this session",
     icon: EraserIcon,
   },
+  code: {
+    name: "code",
+    invocation: "/code",
+    label: "Code mode - token diet (coding core tools only)",
+    icon: CodeIcon,
+  },
 };
 
 export const Kai_CMD_RE =
@@ -179,6 +186,36 @@ export async function tryRunSlashCommand(
         toast: nowClean
           ? "Memory off for this session — next request starts blank (project memory untouched). /clean off to restore."
           : "Memory restored for this session.",
+      };
+    }
+    case "code": {
+      // CODE MODE (2026-11-30): per-session token diet - from the NEXT
+      // request on, this session ships a ~17-tool coding core instead of
+      // the full registry, with the slim system prompt. Same shape as
+      // /clean: session-scoped, persisted, frozen per run so the
+      // prompt-cache prefix never flips mid-run. /code off restores.
+      const { useChatStore } = await import("../store/chatStore");
+      const { getSessionPreferences, setSessionPreferences } = await import(
+        "../store/sessionPreferences"
+      );
+      const store = useChatStore.getState();
+      const sessionId =
+        opts?.sessionId ??
+        (store as { activeSessionId?: string | null }).activeSessionId ??
+        null;
+      if (!sessionId) {
+        return { kind: "handled", toast: "No active session" };
+      }
+      const turnOff = tail === "off" || tail === "exit";
+      const nowCode = turnOff
+        ? false
+        : !getSessionPreferences(sessionId).codeMode;
+      setSessionPreferences(sessionId, { codeMode: nowCode || undefined });
+      return {
+        kind: "handled",
+        toast: nowCode
+          ? "Code mode on - next request ships the coding core only (~17 tools, slim prompt). /code off to restore."
+          : "Code mode off - full toolset restored.",
       };
     }
     default:

@@ -14,9 +14,17 @@ export type SessionPreferences = {
    *  into the system prompt — a tabula-rasa view of the project. The FILE
    *  is untouched: every other session (and other agents) keep their
    *  memory. Per-session, persisted so the flag survives restarts.
-   *  save_memory still works from this session (it writes the shared
+   *    save_memory still works from this session (it writes the shared
    *  file — deliberate: knowledge discovered here should persist). */
   memoryClean?: boolean;
+  /** CODE MODE (2026-11-30): per-session token diet. When true, this
+   *  session's requests carry a ~15-tool coding core instead of the full
+   *  70-tool registry, and the system prompt drops the sections that only
+   *  describe the pruned tools (screen, MCP, social/media/web/skills).
+   *  Frozen per session start -> the prompt-cache prefix stays stable.
+   *  Toggled by /code, restored by /code off. APPROVALS, sandbox, fencing
+   *  and redaction are UNCHANGED - the model just sees a smaller menu. */
+  codeMode?: boolean;
 };
 
 const store = new LazyStore("kai-session-preferences.json", { defaults: {}, autoSave: 200 });

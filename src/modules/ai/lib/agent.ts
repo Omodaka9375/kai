@@ -8,6 +8,7 @@ import {
   type UIMessage,
 } from "ai";
 import {
+  CODE_MODE_TOOL_NOTICE,
   DEFAULT_MODEL_ID,
   getModel,
   getModelContextLimit,
@@ -28,7 +29,9 @@ import {
   type ThinkingMode,
 } from "../config";
 import { getModelPricing, isProxyManagedModel } from "../config";
-import { buildTools, type ToolContext } from "../tools/tools";
+import { noteToolSavings } from "./savingsLedger";
+import { buildTools, CODE_MODE_TOOLS, type ToolContext } from "../tools/tools";
+import { getSessionPreferences } from "../store/sessionPreferences";
 import { repairEditToolCallInput } from "../tools/edit";
 import { primeXBearerPresence, xBearerKnownAbsent } from "../tools/social";
 import { compactModelMessagesDetailed } from "./compact";
@@ -310,8 +313,35 @@ export function buildStableSystem(
   customInstructions: string | undefined,
   projectMemory: string | null,
   stackInfo?: StackInfo | null,
+  codeMode?: boolean,
 ): string {
-  const base = SYSTEM_PROMPT;
+  // CODE MODE (2026-11-30): section SWAP, not string surgery - the diet
+  // prompt is a distinct assembly, frozen for the session, so the
+  // prompt-cache prefix stays byte-stable. Tools/MCP/screen sections go;
+  // the reduced-tool notice rides in their place. Everything the coding
+  // core exercises (env, principles, editing, paths, shell, output style)
+  // stays verbatim.
+  let base = SYSTEM_PROMPT;
+  if (codeMode) {
+    const cutStart = base.indexOf("# Tools\n");
+    const cutEnd = base.indexOf("# Editing");
+    if (cutStart >= 0 && cutEnd > cutStart) {
+      base =
+        base.slice(0, cutStart) +
+        CODE_MODE_TOOL_NOTICE +
+        "\n\n" +
+        base.slice(cutEnd);
+    }
+    // Second cut: the screen-access and MCP sections sit between "# Shell"
+    // and "# Output style" - both describe pruned tools. Remove them as
+    // one block (still a section SWAP with stable indices per session).
+    const screenStart = base.indexOf("# Screen access");
+    const mcpStart = base.indexOf("# MCP servers");
+    const styleStart = base.indexOf("# Output style");
+    if (screenStart >= 0 && mcpStart > screenStart && styleStart > mcpStart) {
+      base = base.slice(0, screenStart) + base.slice(styleStart);
+    }
+  }
   const personaBlock = persona?.instructions.trim()
     ? `\n\n## ACTIVE AGENT — ${persona.name}\nYour name is "${persona.name}". When the user asks your name or addresses you, answer with it.\n${persona.instructions.trim()}`
     : "";
@@ -415,6 +445,12 @@ export type RunAgentOptions = {
    *  `x-session-id` for keyless local endpoints that want it. Null/absent =
    *  one-shot call (no memory folding). */
   sessionId?: string | null;
+  /** CODE MODE (2026-11-30): per-session token diet (the /code command).
+   *  When true the run ships the ~17-tool coding core instead of the full
+   *  registry and the system prompt swaps its tool-dependent sections for
+   *  the reduced-set notice. Resolved ONCE at run start from the session
+   *  preference - frozen for the run so the cache prefix never flips. */
+  codeMode?: boolean;
 };
 
 /**
@@ -755,12 +791,23 @@ export async function runAgentStream(opts: RunAgentOptions) {
     opts.customVisionOverride,
   );
 
+  // CODE MODE (2026-11-30): resolve ONCE from the session preference (the
+  // explicit opts.codeMode wins - headless callers can force it). Frozen
+  // for the whole run: tools and prompt are the cache prefix, a mid-run
+  // flip would bust the cache every step - the opposite of saving.
+  const codeMode =
+    opts.codeMode ??
+    (opts.sessionId
+      ? getSessionPreferences(opts.sessionId).codeMode === true
+      : false);
+
   const stableSystem = buildStableSystem(
     modelId,
     opts.agentPersona ?? null,
     opts.customInstructions,
     opts.projectMemory ?? null,
     opts.stackInfo ?? null,
+    codeMode,
   ) + mcpBlock + fencePrompt + (canSee ? "" : `\n\n${NO_VISION_NOTICE}`);
 
   const rawHistory = stripUnsupportedImageParts(
@@ -1187,11 +1234,51 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // Defense in depth: buildSocialTools already prunes itself via the
   // primed cache; this second filter guarantees no social_read leaks into
   // the toolset even if the builder is bypassed (MCP merge, future refactor).
-  const prunedTools = xUnconfigured
+  const socialPruned = xUnconfigured
     ? Object.fromEntries(
         Object.entries(tools).filter(([name]) => name !== "social_read"),
       )
     : tools;
+  // CODE MODE DIET (2026-11-30): keep ONLY the coding-core allowlist
+  // (CODE_MODE_TOOLS pins the ids). MCP tools ride a different namespace
+  // (`server__name`) so they fall out with everything else - the diet is
+  // the whole point. The counterfactual (full-set chars) vs actual (diet
+  // chars) feeds the honest tool-savings ledger once per run.
+  let prunedTools: Record<string, unknown> = socialPruned as Record<string, unknown>;
+  if (codeMode) {
+    const diet = new Set(CODE_MODE_TOOLS);
+    const fullEntries = Object.entries(socialPruned as Record<string, unknown>);
+    const dietEntries = fullEntries.filter(([name]) => diet.has(name));
+    const missing = CODE_MODE_TOOLS.filter(
+      (name) => !dietEntries.some(([n]) => n === name),
+    );
+    if (missing.length > 0) {
+      // Refuse the diet rather than ship a holey one: a missing core tool
+      // means the registry drifted (rename/new builder) - fail OPEN to the
+      // full set and log, never a silently crippled session.
+      console.warn(
+        "[code-mode] allowlist tools missing from registry, keeping full set:",
+        missing.join(", "),
+      );
+    } else {
+      prunedTools = Object.fromEntries(dietEntries);
+      const counterfactualChars = fullEntries.reduce(
+        (acc, [, t]) => acc + JSON.stringify(t).length,
+        0,
+      );
+      const actualChars = dietEntries.reduce(
+        (acc, [, t]) => acc + JSON.stringify(t).length,
+        0,
+      );
+      noteToolSavings(
+        opts.sessionId,
+        "tool-diet",
+        counterfactualChars,
+        actualChars,
+        getModelPricing(modelId)?.input ?? null,
+      );
+    }
+  }
   const redactedTools = withToolRedaction(prunedTools as Record<string, unknown>);
   // Central deny-only guard: the backstop for any tool that skipped its
   // inline security check — notably MCP tools, whose inputs we never see

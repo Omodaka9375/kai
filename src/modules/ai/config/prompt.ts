@@ -99,15 +99,27 @@ You have function-calling tools. Invoke them by making tool calls — NEVER writ
 - Refused reads on sensitive files (.env, .ssh, credentials) are final — don't retry.`;
 
 /**
- * Appended to the system prompt when the SELECTED model has no vision
- * support. The base prompt's "# Screen access" section (whose privacy rules
- * still apply to the OCR path) otherwise tells every model to "describe what
- * you actually see" — a text-only model that takes a screenshot receives
- * OCR-extracted text but believes it looked at pixels, and hallucinates
- * visual descriptions. This notice states the truth and resolves the
- * contradiction; it does not remove look_at_screen, whose OCR fallback is
- * exactly how a non-vision model reads GUI dialogs.
+ * CODE MODE notice (2026-11-30): replaces the base prompt's tool-dependent
+ * guidance (the "# Tools", "# Tool budget" tool-list lines, "# Screen access",
+ * "# MCP servers" sections and the social/web/mail/media/skills bullets)
+ * when a /code session runs. The slimming happens by SECTION SWAP, not by
+ * per-request string surgery - the diet prompt is assembled once per session
+ * start, so the prompt-cache prefix stays byte-stable for the session's life.
+ * Kept: environment, operating principles, editing, path resolution, shell
+ * discipline, output style - everything the coding core still exercises.
  */
+export const CODE_MODE_TOOL_NOTICE = `# Tools - Code mode (reduced set)
+This session runs in CODE MODE: a token diet. You have the coding core only -
+locate (grep, glob, list_directory, read_file, get_terminal_output), edit
+(edit, batch_edit, write_file, replace_exact, create_directory,
+checkpoint_undo), run (bash_run, bash_background, bash_logs, bash_list) and
+trajectory (todo_write). The full registry (screen, web, social, mail, media
+generation, skills, groups, reminders, radio, vault, MCP) is NOT available
+here. Do not call tools outside this list; do not suggest the user toggle the
+mode for a task the core covers. If the task genuinely needs a pruned tool
+(e.g. open a browser, read X, generate media), say so and ask the user to
+run /code off - do NOT silently downgrade or fake the capability.`;
+
 export const NO_VISION_NOTICE = `# Vision mode — INACTIVE
 The selected model cannot see images. Screenshots, pasted images and image
 attachments are delivered to you as OCR-extracted text (or size/format
