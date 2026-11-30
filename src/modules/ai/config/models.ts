@@ -501,7 +501,10 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Snappy GPT via OpenRouter.",
     capabilities: { intelligence: 4, speed: 4, cost: 4 },
-    tags: ["vision", "tools"],
+    // reasoning tag (2026-11-30 live-catalog check): OR lists efforts
+    // xhigh,high,medium,low,none for this id - the missing tag gated
+    // thinking off entirely, hiding a native xhigh model.
+    tags: ["vision", "reasoning", "tools"],
   },
   {
     id: "google/gemini-3.1-pro-preview",
@@ -537,7 +540,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Moonshot's agentic flagship.",
     capabilities: { intelligence: 5, speed: 3, cost: 4 },
-    tags: ["vision", "tools", "coding"],
+    tags: ["vision", "reasoning", "tools", "coding"], // reasoning tag (2026-11-30 live-catalog check): default_enabled true (effort enum unpublished; gateway translates)
   },
   {
     id: "moonshotai/kimi-k3",
@@ -546,7 +549,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Moonshot's latest flagship with 1M context and enhanced reasoning.",
     capabilities: { intelligence: 5, speed: 3, cost: 3 },
-    tags: ["vision", "tools", "coding"],
+    tags: ["vision", "reasoning", "tools", "coding"], // reasoning tag (2026-11-30 live-catalog check): efforts max,high,low,none
   },
   {
     id: "qwen/qwen3.7-max",
@@ -564,7 +567,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "High-speed balanced model from Alibaba.",
     capabilities: { intelligence: 4, speed: 4, cost: 4 },
-    tags: ["tools", "coding"],
+    tags: ["reasoning", "tools", "coding"], // reasoning tag (2026-11-30 live-catalog check): default_enabled true
   },
   {
     id: "qwen/qwen3.7-flash",
@@ -573,7 +576,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Fast, cheap Qwen tier for high-throughput tasks.",
     capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["tools"],
+    tags: ["reasoning", "tools"], // reasoning tag (2026-11-30 live-catalog check): default_enabled true
   },
   {
     id: "qwen/qwen3.6-27b",
@@ -582,7 +585,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Compact Qwen for lightweight coding and chat.",
     capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["reasoning", "tools", "coding"], // reasoning tag (2026-11-30 live-catalog check): default_enabled true
   },
   {
     id: "z-ai/glm-5.2",
@@ -629,7 +632,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Multimodal 1M-context model — agentic work, coding, long-horizon.",
     capabilities: { intelligence: 4, speed: 4, cost: 4 },
-    tags: ["vision", "tools", "coding"],
+    tags: ["vision", "reasoning", "tools", "coding"], // reasoning tag (2026-11-30 live-catalog check): default_enabled true
   },
   {
     id: "google/gemini-3.5-flash-lite",
@@ -638,7 +641,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Ultra-efficient subagent tier — focused tasks in multi-agent workflows.",
     capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["vision", "tools"],
+    tags: ["vision", "reasoning", "tools"], // reasoning tag (2026-11-30 live-catalog check): efforts high,medium,low,minimal
   },
   {
     id: "poolside/laguna-s-2.1",
@@ -656,7 +659,7 @@ export const MODELS = [
     hint: "OpenRouter",
     description: "Open-weight multimodal MoE — 41B active / 975B total.",
     capabilities: { intelligence: 4, speed: 3, cost: 4 },
-    tags: ["vision", "tools", "coding"],
+    tags: ["vision", "reasoning", "tools", "coding"], // reasoning tag (2026-11-30 live-catalog check): efforts max,high,medium,low,minimal,none
   },
   {
     id: "meituan/longcat-2.0",
