@@ -4,6 +4,19 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [3.6.3]
+
+- Sessions: fixed the "project reverted to an old date" bug - a session chatted on a background Workspaces card lost its session meta on every restart. The meta list used to be written into the FOREGROUND project's file (whose owner filter dropped every other project's entries), so background sessions survived only as orphaned transcripts. Meta lists now persist per-session root into each project's own file. Deleted sessions in this state can be recovered - the transcripts were never lost.
+- Skills: user-made skills no longer resurrect after restart - the one-time legacy snippet import re-ran on every boot, re-creating any skill it had ever migrated (delete -> restart -> back). The import is now guarded by a persisted marker; deleting a migrated skill sticks.
+- Agent: Code mode (`/code`) - a per-session token diet that swaps the full tool belt for a 17-tool coding core plus a slim system prompt, with honest ledger accounting of what the diet saved.
+- Thinking: new xhigh thinking level - the ladder extends to xhigh and per-provider maps translate or clamp it per backend support.
+- Thinking: local OpenAI-compatible models send xhigh reasoning_effort verbatim (dedicated compat map, no clamp to high).
+- Thinking: the reasoning tag is restored on 10 OpenRouter models per the live catalog (thinking was previously gated off).
+- Thinking: test-output compaction plus heuristic effort auto-routing for requests without an explicit effort.
+- Docs: drift gate for ARCHITECTURE-BREAKDOWN.md (path claims, module enumerations, provider count) - CI now fails when the doc lies about the code.
+
+---
+
 ## [3.6.2]
 
 - MemoChain: fixed the "Unhandled rejection: Cannot access 'K' before initialization" banner - the background fact-extraction chain referenced a binding declared ~100 lines later, and the callback could fire during an await before initialization (async temporal dead zone). The ledger context is now declared before the fold block.
