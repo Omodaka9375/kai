@@ -31,6 +31,7 @@ import {
 } from "../config";
 import { getModelPricing, isProxyManagedModel } from "../config";
 import { noteToolSavings } from "./savingsLedger";
+import { routeThinkingMode } from "./effortRouter";
 import { buildTools, CODE_MODE_TOOLS, type ToolContext } from "../tools/tools";
 import { getSessionPreferences } from "../store/sessionPreferences";
 import { repairEditToolCallInput } from "../tools/edit";
@@ -1061,9 +1062,20 @@ export async function runAgentStream(opts: RunAgentOptions) {
 
   const finalMessages = applyCacheBreakpoints(messages, provider);
 
-  // Build provider-specific thinking / reasoning options.
-  const thinkingMode: ThinkingMode = (opts.thinkingMode ?? "off") as ThinkingMode;
-  const modelTags = getModel(modelId).tags;
+// Build provider-specific thinking / reasoning options.
+const pinnedThinkingMode: ThinkingMode = (opts.thinkingMode ?? "off") as ThinkingMode;
+// EFFORT AUTO-ROUTING (2026-11-30, caveman Auto inspired): heuristic
+// per-ask step-DOWN for simple asks on the heavy tiers. The PINNED mode
+// (user store) is never changed; only this request's effort rides lower.
+// Reads the last user message of the run - the ask driving the whole turn.
+const lastUserText = [...opts.uiMessages]
+  .reverse()
+  .find((m) => m.role === "user")?.parts
+  ?.map((p) => ("text" in p ? String(p.text) : ""))
+  .join(" ") ?? null;
+const routed = routeThinkingMode(pinnedThinkingMode, lastUserText);
+const thinkingMode: ThinkingMode = routed.mode;
+const modelTags = getModel(modelId).tags;
   const isReasoningModel = modelTags?.includes("reasoning");
   // Custom endpoints always allow thinking so users can control
   // reasoning effort for their local models.

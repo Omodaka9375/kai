@@ -20,6 +20,7 @@ import { noteRemoteSurfaceTouched } from "./provenance";
 import { presentationFor } from "./toolPresentations";
 import { capToolOutput, isCappedResult } from "./outputCap";
 import { noteToolSavings } from "./savingsLedger";
+import { compactToolResultStreams } from "./testCompact";
 
 type ToolDef = any;
 
@@ -93,6 +94,21 @@ export function withToolGuard(
     const wrapped = { ...toolDef };
     (wrapped as any).execute = async (...args: any[]) => {
       let raw = await (execute as (...a: unknown[]) => unknown)(...args);
+      // TEST-OUTPUT COMPACTION (2026-11-30, caveman test-summary inspired):
+      // format-aware, deterministic folding of verbose test-run output
+      // (go test -v / cargo test / vitest / pytest / mocha) BEFORE the
+      // generic cap - failures and summaries stay verbatim, runs of
+      // passing lines fold into counted markers. Fail-open: unrecognized
+      // or barely-smaller output passes through untouched.
+      const compactDelta = compactToolResultStreams(name, raw);
+      if (compactDelta.compacted) {
+        noteToolSavings(
+          fenceState.sessionId,
+          "output-cap",
+          compactDelta.counterfactualChars,
+          compactDelta.actualChars,
+        );
+      }
       // CENTRAL OUTPUT CAP (gortex pattern, 2026-11-28): a budget-by-default
       // backstop on the model-bound text of EVERY tool result, including MCP
       // tools that skipped inline caps. Truncation is marked in-band so the
