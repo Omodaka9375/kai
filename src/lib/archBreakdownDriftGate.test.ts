@@ -23,12 +23,21 @@ import { describe, expect, it } from "vitest";
  * Out of scope (same reasoning as the KAI.md gate): line counts ("~1073"),
  * file counts inside a dir, and behavioral prose - only mechanically
  * checkable facts are gated.
+ *
+ * LOCAL-ONLY DOC: ARCHITECTURE-BREAKDOWN.md is gitignored (a local working
+ * doc, .gitignore commit 8091b8a). On a clean checkout (CI) the file does
+ * not exist - every gate below skips INSTEAD of failing (2026-11-30 CI
+ * breakage: 6 ENOENT failures). The gate still runs wherever the doc is
+ * present, which is the only place it can drift.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 // src/lib -> repo root is two up.
 const repoRoot = resolve(here, "..", "..");
 const DOC = "ARCHITECTURE-BREAKDOWN.md";
+/** Gitignored local doc: present on dev machines, absent on CI. */
+const DOC_PRESENT = existsSync(join(repoRoot, DOC));
+const gated = describe.skipIf(!DOC_PRESENT);
 
 function readDoc(): string {
   return readFileSync(join(repoRoot, DOC), "utf8");
@@ -117,7 +126,7 @@ function pathClaimResolves(tok: string): boolean {
   return false;
 }
 
-describe("ARCHITECTURE-BREAKDOWN.md path claims resolve to real files", () => {
+gated("ARCHITECTURE-BREAKDOWN.md path claims resolve to real files", () => {
   it("every path-shaped backtick token points at something that exists", () => {
     const doc = readDoc();
     const tokens = [...doc.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!);
@@ -140,7 +149,7 @@ function dirNames(...segments: string[]): string[] {
     .filter((n) => statSync(join(abs, n)).isDirectory());
 }
 
-describe("ARCHITECTURE-BREAKDOWN.md enumerations match the real trees", () => {
+gated("ARCHITECTURE-BREAKDOWN.md enumerations match the real trees", () => {
   it("the React modules list covers every src/modules directory", () => {
     const doc = readDoc();
     const actual = dirNames("src", "modules");
@@ -185,7 +194,7 @@ describe("ARCHITECTURE-BREAKDOWN.md enumerations match the real trees", () => {
   });
 });
 
-describe("ARCHITECTURE-BREAKDOWN.md fact pins match the live source", () => {
+gated("ARCHITECTURE-BREAKDOWN.md fact pins match the live source", () => {
   it("the provider count matches config/providers.ts", () => {
     const doc = readDoc();
     const providersSrc = readFileSync(
