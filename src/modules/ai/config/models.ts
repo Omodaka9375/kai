@@ -57,13 +57,19 @@ export const THINKING_EFFORT_OPENAI: Record<ThinkingMode, string> = {
 };
 
 /** Reasoning effort strings per mode for OpenAI-COMPATIBLE endpoints (vLLM,
- *  Ollama, LM Studio, Z.AI, Fireworks, ...). DISTINCT from the OpenAI map on
- *  xhigh (2026-11-30): local backends pass `reasoning_effort` through verbatim
- *  and accept the full effort vocabulary (vLLM maps xhigh/max to its budget
- *  tiers; DeepSeek-format backends accept max) - so xhigh is sent AS xhigh,
- *  never clamped down to high. A backend that does not know the value ignores
- *  or errors per its own docs; that is the user's choice, not ours to
- *  pre-clamp. */
+ *  Ollama, LM Studio, SGLang, Z.AI, Fireworks, ...). DISTINCT from the OpenAI
+ *  map on xhigh (2026-11-30 backend check, docs.vllm.ai reasoning-outputs +
+ *  docs.sglang.ai openai_api_completions):
+ *  - vLLM accepts the full ladder at the API layer (none/minimal/low/medium/
+ *    high/xhigh/max) and auto-injects enable_thinking; the model's chat
+ *    template decides the actual levels, and the server's --reasoning-effort-
+ *    map rewrites values the template does not know.
+ *  - SGLang's Python server accepts reasoning_effort and forwards it into the
+ *    chat template kwargs; templates are model-specific (e.g. Qwen3.8 flash
+ *    templates declare low|medium|xhigh). (Its Rust gateway is not yet
+ *    7-tier - sgl-project/sglang#37912.)
+ *  So xhigh is sent AS xhigh, never clamped down to high: the backend and its
+ *  template own the translation, not us. */
 export const THINKING_EFFORT_OPENAI_COMPATIBLE: Record<ThinkingMode, string> = {
   off: "",
   low: "low",
