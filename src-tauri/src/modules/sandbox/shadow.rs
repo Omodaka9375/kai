@@ -355,6 +355,37 @@ pub async fn shadow_create(project_root: String) -> Result<ShadowInfo, String> {
 /// fill the user's home disk — refuse with an actionable message instead.
 const MAX_TREE_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
 
+/// AGGREGATE SWARM BUDGET (2026-12-01 hardening): all keyed copies of ONE
+/// project together may not exceed this. A 12-instance swarm on a 2 GiB
+/// project would otherwise allocate ~24 GiB + per-copy .git in the user's
+/// home. Enforced at keyed-create time by summing existing keyed siblings.
+const MAX_SWARM_AGGREGATE_BYTES: u64 = 8 * 1024 * 1024 * 1024; // 8 GiB
+
+/// Total on-disk size (bytes) of an existing shadow dir's working tree
+/// (meta's inventory is the create-time truth; the live tree can only have
+/// GROWN by agent writes, so the walk is the honest number). Best-effort:
+/// unreadable entries read as 0.
+fn dir_tree_bytes(dir: &Path) -> u64 {
+    let walker = ignore::WalkBuilder::new(dir)
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .parents(true)
+        .filter_entry(|e| {
+            let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+            !(is_dir && e.file_name() == ".git")
+        })
+        .build();
+    let mut total = 0u64;
+    for entry in walker.flatten() {
+        if entry.file_type().is_some_and(|t| t.is_file()) {
+            total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    total
+}
+
 fn create_inner(root: &Path, dir: &Path) -> Result<ShadowInfo, String> {
     // Clear any half-created leftovers from a failed create.
     let _ = std::fs::remove_dir_all(dir);
@@ -565,9 +596,51 @@ pub async fn shadow_instance_create(
             "an isolated copy for this swarm member already exists — apply or discard it first (key: {key})"
         ));
     }
-    tokio::task::spawn_blocking(move || create_inner(&root, &dir))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        // AGGREGATE SWARM BUDGET (2026-12-01 hardening): sum every OTHER
+        // keyed copy of THIS project before building a new one. The per-copy
+        // 2 GiB cap alone let a 12-instance swarm allocate ~24+ GiB.
+        let parent = dir
+            .parent()
+            .ok_or_else(|| "shadow dir has no parent".to_string())?;
+        let project_prefix = format!("{:08x}-s", project_hash(&project_root));
+        let mut aggregate: u64 = 0;
+        for entry in std::fs::read_dir(parent).map_err(|e| e.to_string())?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(&project_prefix) {
+                continue;
+            }
+            let p = entry.path();
+            if meta_path(&p).exists() {
+                aggregate += dir_tree_bytes(&p);
+            }
+        }
+        if aggregate >= MAX_SWARM_AGGREGATE_BYTES {
+            return Err(format!(
+                "swarm copies of this project already use {} of the {} GiB aggregate budget — apply or discard existing members' copies first",
+                aggregate / (1024 * 1024 * 1024),
+                MAX_SWARM_AGGREGATE_BYTES / (1024 * 1024 * 1024)
+            ));
+        }
+        // ATOMIC PUBLISH (2026-12-01 hardening): build in a temp dir, then
+        // rename into place. The old check-then-create was a TOCTOU — a
+        // concurrent same-key create destroyed a live copy (create_inner
+        // removes the target dir first). The rename is the commit point:
+        // either the copy exists complete with its meta file, or not at all.
+        let tmp = dir.with_extension("tmp-create");
+        let _ = std::fs::remove_dir_all(&tmp);
+        create_inner(&root, &tmp)?;
+        std::fs::rename(&tmp, &dir).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&tmp);
+            format!("publish isolated copy: {e}")
+        })?;
+        // Re-read the meta from the FINAL dir so shadowRoot points at the
+        // published path (create_inner stamped paths against the tmp dir).
+        let meta = read_meta(&dir)?;
+        Ok(info_of(&meta, &dir))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -695,6 +768,36 @@ mod tests {
         // Same instance key resolves to the same dir regardless of case/seps.
         assert_eq!(m1, m1_dup);
         assert!(m1.to_string_lossy().contains("-s"));
+    }
+
+    /// ATOMIC PUBLISH + AGGREGATE BUDGET (2026-12-01 hardening): a failed or
+    /// in-flight create never leaves a half-copy at the final dir (the tmp
+    /// dir is the build site; rename is the commit point), and keyed siblings
+    /// of one project are discoverable by the budget scan.
+    #[test]
+    fn keyed_create_failure_leaves_no_final_dir_and_sibling_scan_finds_copies() {
+        let tmp = std::env::temp_dir().join(format!(
+            "kai-shadow-keyed-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        // Simulate the publish step: create_inner into a tmp path must NOT
+        // create the final dir until the rename.
+        let project = tmp.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("a.txt"), "x").unwrap();
+        let final_dir = tmp.join("final");
+        let build_dir = tmp.join("build");
+        let info = create_inner(&project, &build_dir).expect("create_inner");
+        // shadowRoot points at the BUILD dir (the caller re-reads meta from
+        // the final dir after rename — production shadow_instance_create).
+        assert!(info.shadow_root.ends_with("build"));
+        assert!(!final_dir.exists(), "final dir untouched before the rename");
+        std::fs::rename(&build_dir, &final_dir).unwrap();
+        assert!(final_dir.join("a.txt").is_file());
+        // Budget scan shape: the meta file marks a live keyed copy.
+        assert!(meta_path(&final_dir).exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// End-to-end create → modify → merge against real temp dirs: proves

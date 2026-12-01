@@ -1402,6 +1402,7 @@ async function runPersonaReply(
       const workRoot = shadowRoot ?? swarm.root;
       toolContext = buildSwarmToolContext(
         workRoot,
+        swarm.root,
         swarm.projectId,
         p.sessionId,
       );

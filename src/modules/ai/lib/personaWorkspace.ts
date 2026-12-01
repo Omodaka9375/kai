@@ -252,35 +252,56 @@ export function buildPersonaToolContext(
 /**
  * SWARM MODE (2026-12-01): a swarm chat is a group chat whose members are
  * persona INSTANCES granted workspace access to ONE project. This builder
- * replaces the scratch-confinement override with the PROJECT'S OWN
- * trust-aware sandbox: the override root is the project root with mode
- * `"off"` — the SENTINEL that makes effectiveSandbox resolve the project's
- * real stored config (including the untrusted read-only default). So a
- * trusted project's swarm members work exactly like the foreground agent,
- * and an untrusted project's members still write-confined. Writes to the
- * real project still pass the normal approval cards (runPersonaReply's
- * gate is unchanged) — the swarm grant widens the FILE POLICY, not the
- * approval policy.
+ * roots the member at `workRoot` — its OWN ISOLATED COPY of the project
+ * (or the real project in the fail-open shared-tree fallback).
+ *
+ * SANDBOX POLICY (2026-12-01 hardening): the override resolves the PROJECT'S
+ * trust-aware mode via the `mode: "off"` sentinel (trusted = full access,
+ * untrusted = read-only confined) — but WRITES are additionally confined to
+ * the COPY root: an isolated member's writes escaping to the real tree (via
+ * absolute paths on a trusted project) would defeat isolation silently.
+ * `readOnly` mode already passes writes anywhere-reads, so it is kept as-is;
+ * `workspaceOnly` and `off` both clamp to write-inside-the-copy.
  *
  * The session key stays the synthetic persona id so shell sessions, todos,
  * and subagent shells stay per-instance.
  */
 export function buildSwarmToolContext(
+  workRoot: string,
   projectRoot: string,
   projectId: string,
   sessionId: string,
 ): ToolContext {
-  // mode "off" = resolve this root's stored config (see sandbox.ts
+  // Resolved lazily per call: resolve the project's stored mode first, then
+  // clamp. mode "off" = resolve this root's stored config (see sandbox.ts
   // effectiveSandbox: overrides with mode off read loadSandboxMode(root)).
-  const override: SandboxOverride = { root: projectRoot, mode: "off" };
+  const overrideFor = async (): Promise<SandboxOverride> => {
+    const mode = await loadSandboxModeForProject(projectRoot, {
+      trusted: isWorkspaceTrusted(projectId),
+    });
+    if (mode === "readOnly") {
+      // Untrusted project: reads anywhere, writes confined to the project —
+      // the copy is INSIDE ~/.kai/shadow, not the project, so confine to the
+      // copy instead (the member's whole write surface).
+      return { root: workRoot, mode: "workspaceOnly" };
+    }
+    if (workRoot === projectRoot) {
+      // Fail-open shared-tree fallback: the member IS in the project — the
+      // project's own mode governs.
+      return { root: projectRoot, mode };
+    }
+    // Isolated copy on a trusted/off project: reads stay free (project
+    // files, deps, anywhere), writes confined to the copy.
+    return { root: workRoot, mode: "workspaceOnly" };
+  };
   const env: WorkspaceEnv = { kind: "local" };
   return {
     projectId,
     workspaceEnv: env,
-    getCwd: () => projectRoot,
-    getWorkspaceRoot: () => projectRoot,
-    getRealWorkspaceRoot: () => projectRoot,
-    getSandboxOverrideAsync: async () => override,
+    getCwd: () => workRoot,
+    getWorkspaceRoot: () => workRoot,
+    getRealWorkspaceRoot: () => workRoot,
+    getSandboxOverrideAsync: overrideFor,
     getTerminalContext: () => null,
     isActiveTerminalPrivate: () => false,
     injectIntoActivePty: () => false,

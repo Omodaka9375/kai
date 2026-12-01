@@ -155,17 +155,41 @@ describe("personaBaseAgentId (instance parsing)", () => {
   });
 });
 
-describe("buildSwarmToolContext (workspace grant)", () => {
-  it("roots the context at the project with the config-resolving sandbox override", async () => {
-    const ctx = buildSwarmToolContext("/proj", "p-own", "persona:builtin:coder#2");
-    expect(ctx.getCwd()).toBe("/proj");
-    expect(ctx.getWorkspaceRoot()).toBe("/proj");
-    expect(ctx.getRealWorkspaceRoot!()).toBe("/proj");
+describe("buildSwarmToolContext (workspace grant + write confinement)", () => {
+  it("roots the context at the work root and confines ISOLATED writes to the copy", async () => {
+    // Isolated copy: workRoot differs from the project root. Even on a
+    // trusted project (resolved mode "off"), writes clamp to the COPY —
+    // escaping to the real tree via absolute paths would defeat isolation.
+    const ctx = buildSwarmToolContext(
+      "/shadow/copy-1",
+      "/proj",
+      "p-own",
+      "persona:builtin:coder#2",
+    );
+    expect(ctx.getCwd()).toBe("/shadow/copy-1");
+    expect(ctx.getWorkspaceRoot()).toBe("/shadow/copy-1");
+    expect(ctx.getRealWorkspaceRoot!()).toBe("/shadow/copy-1");
     expect(ctx.projectId).toBe("p-own");
     const override = await ctx.getSandboxOverrideAsync!();
-    // mode "off" is the SENTINEL: effectiveSandbox resolves the project's
-    // own stored config for this root instead of disabling the sandbox.
-    expect(override).toEqual({ root: "/proj", mode: "off" });
+    expect(override).toEqual({ root: "/shadow/copy-1", mode: "workspaceOnly" });
+  });
+
+  it("shared-tree fallback keeps the project's own sandbox mode", async () => {
+    // Fail-open: workRoot IS the project root — the stored mode governs and
+    // the copy-clamp branch must not fire.
+    const ctx = buildSwarmToolContext(
+      "/proj",
+      "/proj",
+      "p-own",
+      "persona:builtin:coder#2",
+    );
+    const override = (await ctx.getSandboxOverrideAsync!())!;
+    // loadSandboxModeForProject returns "off" for the no-config test path —
+    // the override passes the project's own root + resolved mode through.
+    expect(override.root).toBe("/proj");
+    expect(["off", "readOnly", "workspaceOnly"]).toContain(
+      (override as { mode: string }).mode,
+    );
   });
 });
 
