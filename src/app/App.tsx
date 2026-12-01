@@ -1647,7 +1647,16 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
         const cwd = findLeafCwd(t.paneTree, t.activeLeafId) ?? t.cwd;
         if (cwd) return cwd;
       }
-      return explorerRoot ?? launchCwd ?? home ?? null;
+      // PROJECT-ROOT FALLBACK (2026-12-01 "agent doesn't know its cwd"
+      // report): a project that has not been switched-to this boot has NO
+      // resolved explorerRoot/launchCwd and no terminal tabs - the old chain
+      // bottomed out at `home`, so a new conversation on a background
+      // Workspaces card (or a session resumed before activation) deployed
+      // the agent in C:/Users/... with the WRONG memory. The agent's <env>
+      // block workspace_root came out as C:/Users/<user> for a session whose
+      // meta says AIWISH - the project's OWN registered root is always
+      // known; prefer it over home.
+      return explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null;
     };
 
     // Keep the project sandbox confinement root in sync with the same root
@@ -1713,7 +1722,10 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
       // user's terminal. The old display-write path here went to PTY stdin
       // (the handle's write is shell input), typing megabytes of base64
       // into the live shell (2026-11-19 report).
-      getWorkspaceRoot: () => explorerRoot ?? launchCwd ?? home ?? null,
+      // Same project-root fallback as findCwd: the live handle feeds the <env>
+    // block's workspace_root and the agent toolContext, so a never-activated
+    // background project must never claim HOME as its workspace root.
+    getWorkspaceRoot: () => explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null,
       getActiveFile: () => {
         const t = tabs.find((x) => x.id === activeId);
         return t?.kind === "editor" ? t.path : null;
