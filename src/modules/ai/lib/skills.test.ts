@@ -297,6 +297,26 @@ describe("BUILTIN_SKILLS", () => {
     expect(names).toContain("trends");
   });
 
+  it("carries the swarm + group factory skills (2026-12-01 built-in defaults)", () => {
+    const names = BUILTIN_SKILLS.map((s) => s.name);
+    expect(names).toContain("swarm");
+    expect(names).toContain("group");
+    const swarm = BUILTIN_SKILLS.find((s) => s.name === "swarm")!;
+    // The swarm skill drives the swarm feature end to end: creation params,
+    // delegation, and the lead-only review/apply/commit loop.
+    expect(swarm.content).toContain("swarm: true");
+    expect(swarm.content).toContain("swarm_member_diff");
+    expect(swarm.content).toContain("swarm_member_apply");
+    expect(swarm.content).toContain("swarm_member_discard");
+    expect(swarm.content).toContain("members never commit");
+    const group = BUILTIN_SKILLS.find((s) => s.name === "group")!;
+    // The group skill encodes the cross-project semantics that differ from
+    // swarm: own-repo confinement, persona no-workspace, coordinator flow.
+    expect(group.content).toContain("delegate_to_self");
+    expect(group.content).toContain("FIRE-AND-FORGET");
+    expect(group.content).toContain("never invent one");
+  });
+
   it("every seed round-trips through the serializer", () => {
     for (const seed of BUILTIN_SKILLS) {
       const parsed = parseSkillMd(serializeSkillMd(seed));
