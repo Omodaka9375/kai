@@ -236,12 +236,13 @@ export function createContextAwareTransport(deps: Deps) {
           const exec = await executeReflexCalls(decision.calls, deps.toolContext);
           if (exec.ok || exec.partial) {
             deps.onStep?.("local");
-            // Compact execution summary + a small italic provenance label.
+            // Compact execution summary with a small inline provenance label.
+            // INLINE (2026-12-01 ask): the label rides the LAST line, same
+            // sentence - the old "\n\n" prefix rendered it as its own
+            // markdown paragraph, two rows below what it describes.
             // On partial multi-call execution, return what already ran + the
             // error instead of falling through and double-firing call 1.
-            const summary =
-              exec.lines.map((l) => `${l}`).join("\n") +
-              "\n\n*(local)*";
+            const summary = `${exec.lines.join("\n")} *(local)*`;
             return reflexAssistantStream(summary);
           }
         }
