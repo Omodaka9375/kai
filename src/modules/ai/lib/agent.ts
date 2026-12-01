@@ -12,6 +12,7 @@ import {
   DEFAULT_MODEL_ID,
   getModel,
   getModelContextLimit,
+  hasCustomContextLimit,
   MAX_AGENT_STEPS,
   NO_VISION_NOTICE,
   providerNeedsKey,
@@ -849,7 +850,10 @@ export async function runAgentStream(opts: RunAgentOptions) {
       });
     }
   }
-  const contextLimit = getModelContextLimit(getModel(modelId).id);
+  const resolvedModelId = getModel(modelId).id;
+  const contextLimit = getModelContextLimit(resolvedModelId);
+  const customContextOverride = hasCustomContextLimit(resolvedModelId);
+  const memoFoldOpts = customContextOverride ? { customOverride: true } : undefined;
   // MEMOCHAIN-MANAGED MEMORY (2026-11-26): a MemoChain-toggled session sends
   // the FULL history verbatim — no local elision, no truncation, no
   // tool-output trimming. The embedded memory handler owns prompt capping +
@@ -864,8 +868,8 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // fact extraction (e.g. Opus/Sonnet -> Haiku, GPT-5 -> mini, Gemini Pro ->
   // Flash). Null for local endpoints or already-cheap models; extraction
   // falls back transparently to the active model if the fast model errors.
-  let cheapFoldModelPromise: Promise<LanguageModel | null> | null = null;
-  const resolveCheapFoldModel = (): Promise<LanguageModel | null> => {
+  let cheapFoldModelPromise: Promise<{ model: LanguageModel; id: string } | null> | null = null;
+  const resolveCheapFoldModel = (): Promise<{ model: LanguageModel; id: string } | null> => {
     if (!cheapFoldModelPromise) {
       // CHEAP-MODEL VALIDATION: a hard-coded id that is not in the registry
       // (or not available to the user's account) made every fold pay a
@@ -877,7 +881,9 @@ export async function runAgentStream(opts: RunAgentOptions) {
       );
       cheapFoldModelPromise =
         cheapId && modelsById.has(cheapId)
-          ? buildLanguageModel(provider, opts.keys, cheapId).catch(() => null)
+          ? buildLanguageModel(provider, opts.keys, cheapId)
+              .then((m) => ({ model: m, id: cheapId }))
+              .catch(() => null)
           : Promise.resolve(null);
     }
     return cheapFoldModelPromise;
@@ -889,7 +895,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
   let historyForRun = history;
   // CACHE-AWARE PASSTHROUGH (mina parity, 2026-11-26): when the backend's
   // own prompt caching has been hitting at/above threshold for the streak
-  // length, skip the fold AND the memory injection — the cached prefix
+  // length, skip new folds AND per-turn recall churn — the cached prefix
   // already covers the hot window at cache-read price. Mirrors the proxy's
   // `_is_passthrough` short-circuit; the streak is fed by onUsage below.
   const memoPassthrough =
@@ -897,12 +903,14 @@ export async function runAgentStream(opts: RunAgentOptions) {
       ? memoChainCachePassthrough(memoSessionId)
       : false;
   // PASSTHROUGH BUDGET GUARD: passthrough may skip folding only while the
-  // hot window still FITS the model. Without this the prompt could grow
-  // past the context limit on cache-heavy sessions with zero compaction
-  // (MemoChain skips, local compaction disabled) - a hard request failure.
+  // hot window still FITS the model's MemoChain fold budget (hotLimit).
+  // Using `foldLimitsFor` (80k cap for cloud, uncapped 80% for custom local)
+  // ensures 1M cloud models fold at 80k instead of staying in passthrough up
+  // to 800k.
   const hotTokens = estimateHotWindowTokens(history);
+  const memoHotLimit = foldLimitsFor(contextLimit, memoFoldOpts).hotLimit;
   const passthroughSafe =
-    memoPassthrough && contextLimit > 0 && hotTokens < contextLimit * 0.8;
+    memoPassthrough && contextLimit > 0 && hotTokens < memoHotLimit;
   // EXTRACTION LEDGER CONTEXT - hoisted ABOVE the pre-run fold block
   // (TDZ fix, 2026-11-29): the fold's fire-and-forget extraction chain
   // references this const in a .then callback. It used to be declared below,
@@ -922,7 +930,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
     // the run proceeds with the FULL window, exactly the pre-MemoChain
     // behavior. historyForRun stays untouched on the error path.
     try {
-      const folded = await memoChainFoldPrefix(memoSessionId, history, contextLimit);
+      const folded = await memoChainFoldPrefix(memoSessionId, history, contextLimit, memoFoldOpts);
       if (folded) {
         historyForRun = folded.trimmedMessages;
         if (folded.foldedMessages > 0) {
@@ -944,7 +952,15 @@ export async function runAgentStream(opts: RunAgentOptions) {
           // console warning, never as an unhandled-rejection banner.
           void resolveCheapFoldModel()
             .then((cheap) =>
-              memoChainExtractFactsAsync(memoSessionId, folded.newlyFolded, model, cheap, extractionLedgerCtx),
+              memoChainExtractFactsAsync(
+                memoSessionId,
+                folded.newlyFolded,
+                model,
+                cheap?.model ?? null,
+                extractionLedgerCtx
+                  ? { ...extractionLedgerCtx, cheapModelId: cheap?.id ?? null }
+                  : null,
+              ),
             )
             .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
         }
@@ -992,17 +1008,23 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // (only changes on fold -> preserves prompt cache) and inject per-turn
   // top-K recalled verbatim chunks right before the latest user message so
   // changing query hits never invalidate the cached system prompt prefix.
-  // Recalled chunks are fenced like tool output (untrusted-at-rest data).
+  // CACHE-STABILITY FIX (2026-12-01 cloud audit): NEVER drop `summaryBlock`
+  // from `messages[0]` when `passthroughSafe` flips on. Removing it mutated
+  // the system prompt prefix, busted the provider's 200k+ KV cache back down
+  // to ~55k, dropped cache-hit ratio below 50%, reset the passthrough streak,
+  // and re-added `summaryBlock` on the very next turn (oscillating forever).
+  // Passthrough now keeps `summaryBlock` pinned in `messages[0]` and only
+  // skips new folds and per-turn `recalledBlock` churn.
   let memoMemoryBlock: string | null = null;
   let memoRecalledBlock: string | null = null;
-  if (memoChain && memoSessionId && !passthroughSafe) {
+  if (memoChain && memoSessionId) {
     const sections = await memoChainMemorySections(
       memoSessionId,
       history,
       opts.fenceState ?? undefined,
     );
     memoMemoryBlock = sections?.summaryBlock ?? null;
-    memoRecalledBlock = sections?.recalledBlock ?? null;
+    memoRecalledBlock = passthroughSafe ? null : (sections?.recalledBlock ?? null);
   }
   // COST-TRACKER LEDGER (2026-11-27): per-run fold record + token usage
   // accumulate across steps and flush as ONE ledger row in onFinish. The
@@ -1403,14 +1425,23 @@ const modelTags = getModel(modelId).tags;
       // like any other.
       const stepOverBudget =
         contextLimit > 0 &&
-        estimateHotWindowTokens(messages) >= foldLimitsFor(contextLimit).hotLimit;
-      if (memoChain && memoSessionId && (!passthroughSafe || stepOverBudget)) {
+        estimateHotWindowTokens(messages) >= memoHotLimit;
+      // STEP-0 GUARD (2026-12-01 cloud audit): prepareStep runs before Step 0
+      // (stepsSeen === 0), whose history was ALREADY folded and recorded into
+      // ledgerFold pre-run. Gate mid-run fold & ledger accumulation to
+      // `stepsSeen > 0` so Step 0 is never double-counted.
+      if (memoChain && memoSessionId && stepsSeen > 0 && (!passthroughSafe || stepOverBudget)) {
         const stepTokensBefore = estimateHotWindowTokens(messages);
         // FAIL-OPEN GUARD: same contract as the pre-run fold - a mid-run
         // fold crash leaves `messages` untouched and the step proceeds with
         // the full window.
         try {
-          const stepFold = await memoChainFoldPrefix(memoSessionId, messages, contextLimit);
+          const stepFold = await memoChainFoldPrefix(
+            memoSessionId,
+            messages,
+            contextLimit,
+            memoFoldOpts,
+          );
           if (stepFold) {
             messages = stepFold.trimmedMessages;
             if (stepFold.foldedMessages > 0) {
@@ -1424,7 +1455,15 @@ const modelTags = getModel(modelId).tags;
               // FAIL-OPEN: same contract as the pre-run chain above.
               void resolveCheapFoldModel()
                 .then((cheap) =>
-                  memoChainExtractFactsAsync(memoSessionId, stepFold.newlyFolded, model, cheap, extractionLedgerCtx),
+                  memoChainExtractFactsAsync(
+                    memoSessionId,
+                    stepFold.newlyFolded,
+                    model,
+                    cheap?.model ?? null,
+                    extractionLedgerCtx
+                      ? { ...extractionLedgerCtx, cheapModelId: cheap?.id ?? null }
+                      : null,
+                  ),
                 )
                 .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
             }

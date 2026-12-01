@@ -6,8 +6,9 @@ import {
   memoChainCachePassthrough,
 } from "../lib/memochain";
 import { native, type MemoChainSessionInfo } from "../lib/native";
-import { getModelContextLimit } from "../config";
+import { getModelContextLimit, hasCustomContextLimit } from "../config";
 import { getToolSavings } from "../lib/savingsLedger";
+import { usePreferencesStore } from "@/modules/settings/preferences";
 
 /**
  * MemoChain context-dropdown stats (2026-11-26 ask): when a session's model
@@ -78,7 +79,13 @@ export function MemoChainContextRows({
   used: number;
 }) {
   const info = useMemoChainSessionInfo(sessionId);
-  const hot = foldLimitsFor(getModelContextLimit(modelId)).hotLimit;
+  // Subscribe to the custom-endpoint context size so changing Context (tokens)
+  // in Settings immediately updates the Hot window denominator without waiting
+  // for a 5s poll or remount.
+  usePreferencesStore((s) => s.openaiCompatibleContextSize);
+  const hot = foldLimitsFor(getModelContextLimit(modelId), {
+    customOverride: hasCustomContextLimit(modelId),
+  }).hotLimit;
   const exists = info?.exists ?? false;
   const tampered = info?.tampered ?? false;
   const step = info?.step ?? 0;

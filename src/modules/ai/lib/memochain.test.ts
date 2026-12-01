@@ -294,16 +294,30 @@ describe("foldLimitsFor (custom-endpoint context scaling, 2026-11-26)", () => {
     expect(l.keepMin).toBeLessThanOrEqual(l.hotLimit);
   });
 
-  it("scales with the user's Context memory setting (1M local model folds at 800k)", () => {
-    // 2026-11-29: the 80k hard cap is GONE - the per-model setting the user
-    // sets in Models Settings IS the budget. 1M -> 800k/500k, 200k -> 160k/100k.
-    expect(foldLimitsFor(1_000_000)).toEqual({
+  it("caps cloud registry limits at 80k/40k, while explicit user custom overrides stay uncapped", () => {
+    // Cloud registry models (1M Gemini 4 / 1.3M GLM 5.3 / 200k Claude) cap at
+    // 80k/40k so MemoChain still folds instead of growing to 800k+ tokens.
+    expect(foldLimitsFor(1_048_576)).toEqual({
+      hotLimit: MEMOCHAIN_HOT_LIMIT,
+      keepMin: MEMOCHAIN_KEEP_MIN,
+    });
+    expect(foldLimitsFor(200_000)).toEqual({
+      hotLimit: MEMOCHAIN_HOT_LIMIT,
+      keepMin: MEMOCHAIN_KEEP_MIN,
+    });
+    // Explicit user custom context override (Settings -> Models -> Context (tokens)
+    // for local/compat endpoints) scales uncapped at 80%/50%.
+    expect(foldLimitsFor(1_000_000, { customOverride: true })).toEqual({
       hotLimit: 800_000,
       keepMin: 500_000,
     });
-    expect(foldLimitsFor(200_000)).toEqual({
+    expect(foldLimitsFor(200_000, { customOverride: true })).toEqual({
       hotLimit: 160_000,
       keepMin: 100_000,
+    });
+    expect(foldLimitsFor(16_384, { customOverride: true })).toEqual({
+      hotLimit: 13_107,
+      keepMin: 8_192,
     });
     // Degenerate windows keep the floors.
     expect(foldLimitsFor(1_000)).toEqual({ hotLimit: 1_000, keepMin: 500 });
@@ -1015,5 +1029,136 @@ describe("MemoChain v0.2.0 Phases A-D upgrades (tool compaction, cheap routing, 
     expect(texts).toContain("Endpoint referenced: db.internal:5433");
     expect(texts).toContain("Endpoint referenced: api.staging.dev");
     expect(texts.some((t) => t.includes("TK-9999"))).toBe(false);
+  });
+
+  it("estimateHotWindowTokens excludes leading system messages so prepareStep agrees with pre-run", async () => {
+    const { estimateHotWindowTokens } = await import("./memochain");
+    const conv: ModelMessage[] = [
+      user("x".repeat(4_000)), // 1,000 tok
+      { role: "assistant", content: "y".repeat(4_000) } as ModelMessage, // 1,000 tok
+    ];
+    const withSystem: ModelMessage[] = [
+      { role: "system", content: "S".repeat(80_000) } as ModelMessage, // 20,000 tok system prompt
+      ...conv,
+    ];
+    expect(estimateHotWindowTokens(conv)).toBe(2_000);
+    expect(estimateHotWindowTokens(withSystem)).toBe(2_000);
+  });
+
+  it("decideFold folds completed intra-turn tool groups when a 1-turn local-model loop overflows (16k/13k bug)", () => {
+    // 16k local model -> hotLimit 13,107, keepMin 8,192.
+    // Single user turn followed by 6 heavy tool-call/result groups (~34k tokens total).
+    const { hotLimit, keepMin } = foldLimitsFor(16_384);
+    const msgs: ModelMessage[] = [user("Analyze the codebase and build feature X")];
+    for (let i = 0; i < 6; i++) {
+      const id = `call_${i}`;
+      msgs.push({
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: id, toolName: "read_file", input: { path: `file${i}.ts` } }],
+      } as unknown as ModelMessage);
+      msgs.push({
+        role: "tool",
+        content: [{ type: "tool-result", toolCallId: id, toolName: "read_file", output: { type: "text", value: `step${i}:` + "a".repeat(22_000) } }],
+      } as unknown as ModelMessage);
+    }
+    const d = decideFold(msgs, hotLimit, keepMin);
+    expect(d.overflow).toBe(true);
+    // Must keep msgs[0] (active user prompt) and fold completed tool groups starting at index 1.
+    expect(d.foldStart).toBe(1);
+    expect(d.foldEnd).toBeGreaterThan(1);
+    expect(d.foldEnd).toBeLessThan(msgs.length - 1);
+    expect(d.hotTokens).toBeGreaterThanOrEqual(keepMin);
+    expect(d.hotTokens).toBeLessThanOrEqual(hotLimit);
+  });
+
+  it("memoChainFoldPrefix folds intra-turn tool groups and strips them cleanly on the next prepareStep", async () => {
+    const { native } = await import("./native");
+    const sys: ModelMessage = { role: "system", content: "S".repeat(48_000) } as ModelMessage;
+    const ask = user("Build feature X end-to-end");
+    const stepPairs: ModelMessage[] = [];
+    for (let i = 0; i < 6; i++) {
+      const id = `intra_${i}`;
+      stepPairs.push({
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: id, toolName: "bash_run", input: { command: `cmd ${i}` } }],
+      } as unknown as ModelMessage);
+      stepPairs.push({
+        role: "tool",
+        content: [{ type: "tool-result", toolCallId: id, toolName: "bash_run", output: { type: "text", value: `out${i}:` + "z".repeat(22_000) } }],
+      } as unknown as ModelMessage);
+    }
+    const stepMessages: ModelMessage[] = [sys, ask, ...stepPairs];
+
+    vi.mocked(native.memochainSessionInfo).mockResolvedValueOnce({
+      exists: false,
+      step: 0,
+      stateDigest: "",
+      accumulator: "",
+      foldedHashes: [],
+      summary: "",
+      weightsDigest: null,
+      tampered: false,
+      activeFactsCount: 0,
+      foldFallbackCount: 0,
+    });
+    vi.mocked(native.memochainArchiveChunks).mockResolvedValueOnce(0);
+    vi.mocked(native.memochainFold).mockClear();
+    vi.mocked(native.memochainFold).mockResolvedValueOnce({
+      step: 1,
+      stateDigest: "digest1",
+      receiptRows: 1,
+      chunkCount: 6,
+      weightsDigest: "w",
+      docsFolded: 6,
+    });
+
+    const first = await memoChainFoldPrefix("s-intra-local", stepMessages, 16_384);
+    expect(first).not.toBeNull();
+    expect(first!.foldedMessages).toBeGreaterThan(0);
+    // System prompt and active user prompt stay at the front of trimmedMessages.
+    expect(first!.trimmedMessages[0]).toBe(sys);
+    expect(first!.trimmedMessages[1]).toBe(ask);
+    expect(first!.trimmedMessages.length).toBeLessThan(stepMessages.length);
+
+    // Next prepareStep arrives with the same prefix + already-recorded hashes in meta.
+    const foldedHashes = await Promise.all(first!.newlyFolded.map((m) => messageHash(m)));
+    vi.mocked(native.memochainSessionInfo).mockResolvedValueOnce({
+      exists: true,
+      step: 1,
+      stateDigest: "digest1",
+      accumulator: "acc1",
+      foldedHashes,
+      summary: "",
+      weightsDigest: "w",
+      tampered: false,
+      activeFactsCount: 0,
+      foldFallbackCount: 0,
+    });
+    vi.mocked(native.memochainFold).mockClear();
+
+    const second = await memoChainFoldPrefix("s-intra-local", stepMessages, 16_384);
+    expect(second).not.toBeNull();
+    expect(second!.foldedMessages).toBe(0);
+    expect(second!.alreadyFolded).toBe(first!.newlyFolded.length);
+    expect(second!.trimmedMessages[0]).toBe(sys);
+    expect(second!.trimmedMessages[1]).toBe(ask);
+    expect(native.memochainFold).not.toHaveBeenCalled();
+  });
+
+  it("cloud cache-stability pins: summaryBlock stays pinned during passthrough and Step 0 is not double-counted", async () => {
+    const { readFileSync } = await import("node:fs");
+    const agentSrc = readFileSync(new URL("./agent.ts", import.meta.url), "utf8");
+    // summaryBlock must load even when passthroughSafe is true so messages[0]
+    // never oscillates and busts the provider KV cache; only recalledBlock skips.
+    expect(agentSrc).toMatch(
+      /if \(memoChain && memoSessionId\) \{\s*const sections = await memoChainMemorySections\(/,
+    );
+    expect(agentSrc).toContain(
+      "memoRecalledBlock = passthroughSafe ? null : (sections?.recalledBlock ?? null);",
+    );
+    // Mid-run fold + ledger accumulation in prepareStep must skip Step 0 (already handled pre-run).
+    expect(agentSrc).toContain(
+      "if (memoChain && memoSessionId && stepsSeen > 0 && (!passthroughSafe || stepOverBudget))",
+    );
   });
 });

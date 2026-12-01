@@ -923,6 +923,17 @@ export function setCustomContextLimit(modelId: string, size: number): void {
   else delete customContextOverrides[modelId];
 }
 
+/** True when the user explicitly configured a custom context size for this
+ *  model (Settings -> Models -> Context (tokens) for local/compat endpoints).
+ *  Distinguishes an explicit user override (which MemoChain honors uncapped)
+ *  from a cloud registry limit (which caps at the 80k/40k MemoChain hot
+ *  window so 1M-context cloud models still fold). */
+export function hasCustomContextLimit(modelId: string | undefined): boolean {
+  if (!modelId) return false;
+  const override = customContextOverrides[modelId];
+  return typeof override === "number" && override > 0;
+}
+
 /** Per-model MemoChain memory toggles (2026-11-26), pushed from the
  *  preferences store by preferences.ts syncMemoChainModels. Replaces the
  *  removed Proxy endpoint slot: instead of routing a session through the

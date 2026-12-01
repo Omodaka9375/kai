@@ -50,6 +50,10 @@ import { appendUsageRows, buildUsageRow } from "./usageLedger";
 export type FactExtractionLedgerCtx = {
   sessionId: string;
   modelId: string;
+  /** Model id of `cheapModel` when one was routed (so usage ledger prices
+   *  cheap-tier extraction at the cheap model's actual rate, not the active
+   *  frontier model's rate). */
+  cheapModelId?: string | null;
   provider: string;
 } | null;
 
@@ -74,22 +78,34 @@ export const MEMOCHAIN_HOT_LIMIT = 80_000;
 /** Never fold below this many tokens even when the window overflows. */
 export const MEMOCHAIN_KEEP_MIN = 40_000;
 
-/** Fold budgets derived from the model's CONTEXT LIMIT - the per-model
- *  "Context memory" the user sets in Settings -> Models (2026-11-29: the
- *  setting is read, not capped): hot = 80% of the user's limit, keep-floor =
- *  50%. A 1M local model folds at 800k, an 8k Ollama model at 6.4k. The
- *  former 80k hard cap is gone - the user's setting IS the budget. Floors
- *  (1k/500) still protect degenerate windows, and a missing/zero limit keeps
- *  the 80k/40k defaults. */
-export function foldLimitsFor(contextLimit?: number): {
+/** Fold budgets derived from the model's CONTEXT LIMIT:
+ *  - Cloud / registry models (`customOverride = false`, default): capped at
+ *    `MEMOCHAIN_HOT_LIMIT` (80k) / `MEMOCHAIN_KEEP_MIN` (40k) so 1M-context
+ *    cloud models (Gemini 4, GLM 5.3, Claude 5, GPT-5) still fold at 80k
+ *    instead of growing to 800k-1M tokens. Smaller registry models (e.g. 32k)
+ *    still scale down to 80%/50%.
+ *  - User-configured custom context (`customOverride = true`, Settings ->
+ *    Models -> Context (tokens) on local/compat endpoints): uncapped 80%/50%
+ *    of the user's explicit limit (16k -> 13.1k/8.2k, 1M local -> 800k/500k).
+ *  Floors (1k/500) protect degenerate windows; missing/zero keeps 80k/40k. */
+export function foldLimitsFor(
+  contextLimit?: number,
+  opts?: { customOverride?: boolean },
+): {
   hotLimit: number;
   keepMin: number;
 } {
   if (!contextLimit || contextLimit <= 0) {
     return { hotLimit: MEMOCHAIN_HOT_LIMIT, keepMin: MEMOCHAIN_KEEP_MIN };
   }
-  const hotLimit = Math.max(1_000, Math.floor(contextLimit * 0.8));
-  const keepMin = Math.max(500, Math.floor(contextLimit * 0.5));
+  const scaledHot = Math.max(1_000, Math.floor(contextLimit * 0.8));
+  const scaledKeep = Math.max(500, Math.floor(contextLimit * 0.5));
+  const hotLimit = opts?.customOverride
+    ? scaledHot
+    : Math.min(MEMOCHAIN_HOT_LIMIT, scaledHot);
+  const keepMin = opts?.customOverride
+    ? scaledKeep
+    : Math.min(MEMOCHAIN_KEEP_MIN, scaledKeep);
   // keepMin can never exceed hotLimit (decideFold clamps too, but the
   // derived values should already be sane).
   return { hotLimit, keepMin: Math.min(keepMin, hotLimit) };
@@ -117,12 +133,17 @@ export function getHotWindowTokens(sessionId: string | null): number | null {
 
 /** Estimate the hot window of a message list with the SAME weight text the
  *  fold decision uses (messageWeightText, ~4 chars per token), so the
- *  displayed number and the fold budget agree. */
+ *  displayed number and the fold budget agree. Leading `system` messages are
+ *  excluded so mid-run `prepareStep` calls (where `messages[0]` is the system
+ *  prompt) match pre-run calls and `memoChainFoldPrefix`, which strips leading
+ *  system messages before deciding whether to fold. */
 export function estimateHotWindowTokens(messages: ModelMessage[]): number {
-  return messages.reduce(
-    (acc, m) => acc + estimateTokens(messageWeightText(m)),
-    0,
-  );
+  const start = leadingSystemCount(messages);
+  let total = 0;
+  for (let i = start; i < messages.length; i++) {
+    total += estimateTokens(messageWeightText(messages[i]));
+  }
+  return total;
 }
 
 /** CACHE-AWARE PASSTHROUGH (2026-11-26, parity with the mina proxy's
@@ -948,7 +969,16 @@ export type FoldDecision = {
 
 /** Decide what (if anything) to fold: walk atomic eviction groups from the
  *  oldest end while the hot window exceeds HOT_LIMIT and the remainder stays
- *  above KEEP_MIN. Never folds the final group (the active turn). */
+ *  above KEEP_MIN. Never folds the final group (the active turn) and never
+ *  evicts the last user message.
+ *
+ *  INTRA-TURN FOLDING (2026-12-01 local-model fix): when the active user
+ *  message already sits at index 0 (a 1-turn session or after all earlier
+ *  turns have folded) and its multi-step tool loop overflows `hotLimit`,
+ *  the prefix before `lastUserIdx` is empty. Walk completed eviction groups
+ *  strictly AFTER `lastUserIdx` (`foldStart = lastUserIdx + 1`, stopping
+ *  before the final group) so long agentic turns on small-context local
+ *  models still fold while keeping the active user prompt at index 0. */
 export function decideFold(
   messages: ModelMessage[],
   hotLimit = MEMOCHAIN_HOT_LIMIT,
@@ -979,11 +1009,44 @@ export function decideFold(
     remaining -= groupTokens;
     evictEnd = end;
   }
+  if (evictEnd > 0) {
+    return {
+      foldStart: 0,
+      foldEnd: evictEnd,
+      hotTokens: remaining,
+      overflow: true,
+    };
+  }
+  // Intra-turn fallback: when the active user prompt is already at index 0
+  // and multiple tool-call groups follow it, fold the oldest completed
+  // assistant+tool groups right after the user prompt while preserving
+  // `messages[0]` (the user prompt) and the final active group.
+  if (lastUserIdx === 0 && groups.length > 2) {
+    const foldStart = groups[0][1]; // immediately after the user message
+    let intraRemaining = total;
+    let intraEnd = foldStart;
+    for (const [start, end] of groups.slice(1, -1)) {
+      const groupTokens = messages
+        .slice(start, end)
+        .reduce((acc, m) => acc + estimateTokens(messageWeightText(m)), 0);
+      if (intraRemaining - groupTokens < keepFloor) break;
+      intraRemaining -= groupTokens;
+      intraEnd = end;
+    }
+    if (intraEnd > foldStart) {
+      return {
+        foldStart,
+        foldEnd: intraEnd,
+        hotTokens: intraRemaining,
+        overflow: true,
+      };
+    }
+  }
   return {
     foldStart: 0,
-    foldEnd: evictEnd,
-    hotTokens: remaining,
-    overflow: evictEnd > 0,
+    foldEnd: 0,
+    hotTokens: total,
+    overflow: false,
   };
 }
 
@@ -1136,6 +1199,7 @@ export async function memoChainFoldPrefix(
   sessionId: string,
   messages: ModelMessage[],
   contextLimit?: number,
+  opts?: { customOverride?: boolean },
 ): Promise<FoldPrefixResult | null> {
   try {
     const sysEnd = leadingSystemCount(messages);
@@ -1159,8 +1223,12 @@ export async function memoChainFoldPrefix(
 
     // 1. Strip the already-folded prefix (mirrors Python SessionMemory.process)
     //    so repeat turns do not re-hash/re-send already-folded turns or fire
-    //    duplicate fold notices and fact-sheet appends.
+    //    duplicate fold notices and fact-sheet appends. Also strips contiguous
+    //    already-folded intra-turn groups right after `lastUserIdx` when the
+    //    active user prompt sits at the front of the hot window.
     let alreadyPrefix = 0;
+    let intraAlreadyStart = -1;
+    let intraAlreadyEnd = -1;
     let infoStep = 0;
     let infoDigest = "";
     try {
@@ -1187,16 +1255,53 @@ export async function memoChainFoldPrefix(
           if (!allFolded) break;
           alreadyPrefix = end;
         }
+        // Intra-turn already-folded strip: when everything before `lastUserIdx`
+        // is already folded (so `conv[lastUserIdx]` is the active user prompt
+        // kept at index 0), strip any contiguous already-folded tool groups
+        // immediately following it so repeat `prepareStep` calls do not
+        // re-send or re-fold them.
+        if (lastUserIdx >= 0 && alreadyPrefix === lastUserIdx) {
+          const afterUserStart = lastUserIdx + 1;
+          let endCursor = afterUserStart;
+          for (const [start, end] of groups.slice(0, -1)) {
+            if (start < afterUserStart) continue;
+            if (start !== endCursor) break;
+            let allFolded = true;
+            for (let i = start; i < end; i++) {
+              const h = await messageHash(conv[i]);
+              if (!foldedSet.has(h)) {
+                allFolded = false;
+                break;
+              }
+            }
+            if (!allFolded) break;
+            endCursor = end;
+          }
+          if (endCursor > afterUserStart) {
+            intraAlreadyStart = afterUserStart;
+            intraAlreadyEnd = endCursor;
+          }
+        }
       }
     } catch {
       // Fail-open on session-info probe: treat alreadyPrefix as 0 and proceed.
     }
 
-    let hot = alreadyPrefix > 0 ? conv.slice(alreadyPrefix) : conv;
+    const alreadyFoldedCount =
+      alreadyPrefix +
+      (intraAlreadyEnd > intraAlreadyStart && intraAlreadyStart >= 0
+        ? intraAlreadyEnd - intraAlreadyStart
+        : 0);
+    let hot =
+      intraAlreadyEnd > intraAlreadyStart && intraAlreadyStart >= 0
+        ? [conv[alreadyPrefix], ...conv.slice(intraAlreadyEnd)]
+        : alreadyPrefix > 0
+          ? conv.slice(alreadyPrefix)
+          : conv;
     // Pre-compaction copy: folding must hash the ORIGINAL messages so
     // meta.folded_hashes matches what agent.ts re-sends next turn.
     let hotUncompacted = hot;
-    const { hotLimit, keepMin } = foldLimitsFor(contextLimit);
+    const { hotLimit, keepMin } = foldLimitsFor(contextLimit, opts);
     const totalHotTokens = estimateHotWindowTokens(hot);
     let compactedToolOutputs = 0;
 
@@ -1224,12 +1329,12 @@ export async function memoChainFoldPrefix(
 
     const decision = decideFold(hot, hotLimit, keepMin);
 
-    if (!decision.overflow || decision.foldEnd === 0) {
-      if (alreadyPrefix === 0 && compactedToolOutputs === 0) return null;
+    if (!decision.overflow || decision.foldEnd <= decision.foldStart) {
+      if (alreadyFoldedCount === 0 && compactedToolOutputs === 0) return null;
       return {
         foldedMessages: 0,
         newlyFolded: [],
-        alreadyFolded: alreadyPrefix,
+        alreadyFolded: alreadyFoldedCount,
         compactedToolOutputs,
         step: infoStep,
         stateDigest: infoDigest,
@@ -1243,13 +1348,16 @@ export async function memoChainFoldPrefix(
     // the ORIGINAL history from the Chat store, the hashes never match,
     // alreadyPrefix stalls at 0 and folded history rides the request again.
     // Fold from the pre-compaction array so hashes match the real history.
-    const toFold = hotUncompacted.slice(0, decision.foldEnd);
+    const toFold = hotUncompacted.slice(decision.foldStart, decision.foldEnd);
     const stats = await foldMessages(sessionId, toFold);
-    const remaining = hot.slice(decision.foldEnd);
+    const remaining =
+      decision.foldStart > 0
+        ? [...hot.slice(0, decision.foldStart), ...hot.slice(decision.foldEnd)]
+        : hot.slice(decision.foldEnd);
     return {
       foldedMessages: stats.foldedMessages,
       newlyFolded: toFold,
-      alreadyFolded: alreadyPrefix,
+      alreadyFolded: alreadyFoldedCount,
       compactedToolOutputs,
       step: stats.step,
       stateDigest: stats.stateDigest,
@@ -1483,7 +1591,10 @@ export async function memoChainExtractFactsAsync(
     transcript,
   ].join("\n");
 
-  const runWith = async (target: LanguageModel): Promise<MemoChainFactUpdate[] | null> => {
+  const runWith = async (
+    target: LanguageModel,
+    usedModelId: string | null,
+  ): Promise<MemoChainFactUpdate[] | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FACT_EXTRACTION_TIMEOUT_MS);
     try {
@@ -1497,12 +1608,15 @@ export async function memoChainExtractFactsAsync(
       // COST-TRACKER LEDGER: the extraction run is real API spend that must
       // land in the ledger - without this row the tracker under-reports
       // MemoChain-enabled sessions and extraction spend stays invisible.
+      // Attribute to the ACTUAL model that ran (`usedModelId`: cheap tier when
+      // routed, active model on fallback) so cheap-tier extraction is never
+      // billed at frontier rates.
       if (ledgerCtx && res.usage) {
         const u = res.usage;
         appendUsageRows([
           buildUsageRow({
             sessionId: ledgerCtx.sessionId,
-            modelId: ledgerCtx.modelId,
+            modelId: usedModelId ?? ledgerCtx.modelId,
             provider: ledgerCtx.provider,
             usage: {
               inputTokens: u.inputTokens ?? 0,
@@ -1524,10 +1638,10 @@ export async function memoChainExtractFactsAsync(
 
   let parsed: MemoChainFactUpdate[] | null = null;
   if (cheapModel) {
-    parsed = await runWith(cheapModel);
+    parsed = await runWith(cheapModel, ledgerCtx?.cheapModelId ?? null);
   }
   if (parsed === null) {
-    parsed = await runWith(model);
+    parsed = await runWith(model, ledgerCtx?.modelId ?? null);
   }
   if (parsed === null) {
     await native.memochainRecordFallback(sessionId).catch(() => {});

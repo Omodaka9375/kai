@@ -137,8 +137,8 @@ describe("memoChain sessions disable local context handling (source pins)", () =
     const memo = read("modules/ai/lib/memochain.ts");
     expect(memo).toContain("export function foldLimitsFor");
     const agent = read("modules/ai/lib/agent.ts");
-    expect(agent).toContain("memoChainFoldPrefix(memoSessionId, history, contextLimit)");
-    expect(agent).toContain("memoChainFoldPrefix(memoSessionId, messages, contextLimit)");
+    expect(agent).toMatch(/memoChainFoldPrefix\(\s*memoSessionId,\s*history,\s*contextLimit/);
+    expect(agent).toMatch(/memoChainFoldPrefix\(\s*memoSessionId,\s*messages,\s*contextLimit/);
   });
 
   it("the proxy endpoint slot is fully removed", () => {
