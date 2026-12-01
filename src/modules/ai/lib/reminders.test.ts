@@ -261,7 +261,15 @@ describe("scheduler - at-most-once firing and delivery", () => {
 
 describe("listReminders - ordering and overdue flags", () => {
   it("pending come first by due order; fired after; overdue is flagged", async () => {
-    await createReminder({ message: "future", dueAt: "2026-12-01T09:00:00+01:00", originSessionId: "s" });
+    // DATE-BOMB FIX (2026-12-01): the old hardcoded 2026-12-09:00 reminder
+    // crossed into the past this morning and the "future" row started
+    // reporting overdue:true. listReminders compares against REAL Date.now()
+    // (not this suite's NOW constant), so the future fixture must be derived
+    // from the real clock - 30 days out never expires.
+    const futureDue = new Date(Date.now() + 30 * 86_400_000)
+      .toISOString()
+      .replace("Z", "+00:00");
+    await createReminder({ message: "future", dueAt: futureDue, originSessionId: "s" });
     await createReminder({ message: "overdue", dueAt: "2026-10-30T09:00:00+01:00", originSessionId: "s" });
     const before = await listReminders();
     expect(before.map((x) => x.message)).toEqual(["overdue", "future"]);

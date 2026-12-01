@@ -694,6 +694,11 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   setRootRef.current = _setRoot;
   const projectRuntime = useMemo(
     () => runtime ?? createProjectRuntime(explorerRoot ?? launchCwd ?? home ?? "", workspaceEnv),
+    // `runtime` comes from AppShell's ProjectRuntimeProvider — the project's
+    // OWN mounted root, present before any effect runs. The
+    // explorerRoot/launchCwd/home fallbacks only apply in the single-window
+    // pre-mount frame (before AppShell hands the runtime down), where no
+    // project session can exist yet.
     [runtime, explorerRoot, launchCwd, home, workspaceEnv],
   );
 
@@ -1606,10 +1611,13 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
     // editor, preview, no tabs at all) falls back to the project folder —
     // with auto-spawn terminals gone, a bare `activeTerminalLeafCwd` left
     // the breadcrumb on "no directory" whenever no terminal was open.
+    // (projectRuntime.root before home: same 2026-12-01 cwd-bug hardening
+    // as the live handle — the status bar must never show home as the
+    // workspace of a mounted-but-unactivated project.)
     if (activeTab?.kind === "terminal") {
       return activeTerminalLeafCwd ?? activeTab.cwd ?? null;
     }
-    return explorerRoot ?? workspaceFallbackPath ?? home ?? null;
+    return explorerRoot ?? workspaceFallbackPath ?? projectRuntime.root ?? home ?? null;
   })();
 
   // Most recently active terminal tab — lets agent tools (display_image,
@@ -1623,14 +1631,18 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   // activation. onActivateLive (passed to the gate) routes back into this
   // body's freshest closures via setLiveRef.
   const onActivateLive = useCallback(() => {
-    setSandboxRoot(explorerRoot ?? launchCwd ?? home ?? null);
+    // PROJECT-ROOT FALLBACK (2026-12-01 cwd bug, pass 2): the sandbox
+    // confinement root must never pin to home for an unresolved project -
+    // checkSandbox reads it on every fs tool call, and a home-pinned
+    // sandbox lets background-project tools touch anything under C:/Users.
+    setSandboxRoot(explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null);
     // Pair the confinement root with its owning project so the NEW-PROJECT
     // read-only sandbox default can consult the trust registry
     // (effectiveSandbox -> loadSandboxModeForProject), and warm the
     // effective-mode snapshot the Allow gate reads (safe harbor).
     setSandboxProjectId(projectRuntime.id);
     void refreshEffectiveSandboxCache(
-      explorerRoot ?? launchCwd ?? home ?? null,
+      explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null,
       { trusted: isWorkspaceTrusted(projectRuntime.id) },
     );
     setLiveRef.current?.();
@@ -1664,10 +1676,10 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
     // fs tool call. Pair with the owning project id (new-project read-only
     // default consults trust) and warm the Allow-gate snapshot.
     if (isActiveRef.current) {
-      setSandboxRoot(explorerRoot ?? launchCwd ?? home ?? null);
+      setSandboxRoot(explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null);
       setSandboxProjectId(projectRuntime.id);
       void refreshEffectiveSandboxCache(
-        explorerRoot ?? launchCwd ?? home ?? null,
+        explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null,
         { trusted: isWorkspaceTrusted(projectRuntime.id) },
       );
     }

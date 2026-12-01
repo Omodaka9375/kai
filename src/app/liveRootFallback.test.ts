@@ -47,4 +47,45 @@ describe("project live handle never claims home as workspace root (2026-12-01 cw
     // The bare-home fallback inside the live effect is the bug form.
     expect(appSrc).not.toMatch(/return explorerRoot \?\? launchCwd \?\? home \?\? null;/);
   });
+
+  it("the sandbox confinement root never pins to home for a mounted project (pass 2)", () => {
+    // Both setSandboxRoot sites + the refreshEffectiveSandboxCache args use
+    // the project's own root before home. A home-pinned sandbox root let
+    // background-project fs tools read/write anywhere under C:/Users.
+    const fixed = /explorerRoot \?\? launchCwd \?\? projectRuntime\.root \?\? home \?\? null/g;
+    const matches = [...appSrc.matchAll(fixed)].length;
+    // findCwd + getWorkspaceRoot + 2x sandbox sites in the live effect +
+    // 2x in onActivateLive = at least 6 occurrences of the hardened chain.
+    expect(matches).toBeGreaterThanOrEqual(6);
+    // No sandbox-root write may fall to home directly anymore.
+    expect(appSrc).not.toMatch(/setSandboxRoot\(explorerRoot \?\? launchCwd \?\? home/);
+  });
+});
+
+describe("activation-gate fallbacks prefer the project root over home (pass 2)", () => {
+  const gateSrc = readFileSync(
+    new URL("../app/workspaceActivation.tsx", import.meta.url),
+    "utf8",
+  );
+
+  it("watchdog and resolve-failure pin the project's own root, not home", () => {
+    expect(gateSrc).toMatch(/setRoot\(projectRuntime\?\.root \?\? home \?\? ""\);/);
+    expect(gateSrc).not.toMatch(/setRoot\(home \?\? ""\);/);
+  });
+
+  it("hydrateSessions receives the project root when the cwd chain is unresolved", () => {
+    expect(gateSrc).toMatch(
+      /explorerRoot \?\? launchCwd \?\? projectRuntime\?\.root \?\? home \?\? null;/,
+    );
+    expect(gateSrc).not.toMatch(/explorerRoot \?\? launchCwd \?\? home \?\? null;/);
+  });
+});
+
+describe("env switch keeps the project's own root (AppShell changeEnvironment)", () => {
+  const shellSrc = readFileSync(new URL("../app/AppShell.tsx", import.meta.url), "utf8");
+
+  it("source.root wins over home when re-creating the runtime", () => {
+    expect(shellSrc).toMatch(/createProjectRuntime\(source\.root \|\| home \|\| "", env\)/);
+    expect(shellSrc).not.toMatch(/createProjectRuntime\(home \?\? source\.root, env\)/);
+  });
 });

@@ -167,7 +167,10 @@ export function WorkspaceActivationGate(props: ActivationGateProps) {
         "[Kai] launch: cwd resolution did not settle in 5s — pinning fallback workspace root",
       );
       setLaunchCwdResolved(true);
-      setRoot(home ?? "");
+      // 2026-12-01 cwd-bug hardening: the project's OWN registered root
+      // beats home here too — a watchdog fire must not re-root a mounted
+      // project at the user's home dir.
+      setRoot(projectRuntime?.root ?? home ?? "");
     }, 5000);
     resolveCwd()
       .then((cwd) => {
@@ -183,7 +186,7 @@ export function WorkspaceActivationGate(props: ActivationGateProps) {
         clearTimeout(watchdog);
         console.error("[Kai] launch: cwd resolution failed:", e);
         setLaunchCwdResolved(true);
-        setRoot(home ?? "");
+        setRoot(projectRuntime?.root ?? home ?? "");
       });
   }, [isActive, projectRuntime]);
 
@@ -331,7 +334,10 @@ export function WorkspaceActivationGate(props: ActivationGateProps) {
   // ── Hydration bootstrap (sessions, agents, skills, MCP, env probe) ───────
   useEffect(() => {
     if (!isActive || !launchCwdResolved || !projectRuntime) return;
-    const root = explorerRoot ?? launchCwd ?? home ?? null;
+    // 2026-12-01 cwd-bug hardening: hydrate with the project's own root
+    // when the cwd chain is unresolved (background-card sessions hydrate
+    // correctly instead of against home).
+    const root = explorerRoot ?? launchCwd ?? projectRuntime?.root ?? home ?? null;
     void hydrateSessions(root, projectRuntime);
     void useAgentsStore.getState().hydrate();
     void useSkillsStore.getState().hydrate(root);
