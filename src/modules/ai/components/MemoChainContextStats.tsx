@@ -122,18 +122,24 @@ export function MemoChainContextRows({
         </span>
       </div>
       {saved.tokens > 0 && (
-        <Row label="Saved">
+        <Row label="Saved (fold)">
           {saved.usd > 0
             ? `${fmtTokens(saved.tokens)} · $${saved.usd < 0.01 ? saved.usd.toFixed(4) : saved.usd < 1 ? saved.usd.toFixed(3) : saved.usd.toFixed(2)}`
             : `${fmtTokens(saved.tokens)} tokens`}
         </Row>
       )}
       {toolSavings.tokens > 0 && (
-        <Row label="Tool savings">
-          {toolSavings.usd > 0
-            ? `${fmtTokens(toolSavings.tokens)} � $${toolSavings.usd < 0.01 ? toolSavings.usd.toFixed(4) : toolSavings.usd < 1 ? toolSavings.usd.toFixed(3) : toolSavings.usd.toFixed(2)} (${toolSavings.events} avoided)`
-            : `${fmtTokens(toolSavings.tokens)} tokens (${toolSavings.events} avoided)`}
-        </Row>
+        <div
+          className="flex items-center justify-between text-muted-foreground"
+          title="Tokens you did not pay for because tool responses were cheaper than the naive alternative: unchanged re-reads served from cache, oversized outputs clipped by the token budget, and the Code-mode tool diet. Independent of MemoChain - this ledger runs in every session."
+        >
+          <span>Tool savings</span>
+          <span className="font-mono text-foreground">
+            {toolSavings.usd > 0
+              ? `${fmtTokens(toolSavings.tokens)} · $${toolSavings.usd < 0.01 ? toolSavings.usd.toFixed(4) : toolSavings.usd < 1 ? toolSavings.usd.toFixed(3) : toolSavings.usd.toFixed(2)} (${toolSavings.events} avoided)`
+              : `${fmtTokens(toolSavings.tokens)} tokens (${toolSavings.events} avoided)`}
+          </span>
+        </div>
       )}
       <Row label="Folded">
         {exists ? `${folded} msgs (${step} ${step === 1 ? "step" : "steps"})` : "none yet"}

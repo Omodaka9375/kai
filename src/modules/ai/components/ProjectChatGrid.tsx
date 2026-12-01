@@ -1239,8 +1239,11 @@ const CardContextRing = memo(function CardContextRing({
             </div>
           )}
           {cost != null && reported > 0 && (
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span>Cost</span>
+            <div
+              className="flex items-center justify-between text-muted-foreground"
+              title="Estimated cumulative spend for THIS session's runs (all steps, all turns), priced from KAI's model pricing registry. Cache-discounted. An estimate, not the provider's bill - local/unpriced models hide this row."
+            >
+              <span>Session cost (est.)</span>
               <span className="font-mono text-foreground">
                 ${cost.toFixed(cost < 0.01 ? 4 : cost < 1 ? 3 : 2)}
               </span>
