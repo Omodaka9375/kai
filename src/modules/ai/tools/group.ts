@@ -4,8 +4,10 @@ import type { ToolContext } from "./context";
 import {
   addParticipants,
   addPersonaParticipants,
+  addSwarmMembers,
   coordinatorGroupForSession,
   createGroupChat,
+  createSwarmChat,
   delegateCoordination,
   endGroupChat,
   getGroup,
@@ -123,12 +125,31 @@ export function buildGroupTools(ctx: ToolContext) {
             ok: false,
             note: `unknown agent "${agent}" — invitable: ${invitableList || "(nobody)"}`,
           };
+        // SWARM GROUPS (2026-12-01): a persona invite spawns a NEW INSTANCE
+        // with workspace access (addSwarmMembers); projects cannot join a
+        // swarm (the host project IS the workspace). Ordinary groups keep
+        // the exact pre-swarm behavior.
+        const swarm = live.swarm ?? null;
+        if (project && swarm) {
+          return {
+            ok: false,
+            note: "this is a swarm chat — its members are persona agents working inside the host project. Invite a persona instead.",
+          };
+        }
         if (project) {
           await addParticipants(group.id, [
             { projectId: project.id, root: project.root, name: runtimeName(project.root) },
           ]);
         } else if (persona) {
-          await addPersonaParticipants(group.id, [persona.id]);
+          const added = swarm
+            ? await addSwarmMembers(group.id, [persona.id])
+            : [];
+          if (swarm && added.length === 0) {
+            return { ok: false, note: "instance limit reached for this persona" };
+          }
+          if (!swarm) {
+            await addPersonaParticipants(group.id, [persona.id]);
+          }
         }
         if (announce?.trim()) {
           const { appendGroupMessage } = await import("../store/groupChatStore");
@@ -150,9 +171,14 @@ export function buildGroupTools(ctx: ToolContext) {
         window.dispatchEvent(
           new CustomEvent("Kai:open-group-chat", { detail: group.id }),
         );
+        const invitedName = swarm
+          ? (await import("../store/groupChatStore")).getGroup(group.id)?.participants.slice(-1)[0]?.name ?? persona?.name
+          : project
+            ? runtimeName(project.root)
+            : persona?.name;
         return {
           ok: true,
-          note: `${project ? runtimeName(project.root) : persona?.name} was invited into the group and the group panel is now open for the user. Greet the new member by @-mentioning them.`,
+          note: `${invitedName} was invited into the group and the group panel is now open for the user. Greet the new member by @-mentioning them.`,
         };
       },
     }),
@@ -275,7 +301,7 @@ export function buildCreateGroupTool(ctx: ToolContext) {
   return {
     create_group: tool({
       description:
-        `Create a cross-project group chat between THIS project's agent and other open projects' agents and/or agent personas. Use when the user asks you to set up a group chat, coordinate several projects together, or bring agents into one conversation. Every member joining requires the user's approval on a card first; after creation the group panel opens on the user's screen and YOU become the group's coordinator by default (use send_to_project to message members and invite_agent to add more). Pass delegate_to_self: false to leave the user as coordinator. Invitable now: ` +
+        `Create a cross-project group chat between THIS project's agent and other open projects' agents and/or agent personas — or, with swarm: true, a SWARM chat of persona agents working INSIDE THIS project's workspace. Use swarm mode when the user wants a lead + several coders/reviewers on ONE project (e.g. "spawn a swarm: you lead, 3 Coders implement, a Reviewer checks"). In swarm mode members must be persona ids; REPEAT a persona id to spawn multiple instances ("3x Coder" = the same coder id three times). Swarm members get the project's workspace (subject to its sandbox and normal write approvals). Every member joining requires the user's approval on a card first; after creation the group panel opens on the user's screen and YOU become the group's coordinator by default (use send_to_project to message members and invite_agent to add more). Pass delegate_to_self: false to leave the user as coordinator. Invitable now: ` +
         (() => {
           const runtimes = ctx.getAllProjectRuntimes?.() ?? [];
           const own = ctx.projectId;
@@ -297,7 +323,7 @@ export function buildCreateGroupTool(ctx: ToolContext) {
           .array(z.string())
           .min(1)
           .describe(
-            "Who to bring into the group: project ids and/or persona ids (from the list in the tool description).",
+            "Who to bring into the group: project ids and/or persona ids (from the list in the tool description). In swarm mode pass ONLY persona ids; repeat an id to spawn multiple instances of that persona.",
           ),
         group_name: z
           .string()
@@ -311,9 +337,15 @@ export function buildCreateGroupTool(ctx: ToolContext) {
           .describe(
             "Make YOU the group coordinator after creation (default true). Pass false only when the user should coordinate it themselves.",
           ),
+        swarm: z
+          .boolean()
+          .optional()
+          .describe(
+            "SWARM MODE: persona members work inside THIS project's workspace instead of scratch dirs. The approval card shows the workspace grant. Default false (ordinary cross-project group).",
+          ),
       }),
       needsApproval: true,
-      execute: async ({ members, group_name, delegate_to_self }) => {
+      execute: async ({ members, group_name, delegate_to_self, swarm }) => {
         const sessionId = ctx.getSessionId();
         const ownProjectId = ctx.projectId;
         if (!sessionId)
@@ -345,6 +377,20 @@ export function buildCreateGroupTool(ctx: ToolContext) {
         const unknown: string[] = [];
         const { customAgents } = useAgentsStore.getState();
         for (const m of members) {
+          const personaId = m.startsWith("persona:") ? m.slice("persona:".length) : m;
+          const persona =
+            customAgents.find((x) => x.id === personaId) ??
+            BUILTIN_AGENTS.find((x) => x.id === personaId);
+          if (persona) {
+            personaMembers.push(persona.id);
+            continue;
+          }
+          if (swarm) {
+            // Swarm members must be personas — projects have no business
+            // joining a workspace grant over another project.
+            unknown.push(m);
+            continue;
+          }
           const project = runtimes.find((r) => r.id === m && r.id !== ownProjectId);
           if (project) {
             projectMembers.push({
@@ -354,25 +400,73 @@ export function buildCreateGroupTool(ctx: ToolContext) {
             });
             continue;
           }
-          const personaId = m.startsWith("persona:") ? m.slice("persona:".length) : m;
-          const persona =
-            customAgents.find((x) => x.id === personaId) ??
-            BUILTIN_AGENTS.find((x) => x.id === personaId);
-          if (persona) {
-            personaMembers.push(persona.id);
-            continue;
-          }
           unknown.push(m);
         }
-        if (unknown.length === members.length)
+        if (personaMembers.length === 0 && projectMembers.length === 0)
+          return {
+            ok: false,
+            note: swarm
+              ? `swarm chats need at least one persona member (repeat an id for multiple instances) — these were not personas: ${unknown.join(", ")}`
+              : `no invitable members matched: ${unknown.join(", ")}`,
+          };
+
+        // ── SWARM BRANCH ────────────────────────────────────────────────
+        // The host project's agent is the lead; repeated persona ids spawn
+        // distinct instances ("3x Coder"). The approval card IS the human
+        // grant of the workspace access each member gets.
+        if (swarm) {
+          if (personaMembers.length === 0)
+            return {
+              ok: false,
+              note: "swarm chats need at least one persona member (repeat an id for multiple instances)",
+            };
+          const counts = new Map<string, number>();
+          for (const id of personaMembers) counts.set(id, (counts.get(id) ?? 0) + 1);
+          const g = await createSwarmChat(
+            {
+              projectId: ownProjectId,
+              sessionId,
+              root: own.root,
+              name: runtimeName(own.root),
+            },
+            [...counts.entries()].map(([personaId, count]) => ({ personaId, count })),
+            group_name,
+          );
+          if (!g) {
+            return {
+              ok: false,
+              note: lastGroupRefusal() ?? "swarm creation was refused",
+            };
+          }
+          const selfCoordinate = delegate_to_self !== false;
+          if (selfCoordinate) {
+            await delegateCoordination(g.id, ownProjectId);
+          }
+          window.dispatchEvent(
+            new CustomEvent("Kai:open-group-chat", { detail: g.id }),
+          );
+          const live = getGroup(g.id);
+          return {
+            ok: true,
+            group_id: g.id,
+            group_name: live?.name ?? g.name,
+            note:
+              `Swarm created: ${live?.participants.length ?? 0} members (you as lead + persona instances with workspace access to ${own.root}) and the panel is open for the user. ` +
+              (selfCoordinate
+                ? "You are the coordinator: use send_to_project to delegate tasks to the members."
+                : "The user coordinates the swarm.") +
+              (unknown.length
+                ? ` Skipped non-persona members (swarms take personas only): ${unknown.join(", ")}.`
+                : ""),
+          };
+        }
+
+        // ── ORDINARY GROUP (unchanged behavior) ──────────────────────────
+        if (projectMembers.length === 0 && personaMembers.length === 0)
           return {
             ok: false,
             note: `no invitable members matched: ${unknown.join(", ")}`,
           };
-
-        // Same shapes the panel writes: inviter with THIS session, project
-        // invitees as records; personas joined AFTER creation (same two-step
-        // the panel performs — createGroupChat takes project invitees only).
         const g = await createGroupChat(
           {
             projectId: ownProjectId,

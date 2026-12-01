@@ -75,6 +75,7 @@ type CreateGroupTool = {
     members: string[];
     group_name?: string;
     delegate_to_self?: boolean;
+    swarm?: boolean;
   }) => Promise<{
     ok: boolean;
     note: string;
@@ -186,6 +187,57 @@ describe("create_group — behavior", () => {
     expect(
       g.participants.some((p) => p.projectId === "persona:builtin:reviewer"),
     ).toBe(true);
+  });
+
+  it("swarm: true spawns persona INSTANCES with workspace access to the host project", async () => {
+    const res = await tool().create_group.execute({
+      members: [
+        // "3x Coder": repeat the persona id, create_group expands counts.
+        "builtin:coder",
+        "builtin:coder",
+        "builtin:coder",
+        "builtin:reviewer",
+      ],
+      swarm: true,
+      group_name: "Feature Squad",
+    });
+    expect(res.ok).toBe(true);
+    expect(res.note).toContain("Swarm created");
+    const g = getGroup(res.group_id!)!;
+    expect(g.swarm).toEqual({ projectId: "p-own", root: "/repos/own" });
+    // Host + Coder 1/2/3 + Code Reviewer 1.
+    expect(g.participants).toHaveLength(5);
+    const ids = g.participants.map((p) => p.projectId);
+    expect(ids).toContain("persona:builtin:coder");
+    expect(ids).toContain("persona:builtin:coder#2");
+    expect(ids).toContain("persona:builtin:coder#3");
+    expect(ids).toContain("persona:builtin:reviewer");
+    const names = g.participants.map((p) => p.name);
+    expect(names).toContain("Coder 2");
+    expect(names).toContain("Code Reviewer 1");
+    // The creating agent is still the lead/coordinator by default.
+    expect(g.coordinator.kind).toBe("agent");
+    expect(coordinatorGroupForSession("s-own")?.id).toBe(res.group_id);
+  });
+
+  it("swarm mode with project members reports them skipped (personas only)", async () => {
+    const res = await tool().create_group.execute({
+      members: ["p-alpha", "builtin:coder"],
+      swarm: true,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.note).toContain("Skipped non-persona members");
+    const g = getGroup(res.group_id!)!;
+    expect(g.participants.map((p) => p.projectId)).not.toContain("p-alpha");
+  });
+
+  it("swarm mode with no persona members refuses", async () => {
+    const res = await tool().create_group.execute({
+      members: ["p-alpha"],
+      swarm: true,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.note).toContain("persona");
   });
 
   it("refuses when the own project is already in a live group (single membership)", async () => {

@@ -28,7 +28,10 @@ import { withToolGuard, withToolRedaction } from "../lib/toolFencing";
 import {
   PERSONA_EXCLUDED_TOOLS,
   buildPersonaToolContext,
+  buildSwarmToolContext,
+  personaBaseAgentId,
   personaWorkspaceRoot,
+  swarmSandboxMode,
   sweepPersonaWorkspace,
 } from "../lib/personaWorkspace";
 import { auditAppend, AUDIT_KINDS } from "../lib/audit";
@@ -106,6 +109,16 @@ export type GroupChat = {
    *  gate reset every boot and woke the coordinator with an unrequested
    *  model run). Cleared by reclaim/re-delegate/end so a NEW term re-arms. */
   preambleGiven?: boolean;
+  /** SWARM CHAT (2026-12-01): a swarm is a group chat whose persona
+   *  members are granted THIS project's workspace instead of a scratch
+   *  dir. The host project's root + id ride the group record so persona
+   *  runs (and the panel) can resolve the workspace after a restart.
+   *  Every persona joining a swarm still needs the approval card (the
+   *  workspace grant is a bigger deal than a scratch grant). */
+  swarm?: {
+    projectId: string;
+    root: string;
+  };
 };
 
 /** Message queued for a participant whose agent is busy; flushed on idle. */
@@ -1292,7 +1305,7 @@ async function runPersonaReply(
   const controller = new AbortController();
   personaAborters.set(key, controller);
   try {
-    const agentId = p.projectId.slice(PERSONA_ID_PREFIX.length);
+    const agentId = personaBaseAgentId(p.projectId);
     const { customAgents } = useAgentsStore.getState();
     const persona =
       customAgents.find((x) => x.id === agentId) ??
@@ -1353,15 +1366,51 @@ async function runPersonaReply(
     // private dir under ~/.kai/personas/ for intermediate work. Reads may go
     // anywhere (production security deny-lists apply); writes stay inside
     // the scratch dir (readOnly sandbox override, see personaWorkspace.ts).
-    const scratchRoot = await personaWorkspaceRoot(agentId);
-    if (!scratchRoot) {
-      throw new Error("no home directory - scratch workspace unavailable");
+    //
+    // SWARM CHATS (2026-12-01): when the group carries a swarm grant, the
+    // member instead runs against the HOST PROJECT's real workspace with the
+    // project's own trust-aware sandbox (buildSwarmToolContext — the
+    // override root is the project root with mode "off", the sentinel that
+    // resolves the project's stored config). Writes to the project still
+    // stop for approval cards exactly like the foreground agent's.
+    const swarm = g.swarm ?? null;
+    let toolContext;
+    let workspaceLines: string[];
+    if (swarm) {
+      toolContext = buildSwarmToolContext(
+        swarm.root,
+        swarm.projectId,
+        p.sessionId,
+      );
+      const sandboxMode = await swarmSandboxMode(
+        swarm.root,
+        swarm.projectId,
+      ).catch(() => "off");
+      workspaceLines = [
+        `Your workspace is the project at "${swarm.root}" - its cwd is your working directory. You may read and write the project's files like the foreground agent does.`,
+        sandboxMode === "readOnly"
+          ? "The project is untrusted: writes are confined to the project folder by its sandbox, and every write still asks the user for approval."
+          : "Every write tool call still asks the user for approval before it lands - coordinate with the lead instead of racing other members over the same files.",
+        "Other swarm members share this workspace. Before editing a file, prefer coordination (mention them) over blind overwrites.",
+        "You have the full agent toolset (files, edits, shell, search, web, subagents, MCP, media). Tools that act on the interactive terminal or the user's screen are not available.",
+      ];
+    } else {
+      const scratchRoot = await personaWorkspaceRoot(agentId);
+      if (!scratchRoot) {
+        throw new Error("no home directory - scratch workspace unavailable");
+      }
+      toolContext = buildPersonaToolContext(
+        agentId,
+        scratchRoot,
+        p.sessionId,
+      );
+      workspaceLines = [
+        `Your scratch workspace is "${scratchRoot}" - the ONLY place you may write. Use it for intermediate files, notes, drafts, and running commands (its cwd is your working directory). It persists across group sessions.`,
+        "You may READ files anywhere on this machine when the task needs it (sensitive paths are refused).",
+        "You have the full agent toolset (files, edits, shell, search, web, subagents, MCP, media). Tools that act on the interactive terminal or the user's screen are not available.",
+        "Some tool calls require the coordinator's approval - they will pause until approved or denied.",
+      ];
     }
-    const toolContext = buildPersonaToolContext(
-      agentId,
-      scratchRoot,
-      p.sessionId,
-    );
     // Full agent toolset, minus desktop-UI-bound tools (PERSONA_EXCLUDED_TOOLS)
     // and minus the group tools (a persona can never coordinate a group).
     const mcpTools = mcpModule.mcpManager.getActiveTools();
@@ -1404,18 +1453,14 @@ async function runPersonaReply(
       fenceState,
       toolContext.getWorkspaceRoot,
     );
-    const scratchLines = [
-      `Your scratch workspace is "${scratchRoot}" - the ONLY place you may write. Use it for intermediate files, notes, drafts, and running commands (its cwd is your working directory). It persists across group sessions.`,
-      "You may READ files anywhere on this machine when the task needs it (sensitive paths are refused).",
-      "You have the full agent toolset (files, edits, shell, search, web, subagents, MCP, media). Tools that act on the interactive terminal or the user's screen are not available.",
-      "Some tool calls require the coordinator's approval - they will pause until approved or denied.",
-    ];
     const system = [
       persona.instructions,
       fenceSystemPrompt(fenceState),
-      `[group: ${g.name}] You are "${persona.name}", an agent persona participating in a cross-project group chat.`,
-      "You have NO project workspace of your own.",
-      ...scratchLines,
+      `[group: ${g.name}] You are "${persona.name}", an agent persona participating in a ${swarm ? "swarm chat working inside one shared project" : "cross-project group chat"}.`,
+      ...(swarm
+        ? []
+        : ["You have NO project workspace of your own."]),
+      ...workspaceLines,
       `Group members: ${g.participants
         .filter((x) => x.sessionId !== p.sessionId)
         .map((x) => x.name)
@@ -2293,7 +2338,7 @@ export async function deleteGroupChat(groupId: string): Promise<void> {
     sessionGroups.delete(p.sessionId);
     // A persona's scratch dir is swept when THIS was its last group.
     if (isPersonaParticipantId(p.projectId)) {
-      sweepIfOrphanedPersona(p.projectId.slice(PERSONA_ID_PREFIX.length));
+      sweepIfOrphanedPersona(personaBaseAgentId(p.projectId));
     }
   }
   if (g.coordinator.kind === "agent") {
@@ -2801,7 +2846,7 @@ if (typeof agentBus?.on === "function")
             (x) => x.sessionId !== sessionId,
           );
           sessionGroups.delete(sessionId);
-          sweepIfOrphanedPersona(p.projectId.slice(PERSONA_ID_PREFIX.length));
+          sweepIfOrphanedPersona(personaBaseAgentId(p.projectId));
           if (g.participants.length <= 1) {
             g.endedAt = g.endedAt ?? Date.now();
             for (const rest of g.participants)
@@ -2962,13 +3007,97 @@ export async function addParticipants(
   notify();
 }
 
+/**
+ * Create a SWARM CHAT (2026-12-01): the host project's agent joins as
+ * inviter (and default coordinator when delegated), and persona instances
+ * join with WORKSPACE ACCESS to the host project. The invitees array maps
+ * persona agent ids to instance counts: `[["builtin:coder", 3],
+ * ["builtin:reviewer", 1]]` joins Coder 1, Coder 2, Coder 3 + one Reviewer.
+ *
+ * Trust boundary: BOTH callers (panel createSwarmChat via a card, the
+ * create_group tool's approval-gated execute) represent a HUMAN grant — the
+ * card names exactly which personas get the workspace. A plain project
+ * cannot be a swarm member (the host is the workspace); unknown persona ids
+ * are skipped.
+ */
+export async function createSwarmChat(
+  host: { projectId: string; sessionId: string; root: string; name: string },
+  members: Array<{ personaId: string; count?: number }>,
+  groupName?: string,
+): Promise<GroupChat | null> {
+  if (members.length === 0) return null;
+  // Single membership applies to the host like any group inviter.
+  const hostOwner = liveGroupForProject(host.projectId);
+  if (hostOwner) {
+    lastRefusalReason = `${host.name} is already a member of the live group "${hostOwner.name}". End that group first.`;
+    return null;
+  }
+  lastRefusalReason = null;
+  // Validate persona ids against the registry BEFORE creating anything so a
+  // typo produces "nobody joined" instead of an empty swarm.
+  const { customAgents } = useAgentsStore.getState();
+  const valid = members.filter((m) => {
+    const persona =
+      customAgents.find((x) => x.id === m.personaId) ??
+      BUILTIN_AGENTS.find((x) => x.id === m.personaId);
+    return Boolean(persona);
+  });
+  if (valid.length === 0) {
+    lastRefusalReason = "no valid personas in the member list";
+    return null;
+  }
+  const hostSession =
+    host.sessionId || getProjectActiveSession(host.projectId) || "";
+  const group: GroupChat = {
+    id: newGroupId(),
+    name:
+      groupName?.trim() ||
+      defaultGroupName(
+        new Set([...groups.values()].filter((g) => g.endedAt === null).map((g) => g.name)),
+      ),
+    coordinator: { kind: "user" },
+    participants: [
+      {
+        projectId: host.projectId,
+        sessionId: hostSession,
+        root: host.root,
+        name: host.name,
+        joinedAt: Date.now(),
+      },
+    ],
+    messages: [],
+    createdAt: Date.now(),
+    endedAt: null,
+    swarm: { projectId: host.projectId, root: host.root },
+  };
+  groups.set(group.id, group);
+  reindex(group);
+  // Join the persona instances (instance spawning, swarm names).
+  const expanded: string[] = [];
+  for (const m of valid) {
+    const count = Math.max(1, Math.min(m.count ?? 1, 12));
+    for (let i = 0; i < count; i++) expanded.push(m.personaId);
+  }
+  await addSwarmMembers(group.id, expanded);
+  await persist();
+  notify();
+  return getGroup(group.id) ?? group;
+}
+
 /** True when the given persona agent id is a member of ANY group (live or
  *  ended). Used by removal paths to decide when the persona's scratch
  *  workspace has no remaining owner and can be swept. */
 function personaInAnyGroup(agentId: string): boolean {
-  const synthetic = PERSONA_ID_PREFIX + agentId;
+  // Instance-aware (2026-12-01): a swarm member's id is "persona:<agentId>#N",
+  // so match the BASE id by prefix. A persona with one instance left in any
+  // group still owns its scratch workspace.
+  const prefix = PERSONA_ID_PREFIX + agentId;
   for (const g of groups.values()) {
-    if (g.participants.some((p) => p.projectId === synthetic)) return true;
+    for (const p of g.participants) {
+      if (!p.projectId.startsWith(prefix)) continue;
+      const rest = p.projectId.slice(prefix.length);
+      if (rest === "" || rest === "#" || rest.startsWith("#")) return true;
+    }
   }
   return false;
 }
@@ -2982,13 +3111,18 @@ function sweepIfOrphanedPersona(agentId: string): void {
 /** HUMAN-ONLY (panel): add existing agent personas to a live group. Same
  *  trust boundary as addParticipants — tool code must never call this. The
  *  persona list is validated against the CURRENT agent registry; unknown
- *  ids are skipped (a deleted persona must not join as a zombie). */
+ *  ids are skipped (a deleted persona must not join as a zombie).
+ *
+ *  SWARM GROUPS refuse plain persona joins (return early): the workspace
+ *  grant is bigger than a scratch grant, so a member enters a swarm only
+ *  through the creation card / addSwarmMembers, never a later panel add. */
 export async function addPersonaParticipants(
   groupId: string,
   personaIds: string[],
 ): Promise<void> {
   const g = groups.get(groupId);
   if (!g || g.endedAt !== null || personaIds.length === 0) return;
+  if (g.swarm) return;
   const { customAgents } = useAgentsStore.getState();
   const added: string[] = [];
   for (const agentId of personaIds) {
@@ -3022,6 +3156,83 @@ export async function addPersonaParticipants(
   notify();
 }
 
+// ── Swarm chats ──────────────────────────────────────────────────────────
+// A SWARM CHAT (2026-12-01) is a group chat with `swarm: { projectId, root }`:
+// persona members are INSTANCES of registered personas ("3x Coder" is
+// persona:coder, persona:coder#2, persona:coder#3) granted the host
+// project's workspace. The host project's own agent joins as lead/coordinator
+// like any group inviter. Every persona joining needs the approval card (the
+// workspace grant); instance ids let the same persona appear multiple times
+// with distinct names ("Coder 1", "Coder 2", "Coder 3") and independent runs.
+
+/** Resolve the participant id for the NEXT instance of a persona: the base
+ *  id when free, otherwise the lowest "#N" suffix not taken. Null only at
+ *  the 99-instance cap (plenty). */
+function nextPersonaInstanceId(g: GroupChat, agentId: string): string | null {
+  const base = PERSONA_ID_PREFIX + agentId;
+  if (!g.participants.some((p) => p.projectId === base)) return base;
+  for (let n = 2; n <= 99; n++) {
+    if (!g.participants.some((p) => p.projectId === `${base}#${n}`)) {
+      return `${base}#${n}`;
+    }
+  }
+  return null;
+}
+
+/** Instance display name: "Coder 1", "Coder 2", ... The base instance is
+ *  "1"; explicit #N suffixes keep their N. */
+function swarmMemberName(personaName: string, syntheticId: string): string {
+  const bare = syntheticId.slice(PERSONA_ID_PREFIX.length);
+  const hash = bare.indexOf("#");
+  const n = hash === -1 ? 1 : Number.parseInt(bare.slice(hash + 1), 10);
+  return `${personaName} ${Number.isFinite(n) && n > 0 ? n : 1}`;
+}
+
+/** Add persona INSTANCES to a SWARM group (creation + agent-invite paths;
+ *  the caller holds the approval grant). Repeats spawn fresh instances.
+ *  Returns the added members' display names. */
+export async function addSwarmMembers(
+  groupId: string,
+  personaIds: string[],
+): Promise<string[]> {
+  const g = groups.get(groupId);
+  if (!g || g.endedAt !== null || !g.swarm || personaIds.length === 0) {
+    return [];
+  }
+  const { customAgents } = useAgentsStore.getState();
+  const added: string[] = [];
+  for (const agentId of personaIds) {
+    const persona =
+      customAgents.find((x) => x.id === agentId) ??
+      BUILTIN_AGENTS.find((x) => x.id === agentId);
+    if (!persona) continue;
+    const synthetic = nextPersonaInstanceId(g, agentId);
+    if (synthetic === null) continue; // 99 instances of one persona is plenty
+    g.participants = [
+      ...g.participants,
+      {
+        projectId: synthetic,
+        sessionId: synthetic,
+        root: "",
+        name: swarmMemberName(persona.name, synthetic),
+        joinedAt: Date.now(),
+      },
+    ];
+    added.push(swarmMemberName(persona.name, synthetic));
+  }
+  if (added.length) {
+    void appendGroupMessage(g.id, {
+      from: "system",
+      projectId: "",
+      sessionId: "",
+      text: `${added.join(", ")} joined the swarm with workspace access to ${g.swarm.root}.`,
+    });
+  }
+  await persist();
+  notify();
+  return added;
+}
+
 /** Phase 3: remove one project from a live group (human-only). Clears that
  *  participant's machinery; a group reduced to one participant ends. */
 export async function removeParticipant(
@@ -3035,7 +3246,7 @@ export async function removeParticipant(
   teardownSessionMachinery(p.sessionId);
   // Persona leaving its LAST group: sweep the scratch workspace.
   if (isPersonaParticipantId(projectId)) {
-    sweepIfOrphanedPersona(projectId.slice(PERSONA_ID_PREFIX.length));
+    sweepIfOrphanedPersona(personaBaseAgentId(projectId));
   }
   if (g.coordinator.kind === "agent" && g.coordinator.projectId === projectId) {
     g.coordinator = { kind: "user" };

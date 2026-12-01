@@ -82,6 +82,14 @@ Highlighting and formatting stay in lockstep: `lib/formatter.ts` is the prettier
 - **updater/** — auto-updater UI built on `tauri-plugin-updater`.
 - **ai/** — see below.
 
+### Swarm chats (project-scoped persona swarms, 2026-12-01)
+
+A **swarm chat** is a group chat carrying `swarm: { projectId, root }` on the record: the host project's own agent is the lead/coordinator, and the other members are persona INSTANCES granted the host project's WORKSPACE. Created via `createSwarmChat` (panel) or `create_group` with `swarm: true` (agent tool, approval-gated — the card IS the workspace grant; repeated persona ids in `members` spawn instances, so "3x Coder" is `persona:coder`, `persona:coder#2`, `persona:coder#3` named "Coder 1/2/3").
+
+- **Instance ids**: `persona:<agentId>` base + `#N` suffixes. All registry/scratch/fence/sweep paths parse via `personaBaseAgentId` (personaWorkspace.ts) — never slice by hand.
+- **Workspace grant**: swarm members run `buildSwarmToolContext` (personaWorkspace.ts) — ToolContext rooted at the project with a `{ root, mode: "off" }` sandbox override, the SENTINEL that resolves the project's own stored/trust-aware config (trusted project = full access; untrusted = read-only confined). Write tools still stop for the normal approval cards; `runPersonaReply` branches on `g.swarm` for the context + prompt lines. Ordinary group personas keep the read-only scratch dir.
+- **Boundaries**: `addPersonaParticipants` refuses swarms (members join only via the creation card / `addSwarmMembers`, which is approval-carried); `invite_agent` in a swarm spawns a NEW instance of a persona and refuses project invites; swarm members are personas only (the host project IS the workspace). Single membership applies to the host like any group.
+
 ### Shadow mode — vocabulary contract
 
 Two isolation axes compose, but the UI names them so they never collide:

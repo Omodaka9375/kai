@@ -31,7 +31,10 @@
 import { homeDir } from "@tauri-apps/api/path";
 import type { WorkspaceEnv } from "@/modules/workspace/env";
 import { FileTracker } from "./fileTracker";
-import type { SandboxOverride } from "./sandbox";
+import { loadSandboxModeForProject, type SandboxOverride } from "./sandbox";
+// Deep import (NOT the workspace barrel): workspaceTrust pulls no React and
+// is safe here; the barrel would drag ProjectRail into every tool module.
+import { isWorkspaceTrusted } from "@/modules/workspace/workspaceTrust";
 import type { ToolContext } from "../tools/context";
 
 /** Hash a path string into a safe filename component (DJB2, same as kaiPaths). */
@@ -105,6 +108,21 @@ export async function personaWorkspaceRoot(
  *  Exposed for store-level guards and tests. */
 export function personaPathWithin(path: string, root: string): boolean {
   return isWithin(collapse(path), root);
+}
+
+/**
+ * SWARM INSTANCE IDS (2026-12-01): a swarm member's participant id is
+ * `persona:<agentId>` for the first instance and `persona:<agentId>#2`,
+ * `#3`, ... for additional instances of the SAME persona ("3x Coder").
+ * The scratch dir, fence state, and registry lookups all key off the
+ * BASE agent id — parse it here so no call site slices by hand.
+ */
+export function personaBaseAgentId(participantId: string): string {
+  const bare = participantId.startsWith("persona:")
+    ? participantId.slice("persona:".length)
+    : participantId;
+  const hash = bare.indexOf("#");
+  return hash === -1 ? bare : bare.slice(0, hash);
 }
 
 /** Test seam: collapse + containment without a full ToolContext. */
@@ -229,6 +247,64 @@ export function buildPersonaToolContext(
     // model OCR text instead of image parts (matches text-only local models).
     supportsToolResultImages: () => false,
   };
+}
+
+/**
+ * SWARM MODE (2026-12-01): a swarm chat is a group chat whose members are
+ * persona INSTANCES granted workspace access to ONE project. This builder
+ * replaces the scratch-confinement override with the PROJECT'S OWN
+ * trust-aware sandbox: the override root is the project root with mode
+ * `"off"` — the SENTINEL that makes effectiveSandbox resolve the project's
+ * real stored config (including the untrusted read-only default). So a
+ * trusted project's swarm members work exactly like the foreground agent,
+ * and an untrusted project's members still write-confined. Writes to the
+ * real project still pass the normal approval cards (runPersonaReply's
+ * gate is unchanged) — the swarm grant widens the FILE POLICY, not the
+ * approval policy.
+ *
+ * The session key stays the synthetic persona id so shell sessions, todos,
+ * and subagent shells stay per-instance.
+ */
+export function buildSwarmToolContext(
+  projectRoot: string,
+  projectId: string,
+  sessionId: string,
+): ToolContext {
+  // mode "off" = resolve this root's stored config (see sandbox.ts
+  // effectiveSandbox: overrides with mode off read loadSandboxMode(root)).
+  const override: SandboxOverride = { root: projectRoot, mode: "off" };
+  const env: WorkspaceEnv = { kind: "local" };
+  return {
+    projectId,
+    workspaceEnv: env,
+    getCwd: () => projectRoot,
+    getWorkspaceRoot: () => projectRoot,
+    getRealWorkspaceRoot: () => projectRoot,
+    getSandboxOverrideAsync: async () => override,
+    getTerminalContext: () => null,
+    isActiveTerminalPrivate: () => false,
+    injectIntoActivePty: () => false,
+    openPreview: () => false,
+    getSessionId: () => sessionId,
+    readCache: new Map(),
+    fileTracker: new FileTracker(),
+    getRemainingContextTokens: () => 128_000,
+    supportsToolResultImages: () => false,
+  };
+}
+
+/**
+ * Pre-resolve the sandbox mode for the swarm system prompt (informational
+ * only — enforcement is the override above). Returns the project's
+ * effective mode, trust-aware, exactly like the desktop path.
+ */
+export async function swarmSandboxMode(
+  projectRoot: string,
+  projectId: string,
+): Promise<string> {
+  return loadSandboxModeForProject(projectRoot, {
+    trusted: isWorkspaceTrusted(projectId),
+  });
 }
 
 /**
