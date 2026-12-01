@@ -136,7 +136,12 @@ mod tests {
         // Traversal is still rejected without canonicalization.
         let esc = resolve_within_repo(&tmp, "../outside.txt");
         assert!(matches!(esc, Err(GitError::PathOutsideWorkspace(_))));
-        let abs = resolve_within_repo(&tmp, "C:/Windows/system32/config.sys");
+        let abs_path = if cfg!(windows) {
+            "C:/Windows/system32/config.sys"
+        } else {
+            "/etc/hostname"
+        };
+        let abs = resolve_within_repo(&tmp, abs_path);
         assert!(matches!(abs, Err(GitError::PathOutsideWorkspace(_))));
         let _ = std::fs::remove_dir_all(&tmp);
     }
