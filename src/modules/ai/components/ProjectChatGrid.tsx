@@ -1230,7 +1230,13 @@ const CardContextRing = memo(function CardContextRing({
           )}
         </span>
       </ContextTrigger>
-      <ContextContent className="w-56 text-[11px]">
+      <ContextContent
+        className="w-56 text-[11px]"
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
         {!proxyManaged ? <ContextContentHeader /> : null}
         <ContextContentBody className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-muted-foreground">

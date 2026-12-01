@@ -96,7 +96,13 @@ export const Context = ({
 
   return (
     <ContextContext.Provider value={contextValue}>
-      <HoverCard closeDelay={0} openDelay={0} {...props} />
+      {/* closeDelay 300 (2026-12-02): with closeDelay=0 the card vanished the
+          instant the pointer left the ring, before it could travel into the
+          card - clicks on the MemoChain switch "fell through" to whatever was
+          under the popup. The delay gives the pointer a corridor from trigger
+          to content; hovering the card keeps it open (Radix keeps it open
+          while the pointer stays on trigger OR content). */}
+      <HoverCard closeDelay={300} openDelay={0} {...props} />
     </ContextContext.Provider>
   );
 };

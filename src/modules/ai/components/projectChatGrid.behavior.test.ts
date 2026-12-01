@@ -610,6 +610,13 @@ describe("Workspaces grid behavior (source pins)", () => {
     );
     expect(ringSrc).toContain("<ContextTrigger asChild>");
     expect(ringSrc).not.toContain("<button");
+    // CardContextRing sits inside CardModelPill's DropdownMenuTrigger, and
+    // React synthetic events bubble through Portals. ContextContent must stop
+    // pointer/mouse/click/key events so clicking the MemoChain switch never
+    // bubbles into DropdownMenuTrigger's onPointerDown and opens/clicks the
+    // model favorites picker underneath.
+    expect(ringSrc).toContain("onPointerDown={(e) => e.stopPropagation()}");
+    expect(ringSrc).toContain("onClick={(e) => e.stopPropagation()}");
   });
 
   it("the persona pill resolves the same effective persona the runtime runs under", () => {
