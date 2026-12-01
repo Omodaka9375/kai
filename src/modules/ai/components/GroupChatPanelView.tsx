@@ -533,9 +533,19 @@ function PanelHeader({
               className="min-w-0 truncate text-[12px] font-medium"
               title={group.name}
             >
-              <span className="text-muted-foreground/70">Group: </span>
+              <span className="text-muted-foreground/70">
+                {group.swarm ? "Swarm: " : "Group: "}
+              </span>
               {group.name}
             </span>
+            {group.swarm ? (
+              <span
+                className="shrink-0 whitespace-nowrap rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[9.5px] font-medium text-primary"
+                title={`Swarm chat — persona members have workspace access to ${group.swarm.root}`}
+              >
+                Swarm
+              </span>
+            ) : null}
             <button
               type="button"
               title="Rename group"
@@ -1226,7 +1236,10 @@ function GroupListTray({
           strokeWidth={1.75}
           className="shrink-0 text-muted-foreground"
         />
-        <span className="truncate">Group: {g.name}</span>
+        <span className="truncate">
+          {g.swarm ? "Swarm: " : "Group: "}
+          {g.name}
+        </span>
       </button>
       {/* Small ✕ on the pill's right edge: ends AND deletes the group —
           the true close the panel's minimize is not. Confirmation-free by

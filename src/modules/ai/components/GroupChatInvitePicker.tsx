@@ -265,6 +265,11 @@ export function InvitePicker({
                             className="shrink-0 text-muted-foreground"
                           />
                           <span className="min-w-0 flex-1 truncate text-[12px]">
+                            {g.swarm ? (
+                              <span className="mr-1 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[9.5px] font-medium text-primary">
+                                Swarm
+                              </span>
+                            ) : null}
                             {g.name}
                           </span>
                           {g.endedAt !== null ? (
