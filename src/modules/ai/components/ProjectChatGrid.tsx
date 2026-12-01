@@ -2435,7 +2435,7 @@ const CellInput = memo(function CellInput({
           micTranscribing
             ? "Transcribing…"
             : busy
-              ? "Steer the running agent."
+              ? "Steer the conversation"
               : "Send a message"
         }
         className="h-[18px] max-h-[54px] flex-1 resize-none overflow-y-hidden bg-transparent p-0 text-[11px] leading-[18px] whitespace-pre-wrap break-words text-foreground outline-none placeholder:text-muted-foreground/50"
