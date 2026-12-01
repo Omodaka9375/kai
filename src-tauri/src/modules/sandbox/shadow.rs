@@ -55,10 +55,24 @@ pub struct ShadowMergeReport {
 
 /// File size + mtime snapshot taken at shadow-create time. `pub(crate)`
 /// visibility only feeds `compute_merge_plan` — not exposed over IPC.
+///
+/// TWO mtimes (Linux fs::copy fix, 2026-12-01 CI red on 3.6.5):
+/// - `mtime_ms` stamps the COPY — the baseline for `agent_changed`
+///   (shadow walk vs inventory). fs::copy gives the destination a fresh
+///   mtime on Linux, so a source-stamped baseline marked every file
+///   agent-changed there.
+/// - `src_mtime_ms` stamps the SOURCE — the baseline for `user_changed`
+///   (real tree vs inventory). The real file never got copied, so its mtime
+///   must compare against the source's, NOT the copy's — comparing real
+///   vs copy-stamp marked every agent-changed file a CONFLICT on Linux
+///   (copy mtime != real mtime), emptying `copied` and failing merges.
+///   `None` on old metas (serde default) → falls back to the copy stamp.
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 struct FileStamp {
     size: u64,
     mtime_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    src_mtime_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,6 +153,10 @@ fn stamp(p: &Path) -> FileStamp {
     FileStamp {
         size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
         mtime_ms,
+        // The SOURCE baseline is attached by the caller (create_inner stamps
+        // it from the source path); plain stamp() callers get None ->
+        // compute_merge_plan falls back to the copy stamp for legacy metas.
+        src_mtime_ms: None,
     }
 }
 
@@ -279,9 +297,19 @@ fn compute_merge_plan(
                 if !agent_changed {
                     continue;
                 }
+                // USER-CHANGED BASELINE: the real tree compares against the
+                // SOURCE mtime (the real file was never copied — the copy
+                // stamp is NOT its baseline). Legacy metas without
+                // src_mtime_ms fall back to the copy stamp.
                 let user_changed = real
                     .get(rel)
-                    .map(|r| r.size != inv.size || r.mtime_ms != inv.mtime_ms)
+                    .map(|r| {
+                        r.size != inv.size
+                            || match inv.src_mtime_ms {
+                                Some(src) => r.mtime_ms != src,
+                                None => r.mtime_ms != inv.mtime_ms,
+                            }
+                    })
                     .unwrap_or(false);
                 if user_changed {
                     plan.conflicts.push(rel.clone());
@@ -473,7 +501,11 @@ fn create_inner(root: &Path, dir: &Path) -> Result<ShadowInfo, String> {
         // gives the destination a FRESH mtime, so a source-stamped inventory
         // marked every file "agent-changed" and apply rewrote the whole tree.
         // The copy's own stamps are the exact post-copy baseline.
-        inventory.insert(rel, stamp(&dst));
+        // src_mtime_ms (see FileStamp) keeps the SOURCE baseline for the
+        // user_changed comparison — the real tree was never copied.
+        let mut entry = stamp(&dst);
+        entry.src_mtime_ms = Some(stamp(src).mtime_ms);
+        inventory.insert(rel, entry);
     }
 
     // ── 3. .git copied as-is (walker skips it above) so agent git ops are
@@ -681,6 +713,9 @@ mod tests {
         FileStamp {
             size,
             mtime_ms: mtime,
+            // Test fixtures model a fresh create (copy stamp == source stamp
+            // path omitted): src baseline defaults to the copy stamp.
+            src_mtime_ms: None,
         }
     }
 
@@ -748,6 +783,36 @@ mod tests {
         assert!(plan.copied.contains(&"only-in-copy.txt".to_string()));
         assert!(plan.conflicts.contains(&"new.txt".to_string()));
         assert!(!plan.copied.contains(&"new.txt".to_string()));
+    }
+
+    /// TWO-BASELINE user_changed (2026-12-01, CI red on 3.6.5/Linux): the
+    /// real tree compares against the SOURCE mtime (src_mtime_ms), not the
+    /// copy stamp — on Linux fs::copy gives the destination a fresh mtime,
+    /// so a real-vs-copy comparison marked every agent-changed file a
+    /// conflict and emptied `copied`. A real file untouched since create
+    /// (mtime == source baseline) must NOT block the copy-back, even though
+    /// the copy's own stamp differs.
+    #[test]
+    fn plan_agent_change_with_untouched_real_uses_src_baseline() {
+        // Copy stamp 50 (fresh Linux copy mtime), source stamp 900.
+        let mut inv_entry = stamp_of(5, 50);
+        inv_entry.src_mtime_ms = Some(900);
+        let mut inventory = HashMap::new();
+        inventory.insert("src/main.rs".to_string(), inv_entry);
+        // Shadow: agent changed it (size differs from the copy baseline).
+        let shadow = inv(&[("src/main.rs", 8, 60)]);
+        // Real tree: UNTOUCHED since create (size 5, mtime 900 == source).
+        let real = inv(&[("src/main.rs", 5, 900)]);
+        let plan = compute_merge_plan(&inventory, &shadow, &real);
+        assert!(plan.copied.contains(&"src/main.rs".to_string()));
+        assert!(plan.conflicts.is_empty());
+        // Sanity: legacy meta (no src baseline) falls back to the copy
+        // stamp — 900 != 50 reads as user-changed. Conservative, never a
+        // clobber: legacy metas just need a manual conflict resolution.
+        let mut legacy = HashMap::new();
+        legacy.insert("src/main.rs".to_string(), stamp_of(5, 50));
+        let plan2 = compute_merge_plan(&legacy, &shadow, &real);
+        assert!(plan2.conflicts.contains(&"src/main.rs".to_string()));
     }
 
     #[test]
