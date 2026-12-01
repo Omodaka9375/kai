@@ -1391,7 +1391,11 @@ async function runPersonaReply(
         sandboxMode === "readOnly"
           ? "The project is untrusted: writes are confined to the project folder by its sandbox, and every write still asks the user for approval."
           : "Every write tool call still asks the user for approval before it lands - coordinate with the lead instead of racing other members over the same files.",
-        "Other swarm members share this workspace. Before editing a file, prefer coordination (mention them) over blind overwrites.",
+        "SHARED-WORKSPACE RULES (all members share this one tree - no shadow copies, no merges):",
+        "- Stay inside the files your task names. If a change outside your assigned files is genuinely needed, tell the lead instead of making it yourself.",
+        "- Never edit a file another member is working on. If two tasks touch the same file, say so to the lead - the lead serializes them, not you.",
+        "- NEVER run git commit, git add, or any state-changing git command. The working tree has ONE shared index: concurrent git commands collide (index.lock) and step on each other's staging. ALL commits go through the lead. Report your finished work in your reply and let the lead commit.",
+        "- Reading is always safe: explore freely in parallel. Builds and tests are read-mostly but may write artifacts - if a build artifact path collides with another member's build, ask the lead to serialize.",
         "You have the full agent toolset (files, edits, shell, search, web, subagents, MCP, media). Tools that act on the interactive terminal or the user's screen are not available.",
       ];
     } else {
@@ -2486,6 +2490,16 @@ export function coordinatorPreamble(g: GroupChat): string {
     `[group: ${g.name}] You are now the COORDINATOR of a cross-project group chat.`,
     `You coordinate these projects' agents (each works only inside its own repo):`,
     others.map((s) => `  - ${s}`).join("\n"),
+    ...(g.swarm
+      ? [
+          `This is a SWARM chat: the persona members share ONE workspace (${g.swarm.root}) with the host project. Coordination rules that keep them from overriding each other's code:`,
+          `- PARTITION BY FILE OWNERSHIP, not by topic: give each member an explicit, non-overlapping list of files/folders it may touch. Two members never get the same file. If a task cannot be partitioned that way, do not split it - give it to ONE member serially.`,
+          `- Parallelize research, serialize writes: members may all read/explore at once, but a file is owned by exactly one member's task while work is outstanding.`,
+          `- Members do NOT commit. You are the ONLY one who runs git commit (the shared working tree has one index - concurrent member commits would collide). Collect their reports, review the diff yourself, then commit.`,
+          `- Have members report the files they touched in every reply, so you can re-partition quickly when new tasks overlap past ownership.`,
+          `- When all members report done, review the combined diff, run the project's checks yourself, and commit once with a summary.`,
+        ]
+      : []),
     `Rules:`,
     `- You may @-mention another member by name (e.g. "@${others[0]?.split(" (")[0] ?? "Name"} please check the build") — your message is delivered to them; they can reply to you the same way.`,
     `- Participants may address you as \`@coordinator\` — a stable alias (they do not need your display name); such mentions arrive as group deliveries to you.`,

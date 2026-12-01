@@ -182,4 +182,39 @@ describe("source pins — swarm trust boundary", () => {
     // addPersonaParticipants refuses swarms.
     expect(src).toMatch(/if \(g\.swarm\) return;/);
   });
+
+  it("member prompt carries the shared-workspace collision rules (2026-12-01 workflow)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(
+      new URL("./groupChatStore.ts", import.meta.url),
+      "utf8",
+    );
+    // Members are taught: stay in your files, never edit another member's
+    // file, and NEVER run git commit (the lead commits).
+    expect(src).toContain("SHARED-WORKSPACE RULES (all members share this one tree");
+    expect(src).toContain("Stay inside the files your task names.");
+    expect(src).toContain("Never edit a file another member is working on.");
+    expect(src).toContain("NEVER run git commit, git add, or any state-changing git command.");
+    expect(src).toContain("ALL commits go through the lead.");
+  });
+
+  it("coordinator preamble teaches file-ownership partitioning + lead-only commits for swarms", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(
+      new URL("./groupChatStore.ts", import.meta.url),
+      "utf8",
+    );
+    // The lead-side rules ride ONLY the swarm branch of the preamble.
+    expect(src).toContain("PARTITION BY FILE OWNERSHIP, not by topic");
+    expect(src).toContain("Members do NOT commit.");
+    expect(src).toContain("Parallelize research, serialize writes");
+    // And they are inside the g.swarm conditional of coordinatorPreamble.
+    const i = src.indexOf("...(g.swarm");
+    const j = src.indexOf("PARTITION BY FILE OWNERSHIP");
+    const k = src.indexOf("function coordinatorPreamble");
+    const end = src.indexOf("].join(\"\\n\");", k);
+    expect(i).toBeGreaterThan(k);
+    expect(j).toBeGreaterThan(i);
+    expect(j).toBeLessThan(end);
+  });
 });
