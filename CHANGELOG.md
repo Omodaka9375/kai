@@ -4,6 +4,13 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [3.6.4]
+
+- Workspaces: fixed the "agent deploys in home directory" bug - starting a new conversation on a background Workspaces card (a project not yet switched into this boot) seeded `useWorkspaceCwd` with `launchCwd ?? home`, so `explorerRoot` resolved to the user's home directory and short-circuited the live handle, causing agents to report home as `workspace_root` and load the wrong project memory. `useWorkspaceCwd`, the project live handle (`getWorkspaceRoot` / `findCwd`), sandbox confinement root, activation watchdog, and session hydration all prefer the project's mounted root before falling back to home.
+- CI: `ARCHITECTURE-BREAKDOWN` drift gate skips cleanly when the gitignored local doc is absent on a fresh CI checkout; fixed a date-dependent reminder test fixture.
+
+---
+
 ## [3.6.3]
 
 - Sessions: fixed the "project reverted to an old date" bug - a session chatted on a background Workspaces card lost its session meta on every restart. The meta list used to be written into the FOREGROUND project's file (whose owner filter dropped every other project's entries), so background sessions survived only as orphaned transcripts. Meta lists now persist per-session root into each project's own file. Deleted sessions in this state can be recovered - the transcripts were never lost.
