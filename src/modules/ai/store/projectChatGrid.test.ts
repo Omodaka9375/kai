@@ -3,7 +3,9 @@ import {
   GRID_COLS,
   GRID_ROWS,
   GRID_CHAT_MAX,
+  GRID_LAYOUT_SHAPES,
   gridLayoutFor,
+  resolveGridLayout,
   useProjectChatGridStore,
 } from "./projectChatGrid";
 
@@ -56,5 +58,73 @@ describe("project chat grid store", () => {
     // Zero/negative counts never produce a degenerate grid.
     expect(gridLayoutFor(0)).toEqual({ rows: 1, cols: 1 });
     expect(gridLayoutFor(-3)).toEqual({ rows: 1, cols: 1 });
+  });
+
+  // ── Manual grid shapes (2026-12-01 header picker) ─────────────────────────
+
+  it("resolveGridLayout: auto delegates to the adaptive tier", () => {
+    expect(resolveGridLayout("auto", 1)).toEqual({
+      layout: { rows: 1, cols: 1 },
+      hero: false,
+    });
+    expect(resolveGridLayout("auto", 5)).toEqual({
+      layout: { rows: 2, cols: 4 },
+      hero: false,
+    });
+    expect(resolveGridLayout("auto", 12)).toEqual({
+      layout: { rows: 3, cols: 8 },
+      hero: false,
+    });
+  });
+
+  it("resolveGridLayout: pinned shapes are fixed regardless of project count", () => {
+    expect(resolveGridLayout("row", 5)).toEqual({
+      layout: { rows: 1, cols: 2 },
+      hero: false,
+    });
+    expect(resolveGridLayout("square", 8)).toEqual({
+      layout: { rows: 2, cols: 2 },
+      hero: false,
+    });
+    expect(resolveGridLayout("six", 2)).toEqual({
+      layout: { rows: 2, cols: 3 },
+      hero: false,
+    });
+    expect(resolveGridLayout("eight", 3)).toEqual({
+      layout: { rows: 2, cols: 4 },
+      hero: false,
+    });
+  });
+
+  it("resolveGridLayout: hero renders as a 2x4 grid with the hero flag", () => {
+    // The 2x4 with card 0 spanning 2x2 gives: one 50%-width 100%-height card
+    // on the left + a 2x2 square of smaller cards on the right (capacity 5).
+    const hero = resolveGridLayout("hero", 5);
+    expect(hero).toEqual({ layout: { rows: 2, cols: 4 }, hero: true });
+  });
+
+  it("the shape catalog covers every shape id with a capacity", () => {
+    const ids = GRID_LAYOUT_SHAPES.map((s) => s.id);
+    expect(ids).toEqual(
+      expect.arrayContaining(["auto", "row", "square", "six", "eight", "hero"]),
+    );
+    for (const s of GRID_LAYOUT_SHAPES) {
+      expect(s.capacity).toBeGreaterThan(0);
+      expect(s.capacity).toBeLessThanOrEqual(GRID_CHAT_MAX);
+      expect(s.label.length).toBeGreaterThan(0);
+      expect(s.desc.length).toBeGreaterThan(0);
+    }
+    // Every id resolves — the catalog and resolver cannot drift.
+    for (const s of GRID_LAYOUT_SHAPES) {
+      const r = resolveGridLayout(s.id, 3);
+      expect(r.layout.rows).toBeGreaterThan(0);
+      expect(r.layout.cols).toBeGreaterThan(0);
+      expect(typeof r.hero).toBe("boolean");
+    }
+  });
+
+  it("hero capacity is 5: one tall card + four in the right square", () => {
+    const hero = GRID_LAYOUT_SHAPES.find((s) => s.id === "hero");
+    expect(hero?.capacity).toBe(5);
   });
 });

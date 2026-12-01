@@ -155,7 +155,11 @@ import {
 } from "@/modules/settings/store";
 import { useProjectsMenu } from "@/app/projectsMenu";
 import { ACCEPTED_FILES } from "./composer";
-import { GRID_CHAT_MAX, gridLayoutFor } from "../store/projectChatGrid";
+import {
+  GRID_CHAT_MAX,
+  GRID_LAYOUT_SHAPES,
+  resolveGridLayout,
+} from "../store/projectChatGrid";
 import {
   type CardAttachment,
   cardImageAttachment,
@@ -479,6 +483,8 @@ export function ProjectChatGrid({ items }: { items: ProjectSwitcherItem[] }) {
   // committed to the preferences store on dragend only, so a dragover
   // storm never spams the prefs file.
   const gridOrder = usePreferencesStore((s) => s.gridOrder);
+  // MANUAL SHAPE (2026-12-01): the pinned grid shape from the header picker.
+  const shape = usePreferencesStore((s) => s.gridLayoutShape);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOrder, setDragOrder] = useState<string[] | null>(null);
   const handleDragStart = useCallback((id: string) => {
@@ -523,10 +529,21 @@ export function ProjectChatGrid({ items }: { items: ProjectSwitcherItem[] }) {
   // `items` is AppShell's rail array (ProjectRailItemsContext) — it already
   // re-renders on every open/close/reorder, so this stays reactive without
   // any extra subscription.
-  const { layout, cells } = useMemo(() => {
-    const layout = gridLayoutFor(items.length);
-    return { layout, cells: items.slice(0, GRID_CHAT_MAX) };
-  }, [items]);
+  const { layout, cells, hero } = useMemo(() => {
+    // MANUAL SHAPE (2026-12-01): a pinned shape wins over the adaptive tier;
+    // its capacity caps the cells (extra projects hit the cap notice).
+    const shapeMeta =
+      shape !== "auto"
+        ? GRID_LAYOUT_SHAPES.find((s) => s.id === shape)
+        : undefined;
+    const capacity = shapeMeta ? Math.min(shapeMeta.capacity, GRID_CHAT_MAX) : GRID_CHAT_MAX;
+    const resolved = resolveGridLayout(shape, items.length);
+    return {
+      layout: resolved.layout,
+      hero: resolved.hero,
+      cells: items.slice(0, capacity),
+    };
+  }, [items, shape]);
   const orderMap = useMemo(() => {
     const order = dragOrder ?? gridOrder;
     const visibleIds = cells.map((c) => c.id);
@@ -716,6 +733,7 @@ export function ProjectChatGrid({ items }: { items: ProjectSwitcherItem[] }) {
           color={cell.color}
           icon={cell.icon}
           gridOrderIndex={orderMap.get(cell.id) ?? index}
+          hero={hero && (orderMap.get(cell.id) ?? index) === 0}
           micRecording={voice.recording && micTarget === sessionOfCell(cell.id)}
           micTranscribing={voice.transcribing && micTarget === sessionOfCell(cell.id)}
           micBusy={micBusy}
@@ -734,14 +752,14 @@ export function ProjectChatGrid({ items }: { items: ProjectSwitcherItem[] }) {
           silent holes, and its close button uses the same projectsMenu path
           as the rail's X (AppShell's confirmation dialog included) — the
           grid never refuses a close mid-stream, it just asks. */}
-      {items.length > GRID_CHAT_MAX ? (
+      {items.length > cells.length ? (
         <div
           style={{ order: cells.length }}
           className="flex items-center justify-center gap-2 px-3 text-center text-[11px] text-muted-foreground"
         >
           <span>
-            {items.length - GRID_CHAT_MAX} more project
-            {items.length - GRID_CHAT_MAX === 1 ? "" : "s"} without a card —
+            {items.length - cells.length} more project
+            {items.length - cells.length === 1 ? "" : "s"} without a card —
             close one to make room for the next.
           </span>
         </div>
@@ -764,6 +782,9 @@ type GridCellProps = {
   /** CSS Grid `order` index so cards rearrange visually without moving DOM
    *  nodes (moving DOM nodes via insertBefore resets descendant scrollTop). */
   gridOrderIndex: number;
+  /** HERO SHAPE (2026-12-01): true ONLY for the first-by-order card in the
+   *  hero layout — spans 2 cols x 2 rows (50% width, 100% height). */
+  hero?: boolean;
   micRecording: boolean;
   micTranscribing: boolean;
   micBusy: boolean;
@@ -829,6 +850,12 @@ const GridCell = memo(function GridCell(props: GridCellProps) {
       style={
         {
           order: gridOrderIndex,
+          // HERO SPAN: the first-by-order card in the hero shape takes the
+          // whole left half; the remaining cards flow into the right half's
+          // implicit 2x2. Plain grid-column/row spans compose with the
+          // `order` property, so drag-reorder still moves which card is
+          // the hero.
+          ...(props.hero ? { gridColumn: "span 2", gridRow: "span 2" } : {}),
           ...(status !== "idle"
             ? { "--kai-card-glow": CARD_GLOW_COLOR[status] }
             : {}),

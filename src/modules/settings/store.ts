@@ -175,6 +175,11 @@ export type Preferences = {
    *  from the array sort after it (natural order). Sanitized on load/write:
    *  strings only, deduped, capped. */
   gridOrder: string[];
+  /** Workspaces grid layout SHAPE (2026-12-01): "auto" follows the open-
+   *  project count tier (gridLayoutFor); any concrete shape pins the grid
+   *  regardless of count (extra projects get no card, same as the cap).
+   *  "hero" = one 50%-width tall card + a 2x2 square of smaller cards. */
+  gridLayoutShape: GridLayoutShape;
 };
 
 const STORE_PATH = "Kai-settings.json";
@@ -238,6 +243,7 @@ const KEY_STANDING_AUTHORITY_ALWAYS_ALLOWED = "standingAuthorityAlwaysAllowed";
 const KEY_STANDING_AUTHORITY_GRANT_PROJECTS = "standingAuthorityGrantProjects";
 const KEY_REPLY_STYLE = "replyStyle";
 const KEY_GRID_ORDER = "gridOrder";
+const KEY_GRID_LAYOUT_SHAPE = "gridLayoutShape";
 
 export const TERMINAL_FONT_SIZE_DEFAULT = 14;
 export const TERMINAL_FONT_SIZE_MIN = 8;
@@ -309,6 +315,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   uiThemeId: "default",
   recentProjects: [],
   gridOrder: [],
+  gridLayoutShape: "auto",
   projectModelIds: {},
   subagentMaxSteps: 24,
   thinkingMode: "off" as ThinkingMode,
@@ -506,6 +513,7 @@ export async function loadPreferences(): Promise<Preferences> {
         : "full",
     replyStyle: sanitizeReplyStyle(get<Partial<ReplyStyle>>(KEY_REPLY_STYLE)),
     gridOrder: sanitizeGridOrder(get<unknown>(KEY_GRID_ORDER)),
+    gridLayoutShape: sanitizeGridLayoutShape(get<unknown>(KEY_GRID_LAYOUT_SHAPE)),
     standingAuthorityAlwaysAllowed:
       get<string[]>(KEY_STANDING_AUTHORITY_ALWAYS_ALLOWED)
         ?.filter((n) => typeof n === "string")
@@ -569,6 +577,37 @@ function sanitizeGridOrder(value: unknown): string[] {
 
 export async function setGridOrder(value: string[]): Promise<void> {
   await writePref(KEY_GRID_ORDER, sanitizeGridOrder(value));
+}
+
+/** Workspaces grid shape ids (2026-12-01). Mirrors GRID_LAYOUT_SHAPES in
+ *  modules/ai/store/projectChatGrid.ts — duplicated here because store.ts is
+ *  the lowest-level module (importing up into the AI module would create a
+ *  cycle). projectChatGrid re-exports this type. */
+export type GridLayoutShape =
+  | "auto"
+  | "row"
+  | "square"
+  | "six"
+  | "eight"
+  | "hero";
+
+const GRID_LAYOUT_SHAPE_IDS: ReadonlySet<string> = new Set([
+  "auto",
+  "row",
+  "square",
+  "six",
+  "eight",
+  "hero",
+]);
+
+function sanitizeGridLayoutShape(value: unknown): GridLayoutShape {
+  return typeof value === "string" && GRID_LAYOUT_SHAPE_IDS.has(value)
+    ? (value as GridLayoutShape)
+    : "auto";
+}
+
+export async function setGridLayoutShape(value: GridLayoutShape): Promise<void> {
+  await writePref(KEY_GRID_LAYOUT_SHAPE, sanitizeGridLayoutShape(value));
 }
 
 /** The standing-authority tools that can carry an Always Allow grant.
@@ -990,6 +1029,7 @@ export async function onPreferencesChange(
     [KEY_NETWORK_POLICY]: "networkPolicy",
     [KEY_REPLY_STYLE]: "replyStyle",
     [KEY_GRID_ORDER]: "gridOrder",
+    [KEY_GRID_LAYOUT_SHAPE]: "gridLayoutShape",
     [KEY_STANDING_AUTHORITY_ALWAYS_ALLOWED]: "standingAuthorityAlwaysAllowed",
     [KEY_STANDING_AUTHORITY_GRANT_PROJECTS]: "standingAuthorityGrantProjects",
   };

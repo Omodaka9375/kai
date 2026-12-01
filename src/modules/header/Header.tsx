@@ -42,6 +42,16 @@ import UserMultiple02Icon from "@hugeicons/core-free-icons/UserMultiple02Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { setGridLayoutShape, type GridLayoutShape } from "@/modules/settings/store";
+import {
+  GRID_LAYOUT_SHAPES,
+  type GridLayoutShape as GridShape,
+} from "@/modules/ai/store/projectChatGrid";
+import {
   SearchInline,
   type SearchInlineHandle,
   type SearchTarget,
@@ -86,6 +96,136 @@ type FileMenuProps = {
 };
 
 const COMPACT_WIDTH = 720;
+
+/** Mini visual preview of one grid shape: a tiny CSS grid of cell dots that
+ *  mirrors the real shape (hero = one big left cell + 2x2 right). Purely
+ *  decorative — the label carries the meaning for a11y. */
+function GridShapePreview({ shape }: { shape: GridLayoutShape }) {
+  const cell = "rounded-[1px] bg-current";
+  const dot = (extra: string, key: string) => (
+    <span key={key} className={`${cell} ${extra}`} />
+  );
+  switch (shape) {
+    case "row":
+      return (
+        <span className="grid h-4 w-7 grid-cols-2 gap-[2px] text-muted-foreground">
+          {dot("col-span-1", "a")}
+          {dot("col-span-1", "b")}
+        </span>
+      );
+    case "square":
+      return (
+        <span className="grid h-4 w-4 grid-cols-2 grid-rows-2 gap-[2px] text-muted-foreground">
+          {dot("", "a")}
+          {dot("", "b")}
+          {dot("", "c")}
+          {dot("", "d")}
+        </span>
+      );
+    case "six":
+      return (
+        <span className="grid h-4 w-6 grid-cols-3 grid-rows-2 gap-[2px] text-muted-foreground">
+          {dot("", "a")}
+          {dot("", "b")}
+          {dot("", "c")}
+          {dot("", "d")}
+          {dot("", "e")}
+          {dot("", "f")}
+        </span>
+      );
+    case "eight":
+      return (
+        <span className="grid h-4 w-8 grid-cols-4 grid-rows-2 gap-[2px] text-muted-foreground">
+          {dot("", "a")}
+          {dot("", "b")}
+          {dot("", "c")}
+          {dot("", "d")}
+          {dot("", "e")}
+          {dot("", "f")}
+          {dot("", "g")}
+          {dot("", "h")}
+        </span>
+      );
+    case "hero":
+      return (
+        <span className="grid h-4 w-6 grid-cols-4 grid-rows-2 gap-[2px] text-muted-foreground">
+          {dot("col-span-2 row-span-2", "a")}
+          {dot("col-span-1", "b")}
+          {dot("col-span-1", "c")}
+          {dot("col-span-1", "d")}
+          {dot("col-span-1", "e")}
+        </span>
+      );
+    default:
+      // auto: three stacked dots = shape follows count.
+      return (
+        <span className="flex h-4 w-7 flex-col justify-center gap-[2px] text-muted-foreground">
+          <span className={`${cell} h-[3px] w-full`} />
+          <span className={`${cell} h-[3px] w-2/3`} />
+          <span className={`${cell} h-[3px] w-1/3`} />
+        </span>
+      );
+  }
+}
+
+/** Workspaces grid-shape picker (2026-12-01): rendered in Workspaces mode,
+ *  left of the search bar. Choosing a shape persists gridLayoutShape and
+ *  the grid re-renders immediately (cells capped to the shape's capacity;
+ *  extra projects surface the same cap notice as the 24-cell cap). */
+function GridShapePicker() {
+  const shape = usePreferencesStore((s) => s.gridLayoutShape);
+  const [open, setOpen] = useState(false);
+  const active = GRID_LAYOUT_SHAPES.find((s) => s.id === shape) ?? GRID_LAYOUT_SHAPES[0];
+  const pick = (id: GridLayoutShape) => {
+    setOpen(false);
+    if (id !== shape) void setGridLayoutShape(id);
+  };
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Grid layout"
+          title={`Grid layout — ${active.label} (${active.desc})`}
+          className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <GridShapePreview shape={shape} />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" side="bottom" className="w-52 rounded-xl p-1.5">
+        <div className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+          Grid layout
+        </div>
+        {GRID_LAYOUT_SHAPES.map((s) => {
+          const isActive = s.id === shape;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => pick(s.id as GridShape)}
+              aria-pressed={isActive}
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent",
+                isActive && "bg-accent",
+              )}
+            >
+              <span className="flex h-4 w-8 shrink-0 items-center justify-center">
+                <GridShapePreview shape={s.id as GridShape} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-medium">{s.label}</span>
+                <span className="block truncate text-[10px] leading-3 text-muted-foreground/70">
+                  {s.desc}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /** Launcher tile: icon + label on top row, optional description beneath.
  *  textValue keeps Radix typeahead keyed to the label, not the combined
@@ -375,6 +515,9 @@ export function Header({
         )}
         <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
       </div>
+      {/* GRID SHAPE PICKER (2026-12-01): Workspaces mode only — the shape is
+          meaningless without the grid. Sits LEFT of the search bar. */}
+      {chatGridOpen && <GridShapePicker />}
       <SearchInline ref={searchRef} target={searchTarget} compact={compact} />
       <Button
         variant="ghost"
