@@ -30,7 +30,12 @@
  * from receipts.jsonl without any trust in the writer.
  */
 
-import { generateText, type LanguageModel, type ModelMessage, type UIMessage } from "ai";
+import {
+  generateText,
+  type LanguageModel,
+  type ModelMessage,
+  type UIMessage,
+} from "ai";
 import {
   native,
   type MemoChainFactUpdate,
@@ -78,15 +83,19 @@ export const MEMOCHAIN_HOT_LIMIT = 80_000;
 /** Never fold below this many tokens even when the window overflows. */
 export const MEMOCHAIN_KEEP_MIN = 40_000;
 
-/** Fold budgets derived from the model's CONTEXT LIMIT:
- *  - Cloud / registry models (`customOverride = false`, default): capped at
- *    `MEMOCHAIN_HOT_LIMIT` (80k) / `MEMOCHAIN_KEEP_MIN` (40k) so 1M-context
- *    cloud models (Gemini 4, GLM 5.3, Claude 5, GPT-5) still fold at 80k
- *    instead of growing to 800k-1M tokens. Smaller registry models (e.g. 32k)
- *    still scale down to 80%/50%.
- *  - User-configured custom context (`customOverride = true`, Settings ->
- *    Models -> Context (tokens) on local/compat endpoints): uncapped 80%/50%
- *    of the user's explicit limit (16k -> 13.1k/8.2k, 1M local -> 800k/500k).
+/** Fold budgets derived from the model's CONTEXT LIMIT — ABLATION-TUNED
+ *  (2026-12-01, 40-turn kai_ab sweep, tools/ablation_fold_threshold.py):
+ *  - Cloud / registry windows (`customOverride = false`, default): hot = 85%
+ *    of the native context. On cached providers each fold RESETS the prefix
+ *    cache and repays a full uncached re-prefill (DeepSeek arm: fold@80k cut
+ *    input tokens 66% but cost +78% MORE dollars than the raw oracle), so
+ *    folding on big cached windows is an OVERFLOW GUARD, not a token saver —
+ *    it must fire late and rarely; cache passthrough carries the savings.
+ *    1M model -> 891k hot / 445k keep; 200k -> 170k / 85k.
+ *  - Custom local windows (`customOverride = true`, Settings -> Models ->
+ *    Context (tokens)): hot = 60% of the window — the small-window sweet
+ *    spot (24k on a 40k model kept 12/12 recall and saved 31-54% tokens with
+ *    zero cache penalty on self-hosted hardware). 40k -> 24k hot / 12k keep.
  *  Floors (1k/500) protect degenerate windows; missing/zero keeps 80k/40k. */
 export function foldLimitsFor(
   contextLimit?: number,
@@ -98,14 +107,11 @@ export function foldLimitsFor(
   if (!contextLimit || contextLimit <= 0) {
     return { hotLimit: MEMOCHAIN_HOT_LIMIT, keepMin: MEMOCHAIN_KEEP_MIN };
   }
-  const scaledHot = Math.max(1_000, Math.floor(contextLimit * 0.8));
-  const scaledKeep = Math.max(500, Math.floor(contextLimit * 0.5));
-  const hotLimit = opts?.customOverride
-    ? scaledHot
-    : Math.min(MEMOCHAIN_HOT_LIMIT, scaledHot);
-  const keepMin = opts?.customOverride
-    ? scaledKeep
-    : Math.min(MEMOCHAIN_KEEP_MIN, scaledKeep);
+  const hotLimit = Math.max(
+    1_000,
+    Math.floor(contextLimit * (opts?.customOverride ? 0.6 : 0.85)),
+  );
+  const keepMin = Math.max(500, Math.floor(hotLimit * 0.5));
   // keepMin can never exceed hotLimit (decideFold clamps too, but the
   // derived values should already be sane).
   return { hotLimit, keepMin: Math.min(keepMin, hotLimit) };
@@ -1516,6 +1522,52 @@ export function parseExtractedFactsJson(raw: string): MemoChainFactUpdate[] | nu
   return out;
 }
 
+/** Provider-specific REASONING-OFF flags for fold-side LLM calls
+ *  (2026-12-01 ablation fix, proxy parity): reasoning-default models burned
+ *  the 1024-token extraction budget on chain-of-thought, the JSON facts
+ *  never materialized, and 100% of folds silently fell back to the stub
+ *  digest. `runWith` sends these first and retries once with the plain
+ *  payload when a provider 400s on the unknown param.
+ *
+ *  Local vLLM-style `chat_template_kwargs` (enable_thinking:false) rides
+ *  the SAME openaiCompatible key the effort router uses (SDK v6 reads the
+ *  camelCase provider name; any other key is silently dropped - see the
+ *  four-key merge note in agent.ts). */
+export function reasoningOffProviderOptions(
+  provider: string | undefined,
+): Record<string, Record<string, unknown>> | null {
+  switch (provider) {
+    case "openrouter":
+      // OpenRouter normalizes across upstreams via its `reasoning` body param.
+      return { openrouter: { reasoning: { effort: "none" } } };
+    case "openai":
+      return { openai: { reasoningEffort: "none" } };
+    case "anthropic":
+      // Adaptive-effort tier (4.7+/5.x reject type:"enabled" thinking).
+      return { anthropic: { thinking: { type: "adaptive" }, effort: "low" } };
+    case "google":
+      return { google: { thinkingConfig: { thinkingBudget: 0, includeThoughts: false } } };
+    case "deepseek":
+      return { deepseek: { reasoningEffort: "none" } };
+    case "groq":
+      return { groq: { reasoningEffort: "none" } };
+    case "xai":
+      return { xai: { reasoningEffort: "low" } };
+    case "openai-compatible":
+    case "z-ai":
+      // Z.AI GLM rides the compat client; vLLM/Ollama honor the template kwarg.
+      // A server without the kwarg 400s -> plain-payload retry in runWith.
+      return {
+        openaiCompatible: {
+          reasoningEffort: "none",
+          chat_template_kwargs: { enable_thinking: false },
+        },
+      };
+    default:
+      return null;
+  }
+}
+
 /** Format folded turns into a compact transcript for the LLM fact extractor,
  *  filtering out synthetic `[Durable memory]` injections. */
 function buildExtractionTranscript(folded: ModelMessage[]): string {
@@ -1595,45 +1647,72 @@ export async function memoChainExtractFactsAsync(
     target: LanguageModel,
     usedModelId: string | null,
   ): Promise<MemoChainFactUpdate[] | null> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FACT_EXTRACTION_TIMEOUT_MS);
-    try {
-      const res = await generateText({
-        model: target,
-        prompt,
-        temperature: 0,
-        maxOutputTokens: 1024,
-        abortSignal: controller.signal,
-      });
-      // COST-TRACKER LEDGER: the extraction run is real API spend that must
-      // land in the ledger - without this row the tracker under-reports
-      // MemoChain-enabled sessions and extraction spend stays invisible.
-      // Attribute to the ACTUAL model that ran (`usedModelId`: cheap tier when
-      // routed, active model on fallback) so cheap-tier extraction is never
-      // billed at frontier rates.
-      if (ledgerCtx && res.usage) {
-        const u = res.usage;
-        appendUsageRows([
-          buildUsageRow({
-            sessionId: ledgerCtx.sessionId,
-            modelId: usedModelId ?? ledgerCtx.modelId,
-            provider: ledgerCtx.provider,
-            usage: {
-              inputTokens: u.inputTokens ?? 0,
-              cachedInputTokens: u.inputTokenDetails?.cacheReadTokens ?? 0,
-              outputTokens: u.outputTokens ?? 0,
-              reasoningTokens: u.outputTokenDetails?.reasoningTokens ?? 0,
-            },
-            fold: null,
-          }),
-        ]);
+    // REASONING-OFF FOR EXTRACTION (2026-12-01 ablation fix, proxy parity):
+    // reasoning-default models burned the 1024-token extraction budget on
+    // chain-of-thought, the JSON facts never materialized, and 100% of folds
+    // silently fell back to the stub digest. Send the provider's thinking
+    // kill-switch first; a provider that rejects the flag (400 on an unknown
+    // param) retries once with the plain payload (proxy's fallback fix).
+    const offOpts = reasoningOffProviderOptions(ledgerCtx?.provider);
+    const baseCall = {
+      model: target,
+      prompt,
+      temperature: 0,
+      maxOutputTokens: 1024,
+    };
+    const attempts: Parameters<typeof generateText>[0][] = offOpts
+      ? [
+          {
+            ...baseCall,
+            // Single documented boundary cast: the SDK's ProviderOptions
+            // (Record<string, JSONObject>) is not re-exported from "ai" and
+            // the provider package is not a direct dependency; our literal
+            // values are plain JSON (strings/numbers/booleans/nested).
+            providerOptions: offOpts as Parameters<typeof generateText>[0]["providerOptions"],
+          },
+          baseCall,
+        ]
+      : [baseCall];
+    for (const call of attempts) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), FACT_EXTRACTION_TIMEOUT_MS);
+      try {
+        const res = await generateText({
+          ...call,
+          abortSignal: controller.signal,
+        });
+        // COST-TRACKER LEDGER: the extraction run is real API spend that must
+        // land in the ledger - without this row the tracker under-reports
+        // MemoChain-enabled sessions and extraction spend stays invisible.
+        // Attribute to the ACTUAL model that ran (`usedModelId`: cheap tier when
+        // routed, active model on fallback) so cheap-tier extraction is never
+        // billed at frontier rates.
+        if (ledgerCtx && res.usage) {
+          const u = res.usage;
+          appendUsageRows([
+            buildUsageRow({
+              sessionId: ledgerCtx.sessionId,
+              modelId: usedModelId ?? ledgerCtx.modelId,
+              provider: ledgerCtx.provider,
+              usage: {
+                inputTokens: u.inputTokens ?? 0,
+                cachedInputTokens: u.inputTokenDetails?.cacheReadTokens ?? 0,
+                outputTokens: u.outputTokens ?? 0,
+                reasoningTokens: u.outputTokenDetails?.reasoningTokens ?? 0,
+              },
+              fold: null,
+            }),
+          ]);
+        }
+        return parseExtractedFactsJson(res.text ?? "");
+      } catch {
+        // Plain-payload retry, or final failure -> caller-level fallback model.
+        continue;
+      } finally {
+        clearTimeout(timer);
       }
-      return parseExtractedFactsJson(res.text ?? "");
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
     }
+    return null;
   };
 
   let parsed: MemoChainFactUpdate[] | null = null;

@@ -266,7 +266,7 @@ describe("constants parity with the Rust module", () => {
   });
 });
 
-describe("foldLimitsFor (custom-endpoint context scaling, 2026-11-26)", () => {
+describe("foldLimitsFor (ablation-tuned thresholds, 2026-12-01)", () => {
   it("missing or zero limit keeps the proxy defaults (cloud registry models)", () => {
     expect(foldLimitsFor(undefined)).toEqual({
       hotLimit: MEMOCHAIN_HOT_LIMIT,
@@ -278,49 +278,35 @@ describe("foldLimitsFor (custom-endpoint context scaling, 2026-11-26)", () => {
     });
   });
 
-  it("scales hot to 80% and keep to 50% of a small local window", () => {
-    // 8k local model: folds start at 6.4k, keep floor 4k.
-    expect(foldLimitsFor(8_000)).toEqual({ hotLimit: 6_400, keepMin: 4_000 });
-    // 32k local model: folds at 25.6k, keeps 16k.
-    expect(foldLimitsFor(32_000)).toEqual({ hotLimit: 25_600, keepMin: 16_000 });
+  it("cloud windows fold LATE at 85% (each fold resets the prefix cache)", () => {
+    // Ablation (tools/ablation_fold_threshold.py, 40-turn kai_ab): on cached
+    // providers a fold repays a full uncached re-prefill (DeepSeek arm: fold@80k
+    // cost +78% MORE dollars than the raw oracle despite cutting tokens 66%),
+    // so folding on cloud windows is an overflow guard - fire late and rarely;
+    // cache passthrough carries the savings.
+    // 1M model folds at 891,289 (85%), keep floor 445,644.
+    expect(foldLimitsFor(1_048_576)).toEqual({ hotLimit: 891_289, keepMin: 445_644 });
+    // 200k model folds at 170k, keeps 85k.
+    expect(foldLimitsFor(200_000)).toEqual({ hotLimit: 170_000, keepMin: 85_000 });
+    // 32k cloud model folds at 27.2k.
+    expect(foldLimitsFor(32_000)).toEqual({ hotLimit: 27_200, keepMin: 13_600 });
+  });
+
+  it("custom local windows fold at the 60% sweet spot", () => {
+    // Ablation on the 40k local Qwen3-8B arm: fold@24k saved 31% tokens with
+    // 12/12 recall and zero cache penalty - the small-window sweet spot.
+    expect(foldLimitsFor(40_000, { customOverride: true })).toEqual({ hotLimit: 24_000, keepMin: 12_000 });
+    expect(foldLimitsFor(8_000, { customOverride: true })).toEqual({ hotLimit: 4_800, keepMin: 2_400 });
+    expect(foldLimitsFor(16_384, { customOverride: true })).toEqual({ hotLimit: 9_830, keepMin: 4_915 });
   });
 
   it("keepMin never exceeds hotLimit and floors protect degenerate windows", () => {
     // 1k window: hot floors at the 1k minimum, keep at 500.
     expect(foldLimitsFor(1_000)).toEqual({ hotLimit: 1_000, keepMin: 500 });
-    // keepMin (50%) can only exceed hot (80%) if the floors cross - it can't
+    // keepMin (50% of hot) can only exceed hot if the floors cross - it can't
     // for sane inputs, but the min() guard is pinned for tampered values.
     const l = foldLimitsFor(2_000);
     expect(l.keepMin).toBeLessThanOrEqual(l.hotLimit);
-  });
-
-  it("caps cloud registry limits at 80k/40k, while explicit user custom overrides stay uncapped", () => {
-    // Cloud registry models (1M Gemini 4 / 1.3M GLM 5.3 / 200k Claude) cap at
-    // 80k/40k so MemoChain still folds instead of growing to 800k+ tokens.
-    expect(foldLimitsFor(1_048_576)).toEqual({
-      hotLimit: MEMOCHAIN_HOT_LIMIT,
-      keepMin: MEMOCHAIN_KEEP_MIN,
-    });
-    expect(foldLimitsFor(200_000)).toEqual({
-      hotLimit: MEMOCHAIN_HOT_LIMIT,
-      keepMin: MEMOCHAIN_KEEP_MIN,
-    });
-    // Explicit user custom context override (Settings -> Models -> Context (tokens)
-    // for local/compat endpoints) scales uncapped at 80%/50%.
-    expect(foldLimitsFor(1_000_000, { customOverride: true })).toEqual({
-      hotLimit: 800_000,
-      keepMin: 500_000,
-    });
-    expect(foldLimitsFor(200_000, { customOverride: true })).toEqual({
-      hotLimit: 160_000,
-      keepMin: 100_000,
-    });
-    expect(foldLimitsFor(16_384, { customOverride: true })).toEqual({
-      hotLimit: 13_107,
-      keepMin: 8_192,
-    });
-    // Degenerate windows keep the floors.
-    expect(foldLimitsFor(1_000)).toEqual({ hotLimit: 1_000, keepMin: 500 });
   });
 
   it("decideFold fires under a scaled hot limit (small-window fold works)", () => {
@@ -804,6 +790,49 @@ describe("append-only LLM fact extraction + fallback guard (Changes 3 & 5, 2026-
     expect(parseExtractedFactsJson('{"facts":"not-array"}')).toBeNull();
   });
 
+  it("reasoningOffProviderOptions maps every provider to its thinking kill-switch (2026-12-01 ablation fix)", async () => {
+    const { reasoningOffProviderOptions } = await import("./memochain");
+    // Reasoning-default models burned the 1024-token extraction budget on
+    // chain-of-thought and 100% of fold summaries silently fell back to the
+    // stub digest. Each known provider must carry an explicit off flag.
+    expect(reasoningOffProviderOptions("openrouter")).toEqual({
+      openrouter: { reasoning: { effort: "none" } },
+    });
+    expect(reasoningOffProviderOptions("openai")).toEqual({
+      openai: { reasoningEffort: "none" },
+    });
+    expect(reasoningOffProviderOptions("anthropic")).toEqual({
+      anthropic: { thinking: { type: "adaptive" }, effort: "low" },
+    });
+    expect(reasoningOffProviderOptions("google")).toEqual({
+      google: { thinkingConfig: { thinkingBudget: 0, includeThoughts: false } },
+    });
+    expect(reasoningOffProviderOptions("deepseek")).toEqual({
+      deepseek: { reasoningEffort: "none" },
+    });
+    expect(reasoningOffProviderOptions("groq")).toEqual({
+      groq: { reasoningEffort: "none" },
+    });
+    expect(reasoningOffProviderOptions("xai")).toEqual({
+      xai: { reasoningEffort: "low" },
+    });
+    // Local compat endpoints + Z.AI GLM ride the camelCase openaiCompatible
+    // key (SDK v6 reads the provider NAME; any other key is dropped) with the
+    // vLLM template kwarg for local thinking toggles.
+    expect(reasoningOffProviderOptions("openai-compatible")).toEqual({
+      openaiCompatible: {
+        reasoningEffort: "none",
+        chat_template_kwargs: { enable_thinking: false },
+      },
+    });
+    expect(reasoningOffProviderOptions("z-ai")).toEqual(
+      reasoningOffProviderOptions("openai-compatible"),
+    );
+    // Unknown provider: no flags, plain payload only.
+    expect(reasoningOffProviderOptions("unknown")).toBeNull();
+    expect(reasoningOffProviderOptions(undefined)).toBeNull();
+  });
+
   it("memoChainExtractFactsAsync appends parsed facts via native.memochainAppendFacts", async () => {
     const { generateText } = await import("ai");
     const { native } = await import("./native");
@@ -1046,9 +1075,9 @@ describe("MemoChain v0.2.0 Phases A-D upgrades (tool compaction, cheap routing, 
   });
 
   it("decideFold folds completed intra-turn tool groups when a 1-turn local-model loop overflows (16k/13k bug)", () => {
-    // 16k local model -> hotLimit 13,107, keepMin 8,192.
+    // 16k custom local window -> hotLimit 9,830, keepMin 4,915 (60% sweet spot).
     // Single user turn followed by 6 heavy tool-call/result groups (~34k tokens total).
-    const { hotLimit, keepMin } = foldLimitsFor(16_384);
+    const { hotLimit, keepMin } = foldLimitsFor(16_384, { customOverride: true });
     const msgs: ModelMessage[] = [user("Analyze the codebase and build feature X")];
     for (let i = 0; i < 6; i++) {
       const id = `call_${i}`;
