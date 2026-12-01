@@ -1,4 +1,4 @@
-import { setCustomContextLimit, setMemoChainModels } from "@/modules/ai/config";
+import { setCustomContextLimit, setMemoChainDefault } from "@/modules/ai/config";
 import { create } from "zustand";
 import {
   DEFAULT_PREFERENCES,
@@ -17,10 +17,10 @@ function syncContextOverrides(prefs: Preferences) {
   setCustomContextLimit("openai-compatible-custom", prefs.openaiCompatibleContextSize ?? 0);
 }
 
-/** Push the per-model MemoChain toggles into the config module so
- *  isProxyManagedModel answers for the CURRENT preference state. */
-function syncMemoChainModels(prefs: Preferences) {
-  setMemoChainModels(prefs.memoChainModelIds ?? []);
+/** Push the global MemoChain default into the config module so
+ *  `isMemoChainEnabledForSession` answers for the CURRENT preference state. */
+function syncMemoChainDefault(prefs: Preferences) {
+  setMemoChainDefault(prefs.memoChainEnabled === true);
 }
 
 /** Push the user's group-name pool into the group store (empty = defaults).
@@ -51,8 +51,8 @@ export const usePreferencesStore = create<State>((set) => ({
     set({ ...prefs, hydrated: true });
     // Push custom context sizes into the config module.
     syncContextOverrides(prefs);
-    // Push the per-model MemoChain toggles into the config module.
-    syncMemoChainModels(prefs);
+    // Push the global MemoChain default into the config module.
+    syncMemoChainDefault(prefs);
     if (prefs.groupNamePool) syncGroupNamePool(prefs.groupNamePool);
     void onPreferencesChange((key, value) => {
       set({ [key]: value } as Partial<State>);
@@ -62,10 +62,10 @@ export const usePreferencesStore = create<State>((set) => ({
           [key]: value as number,
         });
       }
-      if (key === "memoChainModelIds") {
-        syncMemoChainModels({
+      if (key === "memoChainEnabled") {
+        syncMemoChainDefault({
           ...usePreferencesStore.getState(),
-          memoChainModelIds: Array.isArray(value) ? (value as string[]) : [],
+          memoChainEnabled: value === true,
         });
       }
       if (key === "groupNamePool") syncGroupNamePool(String(value ?? ""));

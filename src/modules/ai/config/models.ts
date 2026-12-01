@@ -934,35 +934,29 @@ export function hasCustomContextLimit(modelId: string | undefined): boolean {
   return typeof override === "number" && override > 0;
 }
 
-/** Per-model MemoChain memory toggles (2026-11-26), pushed from the
- *  preferences store by preferences.ts syncMemoChainModels. Replaces the
- *  removed Proxy endpoint slot: instead of routing a session through the
- *  external MemoChain proxy endpoint, ANY model id can now be toggled to
- *  route its sessions through the embedded MemoChain memory handler
- *  (src/modules/ai/lib/memochain.ts + src-tauri/src/modules/memochain/).
- *  A toggled session sends its FULL history verbatim — the handler owns
- *  prompt capping + memory compression (hot window + 22,606-byte verifiable
- *  capsule), so KAI's own context machinery (summarization, history
- *  compaction, /compact) must stand down or it would fight the handler and
- *  mangle the very state the capsule's receipt chain is tracking. */
-const memoChainModels = new Set<string>();
+/** Global MemoChain default (2026-12-01), pushed from the preferences store
+ *  by `preferences.ts syncMemoChainDefault`. Replaces the former per-model
+ *  `memoChainModelIds` set: MemoChain capsules are per-session and
+ *  model-agnostic, so toggling by session (with a global default) preserves
+ *  capsule continuity when switching models mid-chat. */
+let memoChainDefault = false;
 
-/** Push the persisted per-model MemoChain toggle list into the config. */
-export function setMemoChainModels(modelIds: readonly string[]): void {
-  memoChainModels.clear();
-  for (const id of modelIds) {
-    if (typeof id === "string" && id.trim()) memoChainModels.add(id.trim());
-  }
+/** Push the persisted global MemoChain default into the config module. */
+export function setMemoChainDefault(enabled: boolean): void {
+  memoChainDefault = enabled === true;
 }
 
-/** True when the model routes through the MemoChain memory handler (per-model
- *  toggle, Settings → Models). The HANDLER owns context memory management for
- *  these chats: it caps the prompt at a hot window + compact memory and
- *  verifies state with a receipt chain — so KAI's local context machinery
- *  (summarization, history compaction, /compact) must stand down. */
-export function isProxyManagedModel(modelId: string | null | undefined): boolean {
-  if (!modelId) return false;
-  return memoChainModels.has(modelId);
+/** Read the current global MemoChain default (non-reactive). */
+export function getMemoChainDefault(): boolean {
+  return memoChainDefault;
+}
+
+/** Resolve whether MemoChain durable memory is active for a session:
+ *  - Explicit per-session override (`true` / `false`) always wins.
+ *  - `undefined` (unset) inherits the global default (`memoChainDefault`). */
+export function isMemoChainEnabled(sessionOverride?: boolean): boolean {
+  if (typeof sessionOverride === "boolean") return sessionOverride;
+  return memoChainDefault;
 }
 
 export function getModelContextLimit(modelId: string | undefined): number {

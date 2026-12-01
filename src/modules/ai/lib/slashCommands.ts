@@ -3,6 +3,7 @@ import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import ArrowShrink01Icon from "@hugeicons/core-free-icons/ArrowShrink01Icon";
 import EraserIcon from "@hugeicons/core-free-icons/EraserIcon";
 import CodeIcon from "@hugeicons/core-free-icons/CodeIcon";
+import AiBrain01Icon from "@hugeicons/core-free-icons/AiBrain01Icon";
 import { usePlanStore } from "../store/planStore";
 
 /**
@@ -97,6 +98,12 @@ export const SLASH_COMMANDS: Record<string, SlashCommandMeta> = {
     invocation: "/code",
     label: "Code mode - token diet (coding core tools only)",
     icon: CodeIcon,
+  },
+  memo: {
+    name: "memo",
+    invocation: "/memo",
+    label: "Toggle MemoChain durable memory for this session",
+    icon: AiBrain01Icon,
   },
 };
 
@@ -216,6 +223,44 @@ export async function tryRunSlashCommand(
         toast: nowCode
           ? "Code mode on - next request ships the coding core only (~17 tools, slim prompt). /code off to restore."
           : "Code mode off - full toolset restored.",
+      };
+    }
+    case "memo": {
+      // MEMOCHAIN DURABLE MEMORY (2026-12-01): per-session override over the
+      // global default. Turning it off pauses folding/injection without
+      // deleting the on-disk capsule so turning it back on resumes cleanly.
+      const { useChatStore } = await import("../store/chatStore");
+      const { isMemoChainActiveForSession, setSessionPreferences } =
+        await import("../store/sessionPreferences");
+      const store = useChatStore.getState();
+      const sessionId =
+        opts?.sessionId ??
+        (store as { activeSessionId?: string | null }).activeSessionId ??
+        null;
+      if (!sessionId) {
+        return { kind: "handled", toast: "No active session" };
+      }
+      const arg = tail.toLowerCase();
+      if (arg === "default" || arg === "reset") {
+        setSessionPreferences(sessionId, { memoChain: undefined });
+        const effective = isMemoChainActiveForSession(sessionId);
+        return {
+          kind: "handled",
+          toast: `MemoChain reset to global default (${effective ? "on" : "off"}) for this session.`,
+        };
+      }
+      const next =
+        arg === "off" || arg === "exit"
+          ? false
+          : arg === "on"
+            ? true
+            : !isMemoChainActiveForSession(sessionId);
+      setSessionPreferences(sessionId, { memoChain: next });
+      return {
+        kind: "handled",
+        toast: next
+          ? "MemoChain on for this session - overflow history folds into a verifiable capsule. /memo off to pause."
+          : "MemoChain off for this session (existing capsule kept on disk). /memo on to resume.",
       };
     }
     default:

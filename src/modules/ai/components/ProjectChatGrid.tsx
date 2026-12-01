@@ -52,12 +52,12 @@ import {
   ContextContentHeader,
   ContextTrigger,
 } from "@/components/ai-elements/context";
+import { Switch } from "@/components/ui/switch";
 import {
   estimateCost,
   getModel,
   getModelContextLimit,
   isKnownModelId,
-  isProxyManagedModel,
   type ModelId,
 } from "../config";
 import { effectiveContextLimit } from "../lib/compact";
@@ -125,6 +125,7 @@ import {
 } from "../store/chatStore";
 import {
   getSessionPreferences,
+  isMemoChainActiveForSession,
   setSessionPreferences,
   subscribeSessionPreferences,
 } from "../store/sessionPreferences";
@@ -1108,7 +1109,11 @@ const CardContextRing = memo(function CardContextRing({
   );
   usePreferencesStore((s) => s.projectModelIds);
   usePreferencesStore((s) => s.defaultModelId);
-  usePreferencesStore((s) => s.memoChainModelIds);
+  usePreferencesStore((s) => s.memoChainEnabled);
+  const proxyManaged = useSyncExternalStore(
+    subscribeSessionPreferences,
+    () => isMemoChainActiveForSession(sessionId),
+  );
 
   const modelId = getProjectEffectiveModelId(projectId, sessionId);
   const meta = getSessionAgentMeta(sessionId);
@@ -1130,9 +1135,6 @@ const CardContextRing = memo(function CardContextRing({
   const used = lastInput > 0 ? Math.max(lastInput, estimated) : estimated;
   const reported = tokens.inputTokens + tokens.outputTokens;
   const max = effectiveContextLimit(getModelContextLimit(modelId));
-  // MEMOCHAIN-MANAGED MEMORY: footer swaps its explanation when this
-  // card's session model is toggled for durable memory (see AiMiniWindow twin).
-  const proxyManaged = isProxyManagedModel(modelId);
   const usedPercent = Math.min(1, Math.max(0, max > 0 ? used / max : 0));
   const circumference = 2 * Math.PI * 10;
   const dashOffset = circumference * (1 - usedPercent);
@@ -1163,7 +1165,7 @@ const CardContextRing = memo(function CardContextRing({
         >
           {proxyManaged ? (
             <MemoChainBadge
-              modelId={modelId}
+              sessionId={sessionId}
               size={13}
               className="text-primary"
             />
@@ -1245,7 +1247,21 @@ const CardContextRing = memo(function CardContextRing({
             </div>
           )}
         </ContextContentBody>
-        <ContextContentFooter className="py-2">
+        <ContextContentFooter className="flex flex-col gap-2 py-2">
+          <label
+            className="flex cursor-pointer items-center justify-between gap-2 text-[11px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="text-foreground">MemoChain</span>
+            <Switch
+              size="sm"
+              aria-label="Toggle MemoChain for this session"
+              checked={proxyManaged}
+              onCheckedChange={(checked) => {
+                setSessionPreferences(sessionId, { memoChain: checked });
+              }}
+            />
+          </label>
           <span className="text-[10px] text-muted-foreground">
             {proxyManaged
               ? "Durable-memory session (MemoChain): folds overflow into capsule; /compact off."

@@ -51,12 +51,14 @@ export type Preferences = {
   restoreWindowState: boolean;
   openaiCompatibleBaseURL: string;
   openaiCompatibleModelId: string;
-  /** Per-model MemoChain memory toggles (2026-11-26): each listed model id
-   *  routes its chat sessions through the embedded MemoChain memory handler
-   *  (bundled weights, verifiable 22,606-byte capsule) instead of KAI's
-   *  local summarization/compaction machinery. Replaces the removed
-   *  proxy-custom endpoint slot (base URL + backend model id). */
-  memoChainModelIds: string[];
+  /** Global default for MemoChain durable memory (2026-12-01): when true,
+   *  new and non-overridden sessions route through the embedded MemoChain
+   *  memory handler (bundled weights, verifiable 22,606-byte capsule) instead
+   *  of KAI's local summarization/compaction machinery. Individual sessions
+   *  can override on/off from the context dropdown or `/memo`. Replaces the
+   *  former per-model `memoChainModelIds` picker (auto-migrated on load: any
+   *  non-empty legacy list seeds `memoChainEnabled: true`). */
+  memoChainEnabled: boolean;
   favoriteModelIds: string[];
   recentModelIds: string[];
   vimMode: boolean;
@@ -184,7 +186,8 @@ const KEY_AUTOSTART = "autostart";
 const KEY_RESTORE_WINDOW = "restoreWindowState";
 const KEY_OPENAI_COMPAT_BASE_URL = "openaiCompatibleBaseURL";
 const KEY_OPENAI_COMPAT_MODEL_ID = "openaiCompatibleModelId";
-const KEY_MEMOCHAIN_MODELS = "memoChainModelIds";
+const KEY_MEMOCHAIN_ENABLED = "memoChainEnabled";
+const LEGACY_KEY_MEMOCHAIN_MODELS = "memoChainModelIds";
 const KEY_FAVORITE_MODELS = "favoriteModelIds";
 const KEY_RECENT_MODELS = "recentModelIds";
 const KEY_VIM_MODE = "vimMode";
@@ -281,7 +284,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   restoreWindowState: true,
   openaiCompatibleBaseURL: OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
   openaiCompatibleModelId: "",
-  memoChainModelIds: [],
+  memoChainEnabled: false,
   favoriteModelIds: [],
   recentModelIds: [],
   vimMode: false,
@@ -377,9 +380,18 @@ export async function loadPreferences(): Promise<Preferences> {
     openaiCompatibleModelId:
       get<string>(KEY_OPENAI_COMPAT_MODEL_ID) ??
       DEFAULT_PREFERENCES.openaiCompatibleModelId,
-    memoChainModelIds:
-      get<string[]>(KEY_MEMOCHAIN_MODELS) ??
-      DEFAULT_PREFERENCES.memoChainModelIds,
+    memoChainEnabled: (() => {
+      const explicit = get<boolean>(KEY_MEMOCHAIN_ENABLED);
+      if (typeof explicit === "boolean") return explicit;
+      // One-way read migration from the former per-model toggle list: if the
+      // user had any model enabled, default MemoChain ON so existing sessions
+      // keep folding seamlessly without re-configuration.
+      const legacy = get<string[]>(LEGACY_KEY_MEMOCHAIN_MODELS);
+      if (Array.isArray(legacy) && legacy.some((id) => typeof id === "string" && id.trim().length > 0)) {
+        return true;
+      }
+      return DEFAULT_PREFERENCES.memoChainEnabled;
+    })(),
     favoriteModelIds:
       get<string[]>(KEY_FAVORITE_MODELS) ??
       DEFAULT_PREFERENCES.favoriteModelIds,
@@ -717,8 +729,8 @@ export async function setOpenaiCompatibleModelId(value: string): Promise<void> {
   await writePref(KEY_OPENAI_COMPAT_MODEL_ID, value);
 }
 
-export async function setMemoChainModelIds(value: string[]): Promise<void> {
-  await writePref(KEY_MEMOCHAIN_MODELS, value);
+export async function setMemoChainEnabled(value: boolean): Promise<void> {
+  await writePref(KEY_MEMOCHAIN_ENABLED, value);
 }
 
 export async function setFavoriteModelIds(value: string[]): Promise<void> {
@@ -948,7 +960,7 @@ export async function onPreferencesChange(
     [KEY_COMPAT_CTX_SIZE]: "openaiCompatibleContextSize",
     [KEY_COMPAT_THINKING]: "openaiCompatibleThinkingMode",
     [KEY_COMPAT_VISION]: "openaiCompatibleVision",
-    [KEY_MEMOCHAIN_MODELS]: "memoChainModelIds",
+    [KEY_MEMOCHAIN_ENABLED]: "memoChainEnabled",
     [KEY_UI_THEME]: "uiThemeId",
     projectModelIds: "projectModelIds",
     [KEY_SUBAGENT_MAX_STEPS]: "subagentMaxSteps",

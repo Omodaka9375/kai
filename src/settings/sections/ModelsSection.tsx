@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
   MODELS,
@@ -22,7 +23,6 @@ import {
   getModel,
   providerNeedsKey,
   type ModelId,
-  type ModelInfo,
   type ProviderId,
   type ThinkingMode,
   type VisionOverride,
@@ -37,12 +37,11 @@ import {
   type CostReport,
   type UsageLedgerRow,
 } from "@/modules/ai/lib/usageLedger";
-import { useOpenRouterModelsStore } from "@/modules/ai/store/openrouterModelsStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   emitKeysChanged,
   setDefaultModel,
-  setMemoChainModelIds,
+  setMemoChainEnabled,
   setOpenaiCompatibleBaseURL,
   setOpenaiCompatibleContextSize,
   setOpenaiCompatibleModelId,
@@ -52,11 +51,10 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
-import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import TestTubeIcon from "@hugeicons/core-free-icons/TestTubeIcon";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { ProviderKeyCard } from "../components/ProviderKeyCard";
 import { SectionHeader } from "../components/SectionHeader";
@@ -741,168 +739,12 @@ function Label({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** MemoChain embedded memory handler (2026-11-26): a per-model toggle, not
- *  a provider slot. Each listed model id routes its chat sessions through the
- *  embedded verifiable-memory fold (bundled weights, 22,606-byte capsule,
- *  SHA-256 receipt chain) instead of KAI's local summarization/compaction.
- *  Replaces the removed Proxy endpoint block. */
-
-/** Search + chip picker for the per-model MemoChain toggle. Replaces the
- *  original flat checkbox list (too long to scan) — chips show the current
- *  selection and a search field filters the full catalog. The catalog is the
- *  hardcoded MODELS registry (same list the app's default-model picker uses)
- *  grouped by provider. 2026-11-26: openai-compatible-custom is INCLUDED
- *  (local endpoint toggle ask) - the fold budgets scale to the endpoint's
- *  configured context size (foldLimitsFor), so local models fold at their
- *  own limit instead of the 80k cloud default. */
-function MemoChainModelPicker({
-  enabled,
-  onToggle,
-}: {
-  enabled: string[];
-  onToggle: (id: string) => void;
-}) {
-  const [query, setQuery] = useState("");
-  // SAME catalog as the status-bar model dropdown (2026-11-26 ask): the
-  // OpenRouter-synced merged list, not the static MODELS registry - otherwise
-  // a model visible in the main picker could not be toggled here. The store
-  // seeds from the hardcoded registry and merges fetched/persisted dynamic
-  // models, deduped by id.
-  const orModels = useOpenRouterModelsStore((s) => s.models);
-  const orFetch = useOpenRouterModelsStore((s) => s.fetch);
-  useEffect(() => {
-    void orFetch();
-  }, [orFetch]);
-  const all = orModels;
-  const q = query.trim().toLowerCase();
-  const filtered = useMemo(() => {
-    if (!q) return all;
-    return all.filter(
-      (m) =>
-        m.id.toLowerCase().includes(q) ||
-        m.label.toLowerCase().includes(q) ||
-        m.hint.toLowerCase().includes(q) ||
-        m.provider.toLowerCase().includes(q),
-    );
-  }, [all, q]);
-  const byProvider = useMemo(() => {
-    const map = new Map<ProviderId, ModelInfo[]>();
-    for (const m of filtered) {
-      const list = map.get(m.provider);
-      if (list) list.push(m);
-      else map.set(m.provider, [m]);
-    }
-    return Array.from(map.entries());
-  }, [filtered]);
-
-  const enabledModels = all.filter((m) => enabled.includes(m.id));
-
-  return (
-    <div className="flex flex-1 flex-col gap-2">
-      <div className="relative">
-        <HugeiconsIcon
-          icon={Search01Icon}
-          size={12}
-          strokeWidth={2}
-          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
-        />
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search models…"
-          className="h-7 pl-7 text-[11.5px]"
-        />
-      </div>
-      {enabledModels.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {enabledModels.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => onToggle(m.id)}
-              className="group flex items-center gap-1 rounded-md border border-border/70 bg-accent/40 px-1.5 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-accent/60"
-              title="Click to remove"
-            >
-              <HugeiconsIcon
-                icon={CheckmarkCircle02Icon}
-                size={11}
-                strokeWidth={2}
-                className="text-emerald-500"
-              />
-              <span>{m.label}</span>
-              <span className="text-muted-foreground/70 opacity-0 transition-opacity group-hover:opacity-100">
-                ×
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <span className="text-[10.5px] italic text-muted-foreground/70">
-          No durable-memory models selected — pick one or more below.
-        </span>
-      )}
-      <div className="max-h-48 overflow-y-auto rounded-md border border-border/50 bg-background/40">
-        {byProvider.length === 0 ? (
-          <div className="px-3 py-3 text-[11px] text-muted-foreground">
-            No models match “{query}”.
-          </div>
-        ) : (
-          byProvider.map(([provider, models]) => {
-            const p = PROVIDERS.find((x) => x.id === provider);
-            return (
-              <div key={provider}>
-                <div className="flex items-center gap-1.5 border-b border-border/40 bg-muted/30 px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  <ProviderIcon provider={provider} size={10} />
-                  <span>{p?.label ?? provider}</span>
-                </div>
-                {models.map((m) => {
-                  const on = enabled.includes(m.id);
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onToggle(m.id)}
-                      aria-pressed={on}
-                      className={cn(
-                        "flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11.5px] transition-colors",
-                        on ? "bg-accent/40" : "hover:bg-accent/20",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border",
-                          on
-                            ? "border-emerald-500 bg-emerald-500 text-white"
-                            : "border-muted-foreground/40",
-                        )}
-                      >
-                        {on ? (
-                          <HugeiconsIcon
-                            icon={CheckmarkCircle02Icon}
-                            size={10}
-                            strokeWidth={2.5}
-                          />
-                        ) : null}
-                      </span>
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-foreground">{m.label}</span>
-                        <span className="truncate text-[9.5px] text-muted-foreground">
-                          {m.id} · {m.hint}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })
-        )}
-      </div>
-    </div>
-  );
-}
+/** MemoChain embedded memory handler (2026-12-01): a global default switch
+ *  plus per-session override (context-ring dropdown or `/memo`). Capsules are
+ *  per-session and model-agnostic, so switching models mid-chat preserves
+ *  capsule continuity without per-model configuration. */
 function MemoChainBlock() {
-  const enabled = usePreferencesStore((s) => s.memoChainModelIds);
+  const enabled = usePreferencesStore((s) => s.memoChainEnabled);
   const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
@@ -915,22 +757,15 @@ function MemoChainBlock() {
     }).catch((e) => setStatus(`unavailable: ${String(e)}`));
   }, []);
 
-  const toggleModel = (id: string) => {
-    const next = enabled.includes(id)
-      ? enabled.filter((x) => x !== id)
-      : [...enabled, id];
-    void setMemoChainModelIds(next);
-  };
-
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
         <Label>Durable memory (MemoChain)</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          Toggle per model: sessions on a listed model fold overflowing history
-          into a verifiable in-app memory capsule (hot window + locally-derived
-          fact sheet + recalled verbatim turns) instead of local summarization.
-          Works offline - weights are bundled with the app.
+          Fold overflowing chat history into a verifiable in-app memory capsule
+          (hot window + locally-derived fact sheet + recalled verbatim turns)
+          instead of local summarization. Model-agnostic — toggle per session
+          from the context ring or with /memo. Works offline.
         </span>
       </div>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
@@ -939,8 +774,19 @@ function MemoChainBlock() {
             {status ?? "…"}
           </span>
         </FieldRow>
-        <FieldRow label="Models">
-          <MemoChainModelPicker enabled={enabled} onToggle={toggleModel} />
+        <FieldRow label="Default">
+          <div className="flex flex-1 items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              Enable MemoChain for sessions by default
+            </span>
+            <Switch
+              aria-label="Enable MemoChain by default"
+              checked={enabled}
+              onCheckedChange={(checked) => {
+                void setMemoChainEnabled(checked);
+              }}
+            />
+          </div>
         </FieldRow>
       </div>
     </div>

@@ -7,6 +7,7 @@ import {
   ContextTrigger,
 } from "@/components/ai-elements/context";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
   Popover,
   PopoverContent,
@@ -50,7 +51,12 @@ import { MemoChainContextRows } from "./MemoChainContextStats";
 import { ShadowStrip, ShadowSessionMenuItem } from "./ShadowStrip";
 import { TrustStrip } from "./TrustStrip";
 import { TelegramMonitorMenuItem } from "./TelegramMonitorMenuItem";
-import { estimateCost, getModel, getModelContextLimit, isProxyManagedModel } from "../config";
+import { estimateCost, getModel, getModelContextLimit } from "../config";
+import {
+  isMemoChainActiveForSession,
+  setSessionPreferences,
+  subscribeSessionPreferences,
+} from "../store/sessionPreferences";
 import { effectiveContextLimit } from "../lib/compact";
 import { type SessionMeta } from "../lib/sessions";
 import { estimateContextTokens } from "../lib/media/contextTokens";
@@ -518,14 +524,15 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
   const sessionId = useChatStore((s) => s.activeSessionId);
   const tokens = useChatStore((s) => s.agentMeta.tokens);
   const lastInput = useChatStore((s) => s.agentMeta.lastInputTokens);
-  // MEMOCHAIN-MANAGED MEMORY: when this session's model is toggled for
-  // durable memory (MemoChain), the footer swaps its explanation — the
-  // embedded handler owns context memory (hot window + compact memory +
-  // receipt chain), KAI's own summarization/compaction is off, and the
-  // ring is informational only.
-  // Subscribe so toggling a model in Settings swaps the indicator live.
-  usePreferencesStore((s) => s.memoChainModelIds);
-  const proxyManaged = isProxyManagedModel(modelId);
+  // MEMOCHAIN-MANAGED MEMORY (2026-12-01 per-session): resolves from this
+  // session's override (if set) or the global default (`memoChainEnabled`).
+  // Subscribe to both so toggling in Settings or from this dropdown updates
+  // the badge and rows live.
+  usePreferencesStore((s) => s.memoChainEnabled);
+  const proxyManaged = useSyncExternalStore(
+    subscribeSessionPreferences,
+    () => isMemoChainActiveForSession(sessionId),
+  );
   // estimateTokens is WeakMap-cached per historical message, and this effect
   // only recomputes immediately when the message COUNT changes (new turn /
   // session switch) plus once per second while streaming — never on every
@@ -582,7 +589,7 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
             aria-label="Durable memory (MemoChain) — context usage"
             className="kai-no-hover-bg flex h-6 shrink-0 items-center gap-1.5 rounded px-2 text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            <MemoChainBadge modelId={modelId} size={13} className="text-primary" />
+            <MemoChainBadge sessionId={sessionId} size={13} className="text-primary" />
           </button>
         </ContextTrigger>
       ) : (
@@ -632,7 +639,23 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
             </div>
           )}
         </ContextContentBody>
-        <ContextContentFooter className="py-2">
+        <ContextContentFooter className="flex flex-col gap-2 py-2">
+          {sessionId && (
+            <label
+              className="flex cursor-pointer items-center justify-between gap-2 text-[11px]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <span className="text-foreground">MemoChain</span>
+              <Switch
+                size="sm"
+                aria-label="Toggle MemoChain for this session"
+                checked={proxyManaged}
+                onCheckedChange={(checked) => {
+                  setSessionPreferences(sessionId, { memoChain: checked });
+                }}
+              />
+            </label>
+          )}
           <span className="text-[10px] text-muted-foreground">
             {proxyManaged
               ? "Durable-memory session (MemoChain): folds overflow into capsule; /compact off."

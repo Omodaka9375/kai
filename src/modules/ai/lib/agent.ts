@@ -30,11 +30,14 @@ import {
   type ProviderId,
   type ThinkingMode,
 } from "../config";
-import { getModelPricing, isProxyManagedModel } from "../config";
+import { getModelPricing } from "../config";
 import { noteToolSavings } from "./savingsLedger";
 import { routeThinkingMode } from "./effortRouter";
 import { buildTools, CODE_MODE_TOOLS, type ToolContext } from "../tools/tools";
-import { getSessionPreferences } from "../store/sessionPreferences";
+import {
+  getSessionPreferences,
+  isMemoChainActiveForSession,
+} from "../store/sessionPreferences";
 import { repairEditToolCallInput } from "../tools/edit";
 import { primeXBearerPresence, xBearerKnownAbsent } from "../tools/social";
 import { compactModelMessagesDetailed } from "./compact";
@@ -854,15 +857,14 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const contextLimit = getModelContextLimit(resolvedModelId);
   const customContextOverride = hasCustomContextLimit(resolvedModelId);
   const memoFoldOpts = customContextOverride ? { customOverride: true } : undefined;
-  // MEMOCHAIN-MANAGED MEMORY (2026-11-26): a MemoChain-toggled session sends
-  // the FULL history verbatim — no local elision, no truncation, no
-  // tool-output trimming. The embedded memory handler owns prompt capping +
-  // memory compression (hot window + 22,606-byte verifiable capsule); local
-  // compaction would fight it (the capsule's receipt chain would diverge from
-  // what the model actually saw). Skip the elider entirely, and give the
-  // handler its turn to fold the overflowing prefix FIRST.
-  const memoChain = isProxyManagedModel(modelId);
+  // MEMOCHAIN-MANAGED MEMORY (2026-12-01 per-session): when MemoChain is active
+  // for this session (explicit per-session override or global default), the
+  // embedded memory handler owns prompt capping + memory compression (hot
+  // window + 22,606-byte verifiable capsule). Local compaction must stand down
+  // or the capsule's receipt chain would diverge from what the model saw.
+  // Model-agnostic: switching models mid-chat keeps MemoChain active.
   const memoSessionId = opts.sessionId ?? null;
+  const memoChain = isMemoChainActiveForSession(memoSessionId);
   // Cheap fold-model routing (MemoChain v0.2.0 Phase D): lazily build a
   // fast/cheap non-reasoning model on the SAME cloud provider for background
   // fact extraction (e.g. Opus/Sonnet -> Haiku, GPT-5 -> mini, Gemini Pro ->

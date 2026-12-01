@@ -1,5 +1,5 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
-import type { ModelId } from "../config";
+import { isMemoChainEnabled, type ModelId } from "../config";
 
 export type SessionPreferences = {
   /** Runtime identity; allows the project control center to group sessions
@@ -25,6 +25,13 @@ export type SessionPreferences = {
    *  Toggled by /code, restored by /code off. APPROVALS, sandbox, fencing
    *  and redaction are UNCHANGED - the model just sees a smaller menu. */
   codeMode?: boolean;
+  /** MEMOCHAIN DURABLE MEMORY (2026-12-01): per-session override over the
+   *  global default (`memoChainEnabled`). `true` = force MemoChain on for
+   *  this session; `false` = force off (keeps any existing capsule on disk so
+   *  re-enabling resumes cleanly); `undefined` = follow global default.
+   *  Model-agnostic: switching models mid-chat preserves the session's
+   *  MemoChain state and capsule continuity. */
+  memoChain?: boolean;
 };
 
 const store = new LazyStore("kai-session-preferences.json", { defaults: {}, autoSave: 200 });
@@ -140,4 +147,14 @@ export function allSessionPreferences(): Iterable<[string, SessionPreferences]> 
 export function subscribeSessionPreferences(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** Resolve whether MemoChain durable memory is active for a given session:
+ *  explicit per-session override (`true`/`false`) wins; unset (`undefined`)
+ *  inherits the global default (`memoChainEnabled`). */
+export function isMemoChainActiveForSession(
+  sessionId: string | null | undefined,
+): boolean {
+  const override = sessionId ? getSessionPreferences(sessionId).memoChain : undefined;
+  return isMemoChainEnabled(override);
 }

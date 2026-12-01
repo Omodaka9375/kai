@@ -24,7 +24,6 @@ type LoosePart = UIMessagePart<Record<string, never>, Record<string, never>>;
 import {
   DEFAULT_MODEL_ID,
   getModel,
-  isProxyManagedModel,
   providerNeedsKey,
   type ModelId,
   type ProviderId,
@@ -41,6 +40,7 @@ import { createProjectRuntime, projectIdFor } from "@/modules/workspace/projectR
 import { useTodosStore } from "./todoStore";
 import {
   getSessionPreferences,
+  isMemoChainActiveForSession,
   removeSessionPreferences,
   setSessionPreferences,
 } from "./sessionPreferences";
@@ -2239,14 +2239,11 @@ export const useChatStore = create<StoreState>((set, get) => ({
     ) {
       return "Wait for the current run to finish before compacting.";
     }
-    // MEMOCHAIN-MANAGED MEMORY (2026-11-26): a MemoChain-toggled session
-    // refuses /compact — the embedded handler owns context memory (hot
+    // MEMOCHAIN-MANAGED MEMORY (2026-12-01 per-session): a MemoChain-active
+    // session refuses /compact — the embedded handler owns context memory (hot
     // window + compact memory + receipt chain) and local history replacement
     // would diverge from the state the capsule is verifying.
-    const ownerProject = projectIdForSession(id);
-    if (isProxyManagedModel(
-      ownerProject ? getProjectEffectiveModelId(ownerProject, id) : get().selectedModelId,
-    )) {
+    if (isMemoChainActiveForSession(id)) {
       return "This session uses durable memory (MemoChain) — the memory handler owns context memory, so /compact is disabled here.";
     }
     const toolContext = getSessionToolContext(id);
@@ -2296,10 +2293,7 @@ export const useChatStore = create<StoreState>((set, get) => ({
       return "Wait for the current run to finish before compacting.";
     }
     // MEMOCHAIN-MANAGED MEMORY: same refusal as the active-session /compact above.
-    const ownerProject = projectIdForSession(sessionId);
-    if (isProxyManagedModel(
-      ownerProject ? getProjectEffectiveModelId(ownerProject, sessionId) : get().selectedModelId,
-    )) {
+    if (isMemoChainActiveForSession(sessionId)) {
       return "This session uses durable memory (MemoChain) — the memory handler owns context memory, so /compact is disabled here.";
     }
     const toolContext = getSessionToolContext(sessionId);

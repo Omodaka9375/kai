@@ -1,7 +1,7 @@
 import type { UIMessage } from "@ai-sdk/react";
 import { convertToModelMessages } from "ai";
 import { invoke } from "@tauri-apps/api/core";
-import { getModel, getModelContextLimit, isProxyManagedModel, type ModelId } from "../config";
+import { getModel, getModelContextLimit, type ModelId } from "../config";
 import {
   runAgentStream,
   PLAN_MODE_PROMPT,
@@ -46,7 +46,10 @@ import {
 import { cleanOldCheckpoints, sweepLegacyCheckpoints } from "./checkpoints";
 import { getRelevantFiles, formatRelevantFiles } from "./relevance";
 import { loadProjectMemoryCached } from "./memory";
-import { getSessionPreferences } from "../store/sessionPreferences";
+import {
+  getSessionPreferences,
+  isMemoChainActiveForSession,
+} from "../store/sessionPreferences";
 import { getShadow } from "./shadow";
 import { nativeForContext } from "../tools/context";
 import { workspaceScopeKey } from "@/modules/workspace/env";
@@ -782,13 +785,12 @@ async function maybeSummarize(
   _abortSignal?: AbortSignal,
 ): Promise<UIMessage[]> {
   const modelId = deps.getModelId();
-  // PROXY-MANAGED MEMORY (MemoChain 2026-11-25): when the session routes
-  // through the Proxy endpoint, the PROXY owns context memory — it caps the
-  // prompt at a hot window + compact memory and verifies state with a
-  // receipt chain. KAI's summarizer must NOT rewrite the history it sees,
-  // or the proxy's tracked state diverges from what the model is told.
-  // Stand down entirely: send the full history, let the proxy do its thing.
-  if (isProxyManagedModel(modelId)) return messages;
+  // MEMOCHAIN-MANAGED MEMORY (2026-12-01 per-session): when MemoChain is
+  // active for this session, the embedded memory handler owns context memory
+  // (hot window + verifiable capsule). KAI's summarizer must stand down so
+  // the history does not diverge from the receipt chain.
+  const sessionId = deps.toolContext.getSessionId();
+  if (isMemoChainActiveForSession(sessionId)) return messages;
   const contextLimit = getModelContextLimit(getModel(modelId).id);
 
   // Run the fast compaction check on the model-message form to see if we

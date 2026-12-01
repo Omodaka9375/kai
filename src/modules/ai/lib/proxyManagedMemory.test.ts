@@ -3,16 +3,16 @@ import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * MEMOCHAIN-MANAGED MEMORY gate (embedded handler, 2026-11-26).
+ * MEMOCHAIN-MANAGED MEMORY gate (embedded handler, per-session toggle 2026-12-01).
  *
- * When a model id is toggled in Settings → Models → Durable memory
- * (MemoChain), the EMBEDDED memory handler owns context: it caps the prompt
- * at a hot window + compact memory and verifies state with a SHA-256
- * receipt chain (bundled student weights, 22,606-byte capsule, in-process
- * Rust module). KAI's local context machinery must stand down in that mode
- * — any local rewrite of the history (summarization, compaction elision,
- * /compact) diverges the model-visible prompt from the state the capsule
- * is verifying.
+ * When MemoChain is active for a session (global default `memoChainEnabled`
+ * or per-session override `sessionPreferences.memoChain`), the EMBEDDED memory
+ * handler owns context: it caps the prompt at a hot window + compact memory
+ * and verifies state with a SHA-256 receipt chain (bundled student weights,
+ * 22,606-byte capsule, in-process Rust module). KAI's local context machinery
+ * must stand down in that mode — any local rewrite of the history
+ * (summarization, compaction elision, /compact) diverges the model-visible
+ * prompt from the state the capsule is verifying.
  *
  * These pins lock every gate that disables local context handling:
  *   1. agent.ts pre-run elision skips compactModelMessagesDetailed,
@@ -20,8 +20,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  *   3. transport.ts maybeSummarize returns the messages untouched,
  *   4. chatStore.ts /compact refuses (both active-session and
  *      by-id paths) with an explanatory message,
- *   5. both context-ring footers (AiMiniWindow, ProjectChatGrid) say
- *      the handler owns context memory.
+ *   5. both context-ring footers (AiMiniWindow, ProjectChatGrid) expose the
+ *      per-session switch and explain when MemoChain owns context memory.
  */
 
 const root = join(dirname(fileURLToPathSafe()), "..", "..");
@@ -32,59 +32,91 @@ function fileURLToPathSafe(): string {
   return new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 }
 
-/** setMemoChainModels pushes the toggle list; isProxyManagedModel reads it.
- *  Module state persists across static imports, so reset+re-import per test. */
-async function importConfig(toggled: string[]) {
+async function importConfig(defaultEnabled: boolean) {
   vi.resetModules();
   const cfg = await import("../config");
-  cfg.setMemoChainModels(toggled);
+  cfg.setMemoChainDefault(defaultEnabled);
   return cfg;
 }
 
-describe("isProxyManagedModel (per-model MemoChain toggle)", () => {
-  it("true only for toggled model ids, false for unknown/null/empty", async () => {
-    const cfg = await importConfig(["gpt-5.4-mini", "claude-sonnet-5"]);
-    expect(cfg.isProxyManagedModel("gpt-5.4-mini")).toBe(true);
-    expect(cfg.isProxyManagedModel("claude-sonnet-5")).toBe(true);
-    expect(cfg.isProxyManagedModel("gpt-5.5")).toBe(false);
-    expect(cfg.isProxyManagedModel("proxy-custom")).toBe(false);
-    expect(cfg.isProxyManagedModel("openai-compatible-custom")).toBe(false);
-    expect(cfg.isProxyManagedModel(null)).toBe(false);
-    expect(cfg.isProxyManagedModel(undefined)).toBe(false);
-    expect(cfg.isProxyManagedModel("")).toBe(false);
+describe("isMemoChainEnabled (global default + per-session override)", () => {
+  it("inherits global default when override is undefined", async () => {
+    const cfgOff = await importConfig(false);
+    expect(cfgOff.getMemoChainDefault()).toBe(false);
+    expect(cfgOff.isMemoChainEnabled(undefined)).toBe(false);
+    expect(cfgOff.isMemoChainEnabled()).toBe(false);
+
+    const cfgOn = await importConfig(true);
+    expect(cfgOn.getMemoChainDefault()).toBe(true);
+    expect(cfgOn.isMemoChainEnabled(undefined)).toBe(true);
+    expect(cfgOn.isMemoChainEnabled()).toBe(true);
   });
 
-  it("toggling list replaces the previous set (no accumulation)", async () => {
-    const cfg = await importConfig(["gpt-5.4-mini"]);
-    expect(cfg.isProxyManagedModel("gpt-5.4-mini")).toBe(true);
-    cfg.setMemoChainModels(["glm-5.3"]);
-    expect(cfg.isProxyManagedModel("gpt-5.4-mini")).toBe(false);
-    expect(cfg.isProxyManagedModel("glm-5.3")).toBe(true);
+  it("explicit per-session boolean override always wins over global default", async () => {
+    const cfgOff = await importConfig(false);
+    expect(cfgOff.isMemoChainEnabled(true)).toBe(true);
+    expect(cfgOff.isMemoChainEnabled(false)).toBe(false);
+
+    const cfgOn = await importConfig(true);
+    expect(cfgOn.isMemoChainEnabled(false)).toBe(false);
+    expect(cfgOn.isMemoChainEnabled(true)).toBe(true);
   });
 
-  it("whitespace-only entries are dropped, ids are trimmed", async () => {
-    const cfg = await importConfig(["  gpt-5.4-mini  ", "   "]);
-    expect(cfg.isProxyManagedModel("gpt-5.4-mini")).toBe(true);
-    expect(cfg.isProxyManagedModel("   ")).toBe(false);
+  it("sessionPreferences resolves per-session override and falls back to global default", async () => {
+    vi.resetModules();
+    vi.mock("@tauri-apps/plugin-store", () => ({
+      LazyStore: class {
+        async get() { return undefined; }
+        async set() { /* noop */ }
+        async save() { /* noop */ }
+      },
+    }));
+    const cfg = await import("../config");
+    const prefs = await import("../store/sessionPreferences");
+
+    cfg.setMemoChainDefault(false);
+    expect(prefs.isMemoChainActiveForSession("s-1")).toBe(false);
+    expect(prefs.isMemoChainActiveForSession(null)).toBe(false);
+
+    prefs.setSessionPreferences("s-1", { memoChain: true });
+    expect(prefs.isMemoChainActiveForSession("s-1")).toBe(true);
+    expect(prefs.isMemoChainActiveForSession("s-2")).toBe(false);
+
+    cfg.setMemoChainDefault(true);
+    expect(prefs.isMemoChainActiveForSession("s-2")).toBe(true);
+
+    prefs.setSessionPreferences("s-2", { memoChain: false });
+    expect(prefs.isMemoChainActiveForSession("s-2")).toBe(false);
+
+    // Clearing the override returns the session to inheriting the global default.
+    prefs.setSessionPreferences("s-2", { memoChain: undefined });
+    expect(prefs.isMemoChainActiveForSession("s-2")).toBe(true);
   });
 
-  it("preferences.ts pushes the persisted list on hydrate and on change", () => {
+  it("preferences.ts pushes memoChainEnabled on hydrate and on change", () => {
     const src = read("modules/settings/preferences.ts");
-    expect(src).toContain("syncMemoChainModels(prefs)");
-    expect(src).toContain('key === "memoChainModelIds"');
+    expect(src).toContain("syncMemoChainDefault(prefs)");
+    expect(src).toContain('key === "memoChainEnabled"');
+  });
+
+  it("settings/store.ts migrates non-empty legacy memoChainModelIds to memoChainEnabled=true", () => {
+    const src = read("modules/settings/store.ts");
+    expect(src).toContain('const KEY_MEMOCHAIN_ENABLED = "memoChainEnabled"');
+    expect(src).toContain('const LEGACY_KEY_MEMOCHAIN_MODELS = "memoChainModelIds"');
+    expect(src).toContain("export async function setMemoChainEnabled");
   });
 });
 
 describe("memoChain sessions disable local context handling (source pins)", () => {
   beforeEach(() => { void root; });
 
-  it("agent.ts gates both elision sites and folds via the handler", () => {
+  it("agent.ts gates both elision sites by session and folds via the handler", () => {
     const src = read("modules/ai/lib/agent.ts");
-    expect(src).toContain("isProxyManagedModel(modelId)");
+    expect(src).toContain("isMemoChainActiveForSession(memoSessionId)");
     // Pre-run elision folds through the handler instead.
-    const preRun = src.split("MEMOCHAIN-MANAGED MEMORY (2026-11-26)")[1]?.split("// PLAN MODE")[0] ?? "";
+    const preRun = src.split("MEMOCHAIN-MANAGED MEMORY (2026-12-01 per-session)")[1]?.split("// PLAN MODE")[0] ?? "";
     expect(preRun).toContain("memoChainFoldPrefix");
-    expect(preRun).toContain("const memoChain = isProxyManagedModel(modelId)");
+    expect(preRun).toContain("const memoChain = isMemoChainActiveForSession(memoSessionId)");
     // prepareStep re-elision carries the same gate + mid-run fold.
     const prepareStep = src.split("MEMOCHAIN-MANAGED MEMORY: same gate")[1]?.split("// USER-MESSAGE IMAGE HANDOFF")[0] ?? "";
     expect(prepareStep).toContain("memoChain");
@@ -96,7 +128,7 @@ describe("memoChain sessions disable local context handling (source pins)", () =
   it("transport.ts maybeSummarize stands down for memoChain sessions", () => {
     const src = read("modules/ai/lib/transport.ts");
     const maybe = src.split("async function maybeSummarize")[1]?.split("/**")[0] ?? "";
-    expect(maybe).toContain("if (isProxyManagedModel(modelId)) return messages;");
+    expect(maybe).toContain("if (isMemoChainActiveForSession(sessionId)) return messages;");
   });
 
   it("chatStore.ts /compact refuses memoChain sessions (both paths)", () => {
@@ -106,34 +138,34 @@ describe("memoChain sessions disable local context handling (source pins)", () =
     const active = src.split("compactActiveSession: () => {")[1]?.split("compactSessionById:")[0] ?? "";
     const byId = src.split("compactSessionById: (sessionId: string) => {")[1]?.split("\n  },")[0] ?? "";
     for (const block of [active, byId]) {
-      expect(block).toContain("isProxyManagedModel(");
-      expect(block).toContain("projectIdForSession(");
+      expect(block).toContain("isMemoChainActiveForSession(");
     }
   });
 
-  it("both context-ring footers explain memoChain sessions", () => {
+  it("both context-ring footers expose a per-session MemoChain switch and explanation", () => {
     for (const p of [
       "modules/ai/components/AiMiniWindow.tsx",
       "modules/ai/components/ProjectChatGrid.tsx",
     ]) {
       const src = read(p);
       expect(src).toContain("Durable-memory session (MemoChain)");
-      expect(src).toContain("isProxyManagedModel");
+      expect(src).toContain("isMemoChainActiveForSession");
+      expect(src).toContain("Toggle MemoChain for this session");
+      expect(src).toContain("setSessionPreferences(sessionId, { memoChain: checked })");
     }
   });
 
-  it("the custom local endpoint is toggleable (2026-11-26 local-model ask)", () => {
-    // The Settings picker must INCLUDE openai-compatible-custom (it was the
-    // one entry filtered out). Pin the picker's catalog + the fold scaling.
+  it("Settings exposes a single global default switch and /memo toggles per session", () => {
     const section = read("settings/sections/ModelsSection.tsx");
-    const picker = section.split("function MemoChainModelPicker")[1]?.split("function MemoChainBlock")[0] ?? "";
-    expect(picker).not.toContain('m.id !== "openai-compatible-custom"');
-    // 2026-11-26 parity ask: the picker lists the SAME catalog as the
-    // status-bar model dropdown (OpenRouter-synced merged list), not the
-    // static MODELS registry.
-    expect(picker).toContain('useOpenRouterModelsStore((s) => s.models)');
-    // The fold budgets scale to the model's context limit, so a small local
-    // window folds at ITS limit, not the 80k cloud default.
+    expect(section).toContain("Enable MemoChain by default");
+    expect(section).toContain("setMemoChainEnabled");
+    expect(section).not.toContain("MemoChainModelPicker");
+
+    const slash = read("modules/ai/lib/slashCommands.ts");
+    expect(slash).toContain('invocation: "/memo"');
+    expect(slash).toContain('case "memo":');
+
+    // Fold budgets still scale to the model's context limit.
     const memo = read("modules/ai/lib/memochain.ts");
     expect(memo).toContain("export function foldLimitsFor");
     const agent = read("modules/ai/lib/agent.ts");
@@ -152,6 +184,6 @@ describe("memoChain sessions disable local context handling (source pins)", () =
     const store = read("modules/settings/store.ts");
     expect(store).not.toContain("proxyBaseURL");
     expect(store).not.toContain("proxyModelId");
-    expect(store).toContain("memoChainModelIds");
+    expect(store).toContain("memoChainEnabled");
   });
 });
