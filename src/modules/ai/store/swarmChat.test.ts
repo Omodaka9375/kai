@@ -183,19 +183,23 @@ describe("source pins — swarm trust boundary", () => {
     expect(src).toMatch(/if \(g\.swarm\) return;/);
   });
 
-  it("member prompt carries the shared-workspace collision rules (2026-12-01 workflow)", async () => {
+  it("member prompt carries the isolated-copy rules + fail-open shared-tree fallback (2026-12-01)", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(
       new URL("./groupChatStore.ts", import.meta.url),
       "utf8",
     );
-    // Members are taught: stay in your files, never edit another member's
-    // file, and NEVER run git commit (the lead commits).
-    expect(src).toContain("SHARED-WORKSPACE RULES (all members share this one tree");
-    expect(src).toContain("Stay inside the files your task names.");
-    expect(src).toContain("Never edit a file another member is working on.");
-    expect(src).toContain("NEVER run git commit, git add, or any state-changing git command.");
-    expect(src).toContain("ALL commits go through the lead.");
+    // Isolated member prompt: private copy, no git commits, lead applies.
+    expect(src).toContain("PRIVATE ISOLATED COPY of the project");
+    expect(src).toContain("NEVER run git commit or any state-changing git command");
+    expect(src).toContain("Report the files you changed in your reply");
+    // Fail-open fallback keeps the shared-tree discipline when the copy
+    // cannot be created (shadow cap / IO error).
+    expect(src).toContain("SHARED-WORKSPACE RULES (no isolation available)");
+    expect(src).toContain("Stay inside the files your task names");
+    expect(src).toContain("Never edit a file another member is working on");
+    // The isolated copy is created lazily per instance, fail-open.
+    expect(src).toContain("native.shadowInstanceCreate(swarm.root, p.sessionId)");
   });
 
   it("coordinator preamble teaches file-ownership partitioning + lead-only commits for swarms", async () => {

@@ -16,6 +16,7 @@ import { useAgentsStore } from "./agentsStore";
 import { BUILTIN_AGENTS } from "../lib/agents";
 import { getModel, providerNeedsKey, type ModelId } from "../config";
 import { EMPTY_PROVIDER_KEYS, type ProviderKeys } from "../lib/keyring";
+import { native } from "../lib/native";
 import {
   createFenceState,
   fence,
@@ -1374,11 +1375,36 @@ async function runPersonaReply(
     // resolves the project's stored config). Writes to the project still
     // stop for approval cards exactly like the foreground agent's.
     const swarm = g.swarm ?? null;
+    // ISOLATED COPY (2026-12-01): each swarm member works in its OWN shadow
+    // copy of the project (keyed by the instance session id) instead of the
+    // shared tree — parallel writes can never collide. Fail-open: when the
+    // copy is unavailable (shadow cap, IO error), the member falls back to
+    // the shared-tree rules below and says so in its prompt.
+    let shadowRoot: string | null = null;
+    if (swarm) {
+      try {
+        const existing = await native.shadowInstanceStatus(
+          swarm.root,
+          p.sessionId,
+        );
+        const info =
+          existing ??
+          (await native.shadowInstanceCreate(swarm.root, p.sessionId));
+        shadowRoot = info.shadowRoot;
+      } catch {
+        shadowRoot = null;
+      }
+    }
     let toolContext;
     let workspaceLines: string[];
     if (swarm) {
+      // ISOLATED member: root the context at the member's private copy.
+      // Writes land in the copy; the LEAD applies them back one member at a
+      // time after review (merge is clobber-safe: files the real project
+      // changed since create are conflicts, never overwritten).
+      const workRoot = shadowRoot ?? swarm.root;
       toolContext = buildSwarmToolContext(
-        swarm.root,
+        workRoot,
         swarm.projectId,
         p.sessionId,
       );
@@ -1386,18 +1412,33 @@ async function runPersonaReply(
         swarm.root,
         swarm.projectId,
       ).catch(() => "off");
-      workspaceLines = [
-        `Your workspace is the project at "${swarm.root}" - its cwd is your working directory. You may read and write the project's files like the foreground agent does.`,
-        sandboxMode === "readOnly"
-          ? "The project is untrusted: writes are confined to the project folder by its sandbox, and every write still asks the user for approval."
-          : "Every write tool call still asks the user for approval before it lands - coordinate with the lead instead of racing other members over the same files.",
-        "SHARED-WORKSPACE RULES (all members share this one tree - no shadow copies, no merges):",
-        "- Stay inside the files your task names. If a change outside your assigned files is genuinely needed, tell the lead instead of making it yourself.",
-        "- Never edit a file another member is working on. If two tasks touch the same file, say so to the lead - the lead serializes them, not you.",
-        "- NEVER run git commit, git add, or any state-changing git command. The working tree has ONE shared index: concurrent git commands collide (index.lock) and step on each other's staging. ALL commits go through the lead. Report your finished work in your reply and let the lead commit.",
-        "- Reading is always safe: explore freely in parallel. Builds and tests are read-mostly but may write artifacts - if a build artifact path collides with another member's build, ask the lead to serialize.",
-        "You have the full agent toolset (files, edits, shell, search, web, subagents, MCP, media). Tools that act on the interactive terminal or the user's screen are not available.",
-      ];
+      if (shadowRoot) {
+        workspaceLines = [
+          `Your workspace is a PRIVATE ISOLATED COPY of the project at "${shadowRoot}" (the real project is at "${swarm.root}"). All your reads, writes, builds, and commands run inside YOUR copy - other swarm members have their own copies and cannot see or overwrite your work.`,
+          "Work freely: no file conflicts with other members are possible. Make the changes your task needs, run builds and tests in your copy.",
+          "NEVER run git commit or any state-changing git command. The LEAD reviews your copy's changes and applies them to the real project, then commits. Report the files you changed in your reply.",
+          sandboxMode === "readOnly"
+            ? "Note: the real project is untrusted (sandbox-confined); the lead's apply step still respects the user's approvals."
+            : "Every write tool call still asks the user for approval before it lands.",
+          "You have the full agent toolset (files, edits, shell, search, web, subagents, MCP, media). Tools that act on the interactive terminal or the user's screen are not available.",
+        ];
+      } else {
+        // Fail-open fallback: the isolated copy could not be created (shadow
+        // cap / IO error). The member works in the SHARED tree with the
+        // partitioning discipline.
+        workspaceLines = [
+          `Your workspace is the project at "${swarm.root}" (SHARED with other members - your isolated copy could not be created).`,
+          sandboxMode === "readOnly"
+            ? "The project is untrusted: writes are confined to the project folder by its sandbox, and every write still asks the user for approval."
+            : "Every write tool call still asks the user for approval before it lands - coordinate with the lead instead of racing other members over the same files.",
+          "SHARED-WORKSPACE RULES (no isolation available):",
+          "- Stay inside the files your task names. If a change outside your assigned files is genuinely needed, tell the lead instead of making it yourself.",
+          "- Never edit a file another member is working on. If two tasks touch the same file, say so to the lead - the lead serializes them, not you.",
+          "- NEVER run git commit, git add, or any state-changing git command. ALL commits go through the lead.",
+          "- Reading is always safe: explore freely in parallel.",
+          "You have the full agent toolset (files, edits, shell, search, web, subagents, MCP, media). Tools that act on the interactive terminal or the user's screen are not available.",
+        ];
+      }
     } else {
       const scratchRoot = await personaWorkspaceRoot(agentId);
       if (!scratchRoot) {

@@ -183,6 +183,14 @@ export function buildGroupTools(ctx: ToolContext) {
       },
     }),
 
+    // ── SWARM REVIEW/APPLY/DISCARD (2026-12-01) ─────────────────────────
+    // Isolated swarm members work in per-instance copies; these tools let
+    // the LEAD review each member's changes (dry-run merge report), apply
+    // them to the real project (approval-gated), or throw them away.
+    // Apply is clobber-safe: files the real project changed since the copy
+    // was made come back as conflicts, never overwritten.
+    ...(group.swarm ? buildSwarmReviewTools(group, participantNames) : {}),
+
     send_to_project: tool({
       description:
         `Send a message to another participant in the cross-project group chat (you are the coordinator). FIRE-AND-FORGET: the reply arrives as your NEXT user message — end your turn after calling it, do NOT poll or wait. Project participants work only inside their own repo; persona participants have no project and reply from their own expertise. Busy participants receive the message when they go idle. Available participants: ${participantNames}.`,
@@ -297,6 +305,129 @@ export function buildGroupTools(ctx: ToolContext) {
  * point), but returns an honest error when this tool context carries no
  * project (assistant/headless contexts) or the project is busy elsewhere.
  */
+/**
+ * SWARM REVIEW/APPLY/DISCARD (2026-12-01) — isolated-member change control.
+ * Each swarm member works in its own keyed shadow copy of the project; these
+ * tools let the LEAD review each member's changes (dry-run merge report),
+ * apply them to the real project (approval-gated), or throw them away.
+ * Apply is clobber-safe: files the real project changed since the copy was
+ * made come back as conflicts, never overwritten. Members never git-commit;
+ * the lead applies, then commits.
+ */
+function buildSwarmReviewTools(
+  group: { id: string; swarm?: { root: string } },
+  participantNames: string,
+) {
+  const swarmRoot = group.swarm!.root;
+  return {
+  swarm_member_diff: tool({
+    description:
+      `SWARM: show what one isolated swarm member changed in its private copy of the project (vs the real project). Lists new/modified files, files it deleted, and conflicts (files changed both in its copy and in the real project since the copy was made). Read-only. Available members: ${participantNames}.`,
+    inputSchema: z.object({
+      member: z
+        .string()
+        .describe("The swarm member's participant id (from the tool description)."),
+    }),
+    needsApproval: false,
+    execute: async ({ member }) => {
+      const { native: n } = await import("../lib/native");
+      try {
+        const report = await n.shadowInstanceMerge(
+          swarmRoot,
+          member,
+          true,
+        );
+        return {
+          member,
+          copied: report.copied,
+          conflicts: report.conflicts,
+          deletedInShadow: report.deletedInShadow,
+          note:
+            report.copied.length === 0 && report.conflicts.length === 0
+              ? "no changes in this member's copy"
+              : `${report.copied.length} changed, ${report.conflicts.length} conflict(s), ${report.deletedInShadow.length} deleted in copy`,
+        };
+      } catch (e) {
+        return {
+          member,
+          copied: [],
+          conflicts: [],
+          deletedInShadow: [],
+          note: `diff failed: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+    },
+  }),
+  swarm_member_apply: tool({
+    description:
+      `SWARM: apply one isolated swarm member's changes from its private copy into the REAL project. The user approves first. Clobber-safe: files the real project changed since the copy was made are reported as conflicts and left untouched. The member's copy is consumed on success. After applying, review the result and COMMIT yourself (members never commit). Available members: ${participantNames}.`,
+    inputSchema: z.object({
+      member: z
+        .string()
+        .describe("The swarm member's participant id (from the tool description)."),
+    }),
+    needsApproval: true,
+    execute: async ({ member }) => {
+      const { native: n } = await import("../lib/native");
+      try {
+        const report = await n.shadowInstanceMerge(
+          swarmRoot,
+          member,
+          false,
+        );
+        return {
+          ok: true,
+          member,
+          applied: report.copied,
+          conflicts: report.conflicts,
+          note:
+            `Applied ${report.copied.length} change(s).` +
+            (report.conflicts.length
+              ? ` ${report.conflicts.length} file(s) changed in BOTH the copy and the real project were left untouched: ${report.conflicts.join(", ")}. Resolve them manually.`
+              : "") +
+            " Now review the project state and commit.",
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          member,
+          applied: [],
+          note: `apply failed: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+    },
+  }),
+  swarm_member_discard: tool({
+    description:
+      `SWARM: throw away one isolated swarm member's changes (delete its private copy; the real project is untouched). The user approves first. Use when a member's work is rejected in review. Available members: ${participantNames}.`,
+    inputSchema: z.object({
+      member: z
+        .string()
+        .describe("The swarm member's participant id (from the tool description)."),
+    }),
+    needsApproval: true,
+    execute: async ({ member }) => {
+      const { native: n } = await import("../lib/native");
+      try {
+        await n.shadowInstanceDiscard(swarmRoot, member);
+        return {
+          ok: true,
+          member,
+          note: "the member's copy was discarded - the real project was never touched by its work",
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          member,
+          note: `discard failed: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+    },
+  }),
+
+  };
+}
+
 export function buildCreateGroupTool(ctx: ToolContext) {
   return {
     create_group: tool({

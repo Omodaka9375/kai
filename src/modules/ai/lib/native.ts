@@ -788,6 +788,20 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     invoke<ShadowMergeReport>("shadow_merge", { projectRoot, dryRun }),
   shadowDiscard: (projectRoot: string) =>
     invoke<void>("shadow_discard", { projectRoot }),
+  // KEYED (per-instance) shadows — swarm isolation (2026-12-01). Same
+  // machinery, namespaced by the member's instance key.
+  shadowInstanceStatus: (projectRoot: string, key: string) =>
+    invoke<ShadowInfo | null>("shadow_instance_status", { projectRoot, key }),
+  shadowInstanceCreate: (projectRoot: string, key: string) =>
+    invoke<ShadowInfo>("shadow_instance_create", { projectRoot, key }),
+  shadowInstanceMerge: (projectRoot: string, key: string, dryRun: boolean) =>
+    invoke<ShadowMergeReport>("shadow_instance_merge", {
+      projectRoot,
+      key,
+      dryRun,
+    }),
+  shadowInstanceDiscard: (projectRoot: string, key: string) =>
+    invoke<void>("shadow_instance_discard", { projectRoot, key }),
   gpgListKeys: () =>
     invoke<GpgKey[]>("gpg_list_keys", { workspace: env() }),
   gpgExportPublic: (fingerprint: string) =>

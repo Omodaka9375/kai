@@ -86,11 +86,35 @@ pub(crate) fn project_hash(root: &str) -> u32 {
 }
 
 fn shadow_dir(project_root: &str) -> Result<PathBuf, String> {
+    shadow_dir_keyed(project_root, None)
+}
+
+/// Stable hash of an instance key (same algorithm as project_hash).
+fn key_hash(key: &str) -> u32 {
+    let mut hash: u32 = 5381;
+    for b in key.as_bytes() {
+        hash = hash.wrapping_mul(33).wrapping_add(*b as u32);
+    }
+    hash
+}
+
+/// Shadow dir for a project, optionally namespaced by an instance key.
+/// SWARM ISOLATION (2026-12-01): each swarm persona instance gets its OWN
+/// copy of the same project — `~/.kai/shadow/<project-hash>-s<key-hash>/` —
+/// so several members work in parallel without touching each other or the
+/// real tree. `None` keeps the classic per-project dir byte-identical (no
+/// migration for existing sessions).
+fn shadow_dir_keyed(project_root: &str, key: Option<&str>) -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or_else(|| "home dir unavailable".to_string())?;
-    Ok(home
-        .join(".kai")
-        .join("shadow")
-        .join(format!("{:08x}", project_hash(project_root))))
+    let base = home.join(".kai").join("shadow");
+    match key {
+        None => Ok(base.join(format!("{:08x}", project_hash(project_root)))),
+        Some(k) => Ok(base.join(format!(
+            "{:08x}-s{:08x}",
+            project_hash(project_root),
+            key_hash(k)
+        ))),
+    }
 }
 
 fn meta_path(dir: &Path) -> PathBuf {
@@ -490,6 +514,72 @@ pub async fn shadow_discard(project_root: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+// ── Keyed (per-instance) shadows — swarm isolation, 2026-12-01 ────────────
+//
+// Same create/merge/discard machinery, namespaced per instance key (the
+// swarm member's synthetic session id). The lead reviews each member's diff
+// and applies them one by one; inventory-based merge keeps instances from
+// clobbering files the real project changed since create.
+
+#[tauri::command]
+pub fn shadow_instance_status(project_root: String, key: String) -> Option<ShadowInfo> {
+    let Ok(dir) = shadow_dir_keyed(&project_root, Some(&key)) else {
+        return None;
+    };
+    let meta = read_meta(&dir).ok()?;
+    Some(info_of(&meta, &dir))
+}
+
+#[tauri::command]
+pub async fn shadow_instance_create(
+    project_root: String,
+    key: String,
+) -> Result<ShadowInfo, String> {
+    let root = PathBuf::from(&project_root);
+    if !root.is_dir() {
+        return Err(format!("project root is not a directory: {project_root}"));
+    }
+    let dir = shadow_dir_keyed(&project_root, Some(&key))?;
+    if meta_path(&dir).exists() {
+        return Err(format!(
+            "an isolated copy for this swarm member already exists — apply or discard it first (key: {key})"
+        ));
+    }
+    tokio::task::spawn_blocking(move || create_inner(&root, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn shadow_instance_merge(
+    project_root: String,
+    key: String,
+    dry_run: bool,
+) -> Result<ShadowMergeReport, String> {
+    let root = PathBuf::from(&project_root);
+    let dir = shadow_dir_keyed(&project_root, Some(&key))?;
+    if !meta_path(&dir).exists() {
+        return Err("no isolated copy exists for this swarm member".into());
+    }
+    tokio::task::spawn_blocking(move || merge_inner(&root, &dir, dry_run))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn shadow_instance_discard(
+    project_root: String,
+    key: String,
+) -> Result<(), String> {
+    let dir = shadow_dir_keyed(&project_root, Some(&key))?;
+    tokio::task::spawn_blocking(move || {
+        let _ = std::fs::remove_file(meta_path(&dir));
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,6 +644,21 @@ mod tests {
     #[test]
     fn project_hash_ignores_case_and_separators() {
         assert_eq!(project_hash("D:\\Code\\Proj"), project_hash("d:/code/proj"));
+    }
+
+    /// Keyed (swarm-instance) dirs are distinct from the classic project dir
+    /// AND from each other, so parallel members never share a copy.
+    #[test]
+    fn keyed_shadow_dirs_are_disjoint_per_instance() {
+        let classic = shadow_dir("D:/Code/Proj").unwrap();
+        let m1 = shadow_dir_keyed("D:/Code/Proj", Some("persona:coder#2")).unwrap();
+        let m2 = shadow_dir_keyed("D:/Code/Proj", Some("persona:coder#3")).unwrap();
+        let m1_dup = shadow_dir_keyed("d:/code/proj", Some("persona:coder#2")).unwrap();
+        assert_ne!(classic, m1);
+        assert_ne!(m1, m2);
+        // Same instance key resolves to the same dir regardless of case/seps.
+        assert_eq!(m1, m1_dup);
+        assert!(m1.to_string_lossy().contains("-s"));
     }
 
     /// End-to-end create → modify → merge against real temp dirs: proves
