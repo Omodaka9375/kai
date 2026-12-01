@@ -278,41 +278,82 @@ fn is_ident_token(tok: &str) -> bool {
         .any(|ch| ch.is_ascii_digit() || matches!(ch, '_' | '.' | '/' | ':' | '-'))
 }
 
-/// Identifier-aware tokenizer (MemoChain v0.2.0 parity):
-/// - extracts `[a-z0-9_./:-]{2,}` spans
+/// Identifier-aware tokenizer (MemoChain v0.2.0 parity + 2026-12-01
+/// single-digit fix, proxy ablation bug 2):
+/// - extracts `[a-z0-9_./:-]` spans
+/// - keeps single-character spans when they carry a digit ("turn 1", "step 5")
+///   - before the fix these were silently dropped, so "turn 1"-style
+///     questions could never retrieve the right chunk (the same top-K came
+///     back for every question)
 /// - strips outer punctuation (`._:/-`) so `TK-1005:` matches `tk-1005`
-/// - splits on `:` so `host:5433` matches `host`, `5433`, AND `host:5433`.
+/// - splits on `:` so `host:5433` matches `host`, `5433`, AND `host:5433`
+/// - indexes ADJACENT word+number pairs as `word#number` ("turn 1" ->
+///   `turn#1`, "port 8080" -> `port#8080`) and they carry identifier
+///   structure via `is_ident_token`, so "what happened in turn 1" boosts the
+///   turn-1 chunk over turn-2/turn-3 chunks on the exact-identifier score.
 fn lexical_tokens(text: &str) -> HashSet<String> {
-    let mut set = HashSet::new();
+    // Pass 1: ordered raw spans. Order + adjacency are needed for the
+    // word#number pair synthesis below, so this pass collects a Vec instead
+    // of building the set directly.
+    let mut spans: Vec<String> = Vec::new();
     let mut cur = String::new();
-    let push_span = |raw: &str, out: &mut HashSet<String>| {
-        let stripped = raw.trim_matches(|c| matches!(c, '.' | '_' | ':' | '/' | '-'));
-        if stripped.len() >= 2 {
-            out.insert(stripped.to_string());
-        }
-        if raw.contains(':') {
-            for piece in raw.split(':') {
-                let p = piece.trim_matches(|c| matches!(c, '.' | '_' | '/' | '-'));
-                if p.len() >= 2 {
-                    out.insert(p.to_string());
-                }
-            }
-        }
-    };
     for ch in text.chars() {
         let lc = ch.to_ascii_lowercase();
         let ok = lc.is_ascii_alphanumeric() || matches!(lc, '_' | '.' | '/' | ':' | '-');
         if ok {
             cur.push(lc);
         } else if !cur.is_empty() {
-            if cur.len() >= 2 {
-                push_span(&cur, &mut set);
-            }
-            cur.clear();
+            spans.push(std::mem::take(&mut cur));
         }
     }
-    if cur.len() >= 2 {
-        push_span(&cur, &mut set);
+    if !cur.is_empty() {
+        spans.push(cur);
+    }
+
+    let strip = |s: &str| s.trim_matches(|c| matches!(c, '.' | '_' | ':' | '/' | '-')).to_string();
+    let is_digit_span = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+
+    // Pass 2: stripped tokens + colon-split pieces. A token is kept when it
+    // has >= 2 chars OR carries a digit - the digit rule is what keeps "1"
+    // alive. Single letters without digits stay dropped (noise).
+    let mut set = HashSet::new();
+    let mut stripped: Vec<String> = Vec::with_capacity(spans.len());
+    for raw in &spans {
+        let s = strip(raw);
+        if s.is_empty() {
+            continue;
+        }
+        if s.chars().any(|c| c.is_ascii_digit()) {
+            stripped.push(s.clone());
+            set.insert(s);
+            if raw.contains(':') {
+                for piece in raw.split(':') {
+                    let p = strip(piece);
+                    if !p.is_empty() && (p.len() >= 2 || p.chars().any(|c| c.is_ascii_digit())) {
+                        set.insert(p);
+                    }
+                }
+            }
+        } else if s.len() >= 2 {
+            stripped.push(s.clone());
+            set.insert(s);
+        }
+    }
+
+    // Pass 3: adjacent word+number pair tokens. The `#` separator is
+    // SYNTHESIZED here only - it is not in the span charset, so a pair token
+    // can never collide with a token parsed out of real text. Query and
+    // chunk sides run the same tokenizer, so "turn 1" in a question matches
+    // "turn 1" in a chunk exactly, independent of the surrounding prose.
+    for pair in stripped.windows(2) {
+        let (a, b) = (pair[0].as_str(), pair[1].as_str());
+        let a_num = is_digit_span(a);
+        let b_num = is_digit_span(b);
+        if a_num && !b_num {
+            set.insert(format!("{b}#{a}"));
+        } else if b_num && !a_num {
+            set.insert(format!("{a}#{b}"));
+        }
     }
     set
 }
@@ -684,6 +725,46 @@ mod tests {
             "expected db.internal:5433 chunk #1, got {:?}",
             port_hits
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn single_digit_turn_number_recall_ranks_the_right_turn_first() {
+        // Proxy ablation bug 2 (2026-12-01): retrieval dropped single-digit
+        // tokens, so "turn 1"-style questions returned the same top chunks for
+        // every question. Digit-span retention + word#number pair tokens must
+        // rank the RIGHT turn first for each question.
+        let dir = temp_dir("turn-numbers");
+        let path = dir.join("chunks.bin");
+
+        let t1 = "In turn 1 the team chose Postgres 16 for the ledger service.";
+        let t2 = "In turn 2 the team switched the cache to Redis 7.";
+        let t3 = "In turn 3 the team renamed the staging cluster.";
+        append_chunks(
+            &path,
+            1,
+            &[
+                ("h1".into(), "user".into(), t1.into(), hash_embed(t1)),
+                ("h2".into(), "user".into(), t2.into(), hash_embed(t2)),
+                ("h3".into(), "user".into(), t3.into(), hash_embed(t3)),
+            ],
+            6000,
+        )
+        .unwrap();
+
+        for (query, want) in [
+            ("what did we decide in turn 1", t1),
+            ("what happened in turn 2", t2),
+            ("turn 3 summary", t3),
+        ] {
+            let hits = search_chunks(&path, query, &hash_embed(query), 3).unwrap();
+            assert!(
+                hits[0].text == want,
+                "query {query:?} ranked {:?} first, wanted {want:?}",
+                hits.iter().map(|h| h.text.as_str()).collect::<Vec<_>>()
+            );
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
