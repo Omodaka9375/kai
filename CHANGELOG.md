@@ -4,6 +4,24 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [3.6.5]
+
+- MemoChain: cloud + local folding fixed - the 80k cap is restored for cloud models (a 1M model was folding at 800k), the summary block stays pinned in passthrough, intra-turn tool loops fold, the system prompt is excluded from the hot-window count, and Step 0 / cheap-model ledger attribution are fixed.
+- MemoChain: ablation-tuned fold thresholds - cloud models fold late (85% of the window), local models fold early (60% sweet spot); fold-side extraction calls run reasoning-off.
+- MemoChain: switched from a per-model picker to a global default plus a per-session toggle in the context dropdown.
+- MemoChain: fixed single-digit turn-number recall - digit spans and index word-number pair tokens are kept in the Rust chunk store (proxy ablation bug 2 parity).
+- Swarm chats: persona instances with host-project workspace access - `create_group` swarm mode spawns repeated persona instances (e.g. 3x Coder + Reviewer) with instance ids, each member working in its own keyed shadow copy of the project with lead-only `swarm_member_diff` / `swarm_member_apply` / `swarm_member_discard` review tools and a fail-open shared-tree fallback; member workflow enforces file-ownership discipline and lead-only git commits.
+- Swarm chats: hardened isolation - atomic keyed-copy publish (build in a temp dir, rename as the commit point - no TOCTOU on concurrent same-key creates), an 8 GiB aggregate budget across all keyed copies of one project, and write confinement to the member's copy even on trusted projects (reads stay free).
+- Swarm chats: the merge plan treats files created in BOTH the copy and the real project as conflicts (clobber hole), instance keys are group-scoped, apply/discard refuse while the member still runs, and the copy lifecycle (removal, group delete) is cleaned up.
+- Swarm UI: a Swarm prefix and pill in the group panel header, group pill, and resume picker.
+- Skills: `#swarm` and `#group` ship as built-in factory skills - every install gets the swarm-chat and cross-project group-chat workflows under their hashtags by default; the agent asks for the missing task/roster or goal/members before creating anything.
+- Workspaces: grid shape picker in the header (left of the search bar, Workspaces mode) - six shapes including the "hero" split (one tall 50%-width card on the left, a 2x2 square of smaller cards on the right), persisted as a preference; pinned shapes cap the cards to their capacity and overflow projects surface the "close one to make room" notice.
+- UI: context-dropdown numbers clarified - the cost row is labeled "Session cost (est.)" with a tooltip (cumulative for this session, cache-discounted, priced from KAI's registry), the Tool savings row explains the honest ledger (unchanged re-reads, output caps, tool diet - independent of MemoChain), and a mojibake separator in the Tool savings row is fixed.
+- Digest: hidden-window "finished" toasts no longer fire for intermediary runs - a busy transition retracts that project's queued done/error toasts (an agent that immediately continues - approval round, steering, retry - started a new run), the settle fuse is 12s so staggered finishes coalesce, and approvals keep their 0ms latency.
+- Local Reflex: the *(local)* provenance label renders inline with the last summary line instead of two rows below it.
+
+---
+
 ## [3.6.4]
 
 - Workspaces: fixed the "agent deploys in home directory" bug - starting a new conversation on a background Workspaces card (a project not yet switched into this boot) seeded `useWorkspaceCwd` with `launchCwd ?? home`, so `explorerRoot` resolved to the user's home directory and short-circuited the live handle, causing agents to report home as `workspace_root` and load the wrong project memory. `useWorkspaceCwd`, the project live handle (`getWorkspaceRoot` / `findCwd`), sandbox confinement root, activation watchdog, and session hydration all prefer the project's mounted root before falling back to home.
