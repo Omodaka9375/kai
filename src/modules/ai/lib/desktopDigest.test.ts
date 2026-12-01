@@ -27,7 +27,7 @@ vi.mock("@tauri-apps/plugin-notification", () => ({
   }),
 }));
 
-import { offerToDigest, drainDigest, resetDigestForTests } from "./desktopDigest";
+import { offerToDigest, drainDigest, resetDigestForTests, retractDigestSettled } from "./desktopDigest";
 
 beforeEach(() => {
   state.visible = true;
@@ -97,5 +97,37 @@ describe("desktopDigest", () => {
     await drainDigest();
     expect(state.toasts).toHaveLength(1);
     expect(state.toasts[0]!.body).toContain("needs your approval");
+  });
+
+  // ── Intermediary runs never ping (2026-12-01 rule 6) ───────────────────
+
+  it("a busy transition retracts the queued done toast for that project", async () => {
+    state.visible = false;
+    offerToDigest({ project: "a", kind: "done", detail: "" });
+    // The agent immediately continues (approval round / retry / steering):
+    retractDigestSettled("a");
+    await drainDigest();
+    expect(state.toasts).toHaveLength(0);
+  });
+
+  it("retraction keeps OTHER projects' queued items and approvals", async () => {
+    state.visible = false;
+    offerToDigest({ project: "a", kind: "done", detail: "" });
+    offerToDigest({ project: "b", kind: "done", detail: "" });
+    offerToDigest({ project: "a", kind: "approval", detail: "1 pending" });
+    retractDigestSettled("a"); // only a's DONE is pulled
+    await drainDigest();
+    expect(state.toasts).toHaveLength(1);
+    expect(state.toasts[0]!.body).toContain("b finished");
+    expect(state.toasts[0]!.body).toContain("a needs your approval");
+  });
+
+  it("a settled run that STAYS settled still toasts (retraction only pulls queued items)", async () => {
+    state.visible = false;
+    offerToDigest({ project: "a", kind: "done", detail: "" });
+    await drainDigest();
+    retractDigestSettled("a"); // nothing queued anymore - no-op
+    await drainDigest();
+    expect(state.toasts).toHaveLength(1);
   });
 });

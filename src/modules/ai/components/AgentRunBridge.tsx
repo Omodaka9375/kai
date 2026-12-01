@@ -30,7 +30,7 @@ import {
 } from "../lib/aiDiffExtract";
 import { hasLeakedToolCall } from "../lib/leakedToolCall";
 import { setProjectHasNews } from "../store/projectStatus";
-import { offerToDigest } from "../lib/desktopDigest";
+import { offerToDigest, retractDigestSettled } from "../lib/desktopDigest";
 import {
   predictAutoApproval,
   isAlwaysAllowedAuthorityTool,
@@ -599,6 +599,18 @@ function Bridge({
           kind: runStatus === "error" ? "error" : "done",
           detail: "",
         });
+      }
+      // BUSY-TRANSITION RETRACTION (2026-12-01, digest rule 6): the run just
+      // went busy AGAIN after settling — the settle offer above is queued
+      // behind the long fuse and is now a LIE (an approval round, steering
+      // delivery, auto-continue or retry started a new run). Pull the
+      // project's queued done/error toasts before they fire; the run that
+      // STAYS settled is the one that gets to say "finished".
+      if (
+        (runStatus === "thinking" || runStatus === "streaming") &&
+        (prevForDigest === "idle" || prevForDigest === "error")
+      ) {
+        retractDigestSettled(projectName);
       }
     }
     prevApprovalsPendingRef.current = manualApprovalsPending;

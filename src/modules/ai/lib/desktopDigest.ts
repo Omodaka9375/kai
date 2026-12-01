@@ -13,14 +13,22 @@
  *     classes that matter: APPROVAL needed, ERROR settled, run
  *     COMPLETELY finished (busy -> idle transition - a whole-run end,
  *     never a mid-run tool step).
- *  3. NO SPAM: events coalesce for DIGEST_MS into ONE multi-line toast
- *     (five projects finishing at once = "5 KAI updates", not five
+ *  3. NO SPAM: events coalesce behind the settle fuse into ONE multi-line
+ *     toast (five projects finishing at once = "5 KAI updates", not five
  *     toasts). Same (project, kind) pair collapses to one line. The
  *     pair re-arms after each drain so a LATER second run is a new item.
- *  4. Re-show during the coalescing window drops the queue - the UI
+ *  4. Re-show during the fuse window drops the queue - the UI
  *     surfaces everything the moment the window comes back.
  *  5. Approvals drain immediately (latency matters there); done/error
- *     wait out the coalescing window.
+ *     wait out the settle fuse.
+ *  6. INTERMEDIARY RUNS NEVER PING (2026-12-01): a "finished" toast is
+ *     only for a run that STAYED settled. The settle fuse is long
+ *     (SETTLE_FUSE_MS) and a busy transition RETRACTS that project's
+ *     queued done/error items — an agent that immediately continues
+ *     (approval round, steering queue, auto-continue, retry) started a
+ *     new run, and the earlier settle would have read "job finished"
+ *     for what was only a step. Approvals are never retracted — they
+ *     need attention regardless of what the agent does next.
  *
  * The queue is module-scoped and ephemeral BY DESIGN: durable surfaces
  * (rail dots, session history, Telegram pings) persist everything; the
@@ -36,8 +44,14 @@ export type DigestItem = {
   detail: string;
 };
 
-/** Coalescing window for done/error items (ms). */
-const DIGEST_MS = 2_000;
+/**
+ * Settle fuse for done/error items (ms). LONG on purpose (2026-12-01): the
+ * 2s window let staggered back-to-back runs toast one-per-run, and a run
+ * that settles only to immediately continue (the common auto-approve /
+ * steering / retry loop) still pinged "finished" per step. 12s covers a
+ * step boundary; the busy retraction below covers the rest.
+ */
+const SETTLE_FUSE_MS = 12_000;
 /** Hard cap - a pathological loop must not balloon the queue. */
 const DIGEST_CAP = 50;
 
@@ -124,18 +138,39 @@ function formatLine(it: DigestItem, count?: number): string {
   return `${it.project} ${label}${suffix}${it.detail ? ` - ${it.detail}` : ""}`;
 }
 
-/** Offer an event into the digest. The ONLY entry point. */
+/** Offer an event into the digest. The ONLY enqueue path. */
 export function offerToDigest(item: DigestItem): void {
   queue.push(item);
   if (queue.length > DIGEST_CAP) queue.splice(0, queue.length - DIGEST_CAP);
-  // Approvals: latency matters - drain on the next macrotask (0ms) instead
-  // of waiting out the coalescing window. Same drain, shorter fuse.
-  const delay = item.kind === "approval" ? 0 : DIGEST_MS;
-  if (timer) return;
+  // Fuse (re)computed over the WHOLE queue every offer: approvals keep
+  // their 0ms latency — a settle item already fusing must never delay an
+  // approval that lands behind it (the old first-item-wins timer did).
+  // Settle items (done/error) ride the long fuse so a busy retraction can
+  // still cancel them (rule 6).
+  const delay = queue.some((q) => q.kind === "approval") ? 0 : SETTLE_FUSE_MS;
+  if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
     timer = null;
     void drainDigest();
   }, delay);
+}
+
+/**
+ * Busy-transition retraction (2026-12-01 rule 6): the agent started ANOTHER
+ * run before the settle fuse fired — the queued "finished"/"error" toast
+ * for that project would be a lie (the task continues). Drop the project's
+ * queued settle items; approvals stay queued (they need attention whenever
+ * they surfaced). Empties the timer when nothing is left.
+ */
+export function retractDigestSettled(project: string): void {
+  if (queue.length === 0) return;
+  queue = queue.filter(
+    (q) => !(q.project === project && (q.kind === "done" || q.kind === "error")),
+  );
+  if (queue.length === 0 && timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
 }
 
 /** Test seam: reset module state. */
