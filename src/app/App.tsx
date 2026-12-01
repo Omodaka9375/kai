@@ -685,10 +685,21 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   // buffers show a conflict banner. That covers ai-diff approvals AND
   // auto-approved writes, which the old per-approval effect missed.
 
+  // ROOT SEEDING (2026-12-01 real root cause of the C:/Users/<user> bug):
+  // Pass `runtime?.root || launchCwd || home` into useWorkspaceCwd instead of
+  // `launchCwd ?? home`. For a background project mounted by AppShell that has
+  // never been activated this boot (e.g. a Workspaces grid card), `launchCwd`
+  // is null and `explicitRoot` is undefined until activation. Passing
+  // `launchCwd ?? home` made `useWorkspaceCwd` resolve `explorerRoot` to a
+  // NON-NULL `home` (`C:/Users/...`) as soon as `homeDir()` resolved - which
+  // short-circuited EVERY downstream `explorerRoot ?? ... ?? projectRuntime.root`
+  // chain so `projectRuntime.root` was dead code. Giving `useWorkspaceCwd`
+  // `runtime?.root` first means `explorerRoot` IS the project's own mounted
+  // root from frame 1, even before activation.
   const { explorerRoot, inheritedCwdForNewTab, _setRoot } = useWorkspaceCwd(
     activeTab,
     tabs,
-    launchCwd ?? home,
+    runtime?.root || launchCwd || home,
   ) as ReturnType<typeof useWorkspaceCwd> & { _setRoot: (cwd: string) => void };
   const setRootRef = useRef(_setRoot);
   setRootRef.current = _setRoot;

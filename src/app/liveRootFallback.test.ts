@@ -29,6 +29,21 @@ import { describe, expect, it } from "vitest";
 const appSrc = readFileSync(new URL("../app/App.tsx", import.meta.url), "utf8");
 
 describe("project live handle never claims home as workspace root (2026-12-01 cwd bug)", () => {
+  // Also check that useWorkspaceCwd itself is seeded with runtime?.root first
+  // (2026-12-01 root cause): before this fix, useWorkspaceCwd received
+  // `launchCwd ?? home`, so for a never-activated background workspace
+  // `explorerRoot` resolved to NON-NULL `home` (`C:/Users/...`) and
+  // short-circuited every `explorerRoot ?? launchCwd ?? projectRuntime.root`
+  // chain below it (projectRuntime.root was unreachable dead code).
+  it("useWorkspaceCwd is seeded with runtime?.root before launchCwd and home", () => {
+    expect(appSrc).toMatch(
+      /useWorkspaceCwd\(\s*activeTab,\s*tabs,\s*runtime\?\.root \|\| launchCwd \|\| home,?\s*\)/,
+    );
+    expect(appSrc).not.toMatch(
+      /useWorkspaceCwd\(\s*activeTab,\s*tabs,\s*launchCwd \?\? home,?\s*\)/,
+    );
+  });
+
   it("getWorkspaceRoot falls back to the project's OWN root before home", () => {
     const re =
       /getWorkspaceRoot: \(\) => explorerRoot \?\? launchCwd \?\? projectRuntime\.root \?\? home \?\? null/;
@@ -81,11 +96,25 @@ describe("activation-gate fallbacks prefer the project root over home (pass 2)",
   });
 });
 
-describe("env switch keeps the project's own root (AppShell changeEnvironment)", () => {
-  const shellSrc = readFileSync(new URL("../app/AppShell.tsx", import.meta.url), "utf8");
-
-  it("source.root wins over home when re-creating the runtime", () => {
-    expect(shellSrc).toMatch(/createProjectRuntime\(source\.root \|\| home \|\| "", env\)/);
-    expect(shellSrc).not.toMatch(/createProjectRuntime\(home \?\? source\.root, env\)/);
+describe("useWorkspaceCwd behavior - never returns home when mounted project root is provided", () => {
+  it("returns the mounted project root when explicitRoot is undefined and no terminals exist", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const React = await import("react");
+    const { useWorkspaceCwd } = await import("@/modules/tabs/lib/useWorkspaceCwd");
+    let observedRoot: string | null = null;
+    function Probe({ root }: { root: string | null }) {
+      const { explorerRoot } = useWorkspaceCwd(undefined, [], root);
+      observedRoot = explorerRoot;
+      return null;
+    }
+    // Simulates an unactivated background Workspaces card (AIWISH) after
+    // homeDir() has resolved: runtime.root wins over home.
+    const runtimeRoot = "D:/Code/2026/AIWISH";
+    const launchCwd: string | null = null;
+    const home = "C:/Users/Valsinarb";
+    renderToStaticMarkup(
+      React.createElement(Probe, { root: runtimeRoot || launchCwd || home }),
+    );
+    expect(observedRoot).toBe("D:/Code/2026/AIWISH");
   });
 });

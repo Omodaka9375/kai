@@ -242,10 +242,11 @@ export default function App() {
   const changeEnvironment = useCallback((id: string, env: WorkspaceEnv, home: string | null) => {
     const source = projectsRef.current.find((project) => project.id === id);
     if (!source) return;
-    // 2026-12-01 cwd-bug hardening: source.root (the project's OWN mounted
-    // root) wins over home. The old order re-rooted the whole workspace at
-    // home on a local <-> WSL env switch while the cwd was unresolved.
-    const next = createProjectRuntime(source.root || home || "", env);
+    // Env switch (local <-> WSL): the target env's home is passed explicitly
+    // because a Windows path (D:/Code/...) is not valid in WSL and a Linux
+    // path (/home/...) is not valid in local Windows. Fall back to source.root
+    // only when no target home was resolved.
+    const next = createProjectRuntime(home ?? source.root, env);
     const existing = projectsRef.current.find((project) => project.id === next.id && project.id !== id);
     if (existing) {
       // The target workspace is already open: switch to it instead of
