@@ -4,6 +4,12 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [3.6.6]
+
+- Shadow/swarm merge: fixed the Linux empty-copy-plan bug - the `user_changed` comparison compared the real tree against the COPY-stamped inventory, but Linux `fs::copy` gives the destination a fresh mtime, so every agent-changed file classified as a conflict and the merge copy plan came back empty (CI red on 3.6.5, Linux only - Windows preserves mtimes on copy). The inventory now carries both baselines: the source mtime for `user_changed`, the copy stamp for `agent_changed`; old metas without the source field fall back conservatively.
+
+---
+
 ## [3.6.5]
 
 - MemoChain: cloud + local folding fixed - the 80k cap is restored for cloud models (a 1M model was folding at 800k), the summary block stays pinned in passthrough, intra-turn tool loops fold, the system prompt is excluded from the hot-window count, and Step 0 / cheap-model ledger attribution are fixed.
