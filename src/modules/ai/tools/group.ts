@@ -17,6 +17,7 @@ import {
   participantActivity,
   sendFromCoordinator,
   stopGroupParticipants,
+  swarmInstanceKey,
 } from "../store/groupChatStore";
 import { getProjectAgentStatus } from "../store/projectStatus";
 import { useAgentsStore } from "../store/agentsStore";
@@ -319,6 +320,10 @@ function buildSwarmReviewTools(
   participantNames: string,
 ) {
   const swarmRoot = group.swarm!.root;
+  // KEY PARITY (2026-12-01 review): the member run creates its copy keyed
+  // `swarmInstanceKey(groupId, participantId)` — the tools MUST derive the
+  // exact same key or diff/apply/discard hit a nonexistent copy.
+  const keyOf = (member: string) => swarmInstanceKey(group.id, member);
   return {
   swarm_member_diff: tool({
     description:
@@ -334,7 +339,7 @@ function buildSwarmReviewTools(
       try {
         const report = await n.shadowInstanceMerge(
           swarmRoot,
-          member,
+          keyOf(member),
           true,
         );
         return {
@@ -360,7 +365,7 @@ function buildSwarmReviewTools(
   }),
   swarm_member_apply: tool({
     description:
-      `SWARM: apply one isolated swarm member's changes from its private copy into the REAL project. The user approves first. Clobber-safe: files the real project changed since the copy was made are reported as conflicts and left untouched. The member's copy is consumed on success. After applying, review the result and COMMIT yourself (members never commit). Available members: ${participantNames}.`,
+      `SWARM: apply one isolated swarm member's changes from its private copy into the REAL project. The user approves first. Refused while the member is still running (stop it first — its copy may be mid-write). Clobber-safe: files the real project changed since the copy was made are reported as conflicts and left untouched. The member's copy is consumed on success. After applying, review the result and COMMIT yourself (members never commit). Available members: ${participantNames}.`,
     inputSchema: z.object({
       member: z
         .string()
@@ -368,11 +373,25 @@ function buildSwarmReviewTools(
     }),
     needsApproval: true,
     execute: async ({ member }) => {
+      // BUSY GUARD (2026-12-01 review): merging while the member is mid-run
+      // walks a tree it is actively writing (torn reads) and deletes the
+      // copy dir out from under the run. Refuse; the lead stops the member
+      // first.
+      const live = getGroup(group.id);
+      const target = live?.participants.find((p) => p.projectId === member);
+      if (target && participantActivity(target.sessionId, group.id) !== "idle") {
+        return {
+          ok: false,
+          member,
+          applied: [],
+          note: `${target.name} is still running — stop it first (stop_participants or the panel), then apply. Applying mid-run can copy half-finished state.`,
+        };
+      }
       const { native: n } = await import("../lib/native");
       try {
         const report = await n.shadowInstanceMerge(
           swarmRoot,
-          member,
+          keyOf(member),
           false,
         );
         return {
@@ -399,7 +418,7 @@ function buildSwarmReviewTools(
   }),
   swarm_member_discard: tool({
     description:
-      `SWARM: throw away one isolated swarm member's changes (delete its private copy; the real project is untouched). The user approves first. Use when a member's work is rejected in review. Available members: ${participantNames}.`,
+      `SWARM: throw away one isolated swarm member's changes (delete its private copy; the real project is untouched). The user approves first. Refused while the member is still running. Use when a member's work is rejected in review. Available members: ${participantNames}.`,
     inputSchema: z.object({
       member: z
         .string()
@@ -407,9 +426,18 @@ function buildSwarmReviewTools(
     }),
     needsApproval: true,
     execute: async ({ member }) => {
+      const live = getGroup(group.id);
+      const target = live?.participants.find((p) => p.projectId === member);
+      if (target && participantActivity(target.sessionId, group.id) !== "idle") {
+        return {
+          ok: false,
+          member,
+          note: `${target.name} is still running — stop it first, then discard.`,
+        };
+      }
       const { native: n } = await import("../lib/native");
       try {
-        await n.shadowInstanceDiscard(swarmRoot, member);
+        await n.shadowInstanceDiscard(swarmRoot, keyOf(member));
         return {
           ok: true,
           member,

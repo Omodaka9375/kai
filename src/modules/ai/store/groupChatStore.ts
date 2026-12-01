@@ -1383,13 +1383,10 @@ async function runPersonaReply(
     let shadowRoot: string | null = null;
     if (swarm) {
       try {
-        const existing = await native.shadowInstanceStatus(
-          swarm.root,
-          p.sessionId,
-        );
+        const key = swarmInstanceKey(g.id, p.projectId);
+        const existing = await native.shadowInstanceStatus(swarm.root, key);
         const info =
-          existing ??
-          (await native.shadowInstanceCreate(swarm.root, p.sessionId));
+          existing ?? (await native.shadowInstanceCreate(swarm.root, key));
         shadowRoot = info.shadowRoot;
       } catch {
         shadowRoot = null;
@@ -2386,6 +2383,13 @@ export async function deleteGroupChat(groupId: string): Promise<void> {
       sweepIfOrphanedPersona(personaBaseAgentId(p.projectId));
     }
   }
+  // SWARM: deleting the group deletes every member's isolated copy (the
+  // group transcript was the only place their work could still be applied
+  // from; without the group the copies are dead weight on disk).
+  discardSwarmCopies(
+    g,
+    g.participants.map((p) => p.projectId),
+  );
   if (g.coordinator.kind === "agent") {
     teardownSessionMachinery(g.coordinator.sessionId);
     sessionGroups.delete(g.coordinator.sessionId);
@@ -2533,12 +2537,12 @@ export function coordinatorPreamble(g: GroupChat): string {
     others.map((s) => `  - ${s}`).join("\n"),
     ...(g.swarm
       ? [
-          `This is a SWARM chat: the persona members share ONE workspace (${g.swarm.root}) with the host project. Coordination rules that keep them from overriding each other's code:`,
-          `- PARTITION BY FILE OWNERSHIP, not by topic: give each member an explicit, non-overlapping list of files/folders it may touch. Two members never get the same file. If a task cannot be partitioned that way, do not split it - give it to ONE member serially.`,
-          `- Parallelize research, serialize writes: members may all read/explore at once, but a file is owned by exactly one member's task while work is outstanding.`,
-          `- Members do NOT commit. You are the ONLY one who runs git commit (the shared working tree has one index - concurrent member commits would collide). Collect their reports, review the diff yourself, then commit.`,
-          `- Have members report the files they touched in every reply, so you can re-partition quickly when new tasks overlap past ownership.`,
-          `- When all members report done, review the combined diff, run the project's checks yourself, and commit once with a summary.`,
+          `This is a SWARM chat: each persona member works in its OWN ISOLATED COPY of the host project (${g.swarm.root}) - they cannot see or overwrite each other's work, and the real project stays untouched until YOU apply their changes. Workflow:`,
+          `- Delegate freely and in parallel: tasks may overlap files - isolation makes that safe. (Exception: if a member fell back to the SHARED tree - it says so in its reply - then partition by file ownership with that member.)`,
+          `- Members report the files they changed in every reply. Collect the reports.`,
+          `- Review + apply one member at a time: swarm_member_diff(member) shows what its copy changed (read-only), swarm_member_apply(member) copies it into the REAL project (user-approved; refused while the member still runs - stop it first), swarm_member_discard(member) throws its work away.`,
+          `- Apply is clobber-safe: files the real project changed since the member's copy was made come back as CONFLICTS and are left untouched - resolve them manually. Apply members in a sensible order and diff again after each apply.`,
+          `- Members never commit. After applying the members' work, review the real project, run the project's checks yourself, and commit once with a summary.`,
         ]
       : []),
     `Rules:`,
@@ -3069,11 +3073,11 @@ export async function addParticipants(
  * persona agent ids to instance counts: `[["builtin:coder", 3],
  * ["builtin:reviewer", 1]]` joins Coder 1, Coder 2, Coder 3 + one Reviewer.
  *
- * Trust boundary: BOTH callers (panel createSwarmChat via a card, the
- * create_group tool's approval-gated execute) represent a HUMAN grant — the
- * card names exactly which personas get the workspace. A plain project
- * cannot be a swarm member (the host is the workspace); unknown persona ids
- * are skipped.
+ * Trust boundary: the ONLY production caller is create_group's
+ * approval-gated execute (2026-12-01 review: the "panel" path never shipped)
+ * — the approval card IS the human grant, naming exactly which personas get
+ * the workspace. A plain project cannot be a swarm member (the host is the
+ * workspace); unknown persona ids are skipped.
  */
 export async function createSwarmChat(
   host: { projectId: string; sessionId: string; root: string; name: string },
@@ -3137,6 +3141,39 @@ export async function createSwarmChat(
   await persist();
   notify();
   return getGroup(group.id) ?? group;
+}
+
+// ── Swarm instance shadow keys ─────────────────────────────────────────────
+/** The shadow-copy key for a swarm member (2026-12-01 review: GROUP-SCOPED).
+ * Keys include the GROUP id so a leftover copy from an ended swarm can never
+ * be silently adopted by a new swarm's member with the same synthetic id —
+ * `shadowInstanceStatus` in runPersonaReply reuses `existing` copies, and a
+ * group-less key made that reuse cross-swarm. Both call sites (member run,
+ * lead tools) MUST build the key through this helper. */
+export function swarmInstanceKey(
+  groupId: string,
+  participantId: string,
+): string {
+  return `${groupId}::${participantId}`;
+}
+
+/** Best-effort discard of a swarm member's keyed shadow copy (2026-12-01
+ *  review: lifecycle cleanup). Called on member removal and group delete so
+ *  never-applied copies (up to 2 GiB each) don't leak under ~/.kai/shadow/.
+ *  Keys are GROUP-SCOPED (swarmInstanceKey), so a discarded copy can never
+ *  be adopted by a later swarm. Fire-and-forget: lifecycle paths must not
+ *  fail on a sweep hiccup. */
+function discardSwarmCopies(
+  g: GroupChat,
+  participantIds: string[],
+): void {
+  if (!g.swarm) return;
+  for (const pid of participantIds) {
+    if (!isPersonaParticipantId(pid)) continue;
+    void native
+      .shadowInstanceDiscard(g.swarm.root, swarmInstanceKey(g.id, pid))
+      .catch(() => undefined);
+  }
 }
 
 /** True when the given persona agent id is a member of ANY group (live or
@@ -3303,6 +3340,9 @@ export async function removeParticipant(
   if (isPersonaParticipantId(projectId)) {
     sweepIfOrphanedPersona(personaBaseAgentId(projectId));
   }
+  // SWARM: a removed member's isolated copy goes with it (its work leaves
+  // the group un-applied; the lead can no longer diff/apply it anyway).
+  discardSwarmCopies(g, [projectId]);
   if (g.coordinator.kind === "agent" && g.coordinator.projectId === projectId) {
     g.coordinator = { kind: "user" };
   }

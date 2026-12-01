@@ -1005,9 +1005,15 @@ function GroupApprovals({ group }: { group: GroupChat }) {
           }
           proxy={{
             requester: a.requester,
+            // SWARM (2026-12-01 review): a swarm persona's writes land in
+            // its ISOLATED COPY of the host project (applied to the real
+            // repo only by the lead, user-approved) — "no project" would
+            // understate the grant on the card.
             context:
               a.source === "group-persona"
-                ? "persona \u00B7 no project"
+                ? group.swarm
+                  ? `persona \u00B7 swarm copy of ${group.swarm.root}`
+                  : "persona \u00B7 no project"
                 : undefined,
           }}
         />

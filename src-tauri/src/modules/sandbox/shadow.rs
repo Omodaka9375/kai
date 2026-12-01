@@ -245,10 +245,14 @@ pub struct MergePlan {
 /// Decide what a merge would do, given the create-time inventory, the
 /// current shadow tree, and the current real tree. Pure and testable.
 ///
-///   new          : in shadow, not in inventory
+///   new          : in shadow, not in inventory, NOT in the real tree
 ///   modified     : in shadow + inventory, differs from inventory, real
 ///                  tree matches inventory (nobody else touched it)
-///   conflict     : differs in BOTH shadow and real tree since create
+///   conflict     : differs in BOTH shadow and real tree since create —
+///                  INCLUDING "new in shadow, but the real tree ALSO has the
+///                  path now" (created in both since the copy was made:
+///                  another writer — lead apply, another member, the user —
+///                  owns the real file; never clobber it)
 ///   deleted      : in inventory, missing in shadow (agent removed it)
 fn compute_merge_plan(
     inventory: &HashMap<String, FileStamp>,
@@ -258,7 +262,18 @@ fn compute_merge_plan(
     let mut plan = MergePlan::default();
     for (rel, s) in shadow {
         match inventory.get(rel) {
-            None => plan.copied.push(rel.clone()),
+            // New in the copy. SWARM-SAFE (2026-12-01 review): if the REAL
+            // tree gained this path after the copy was made (another member's
+            // applied work, the lead's own edit), the copy's version is a
+            // stale clobber-waiting-to-happen — report as a conflict instead
+                       // of silently overwriting the newer real file.
+            None => {
+                if real.contains_key(rel) {
+                    plan.conflicts.push(rel.clone());
+                } else {
+                    plan.copied.push(rel.clone());
+                }
+            }
             Some(inv) => {
                 let agent_changed = s.size != inv.size || s.mtime_ms != inv.mtime_ms;
                 if !agent_changed {
@@ -421,8 +436,13 @@ fn create_inner(root: &Path, dir: &Path) -> Result<ShadowInfo, String> {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
         }
-        std::fs::copy(src, dst).map_err(|e| format!("copy {}: {e}", src.display()))?;
-        inventory.insert(rel, stamp(src));
+        std::fs::copy(src, &dst).map_err(|e| format!("copy {}: {e}", src.display()))?;
+        // PORTABILITY (2026-12-01 review): stamp the COPY, not the source.
+        // Merge compares the copy against this inventory; on Linux fs::copy
+        // gives the destination a FRESH mtime, so a source-stamped inventory
+        // marked every file "agent-changed" and apply rewrote the whole tree.
+        // The copy's own stamps are the exact post-copy baseline.
+        inventory.insert(rel, stamp(&dst));
     }
 
     // ── 3. .git copied as-is (walker skips it above) so agent git ops are
@@ -639,6 +659,22 @@ mod tests {
         assert_eq!(plan.copied, vec!["x.txt".to_string()]);
         assert!(plan.conflicts.is_empty());
         assert!(plan.deleted_in_shadow.is_empty());
+    }
+
+    /// SWARM-SAFE "new in shadow" (2026-12-01 review): a path the copy has
+    /// that the REAL tree also gained since create must be a CONFLICT, not a
+    /// silent clobber — the multi-writer swarm flow makes this reachable
+    /// (member A applied first, stale member B's same-name file after).
+    #[test]
+    fn plan_new_in_shadow_but_real_also_has_it_is_conflict() {
+        let empty = HashMap::new();
+        let shadow = inv(&[("new.txt", 5, 50), ("only-in-copy.txt", 5, 50)]);
+        // The real tree gained "new.txt" after the copy was made.
+        let real = inv(&[("new.txt", 9, 900)]);
+        let plan = compute_merge_plan(&empty, &shadow, &real);
+        assert!(plan.copied.contains(&"only-in-copy.txt".to_string()));
+        assert!(plan.conflicts.contains(&"new.txt".to_string()));
+        assert!(!plan.copied.contains(&"new.txt".to_string()));
     }
 
     #[test]

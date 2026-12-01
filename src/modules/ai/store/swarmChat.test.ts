@@ -198,27 +198,56 @@ describe("source pins — swarm trust boundary", () => {
     expect(src).toContain("SHARED-WORKSPACE RULES (no isolation available)");
     expect(src).toContain("Stay inside the files your task names");
     expect(src).toContain("Never edit a file another member is working on");
-    // The isolated copy is created lazily per instance, fail-open.
-    expect(src).toContain("native.shadowInstanceCreate(swarm.root, p.sessionId)");
+    // The isolated copy is created lazily per instance, fail-open, and the
+    // key is GROUP-SCOPED (2026-12-01 review: a group-less key let a new
+    // swarm silently adopt a dead swarm's copy).
+    expect(src).toContain("swarmInstanceKey(g.id, p.projectId)");
+    expect(src).toContain("native.shadowInstanceCreate(swarm.root, key)");
   });
 
-  it("coordinator preamble teaches file-ownership partitioning + lead-only commits for swarms", async () => {
+  it("coordinator preamble teaches the ISOLATED workflow: parallel tasks, per-member diff/apply, lead commits", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(
       new URL("./groupChatStore.ts", import.meta.url),
       "utf8",
     );
-    // The lead-side rules ride ONLY the swarm branch of the preamble.
-    expect(src).toContain("PARTITION BY FILE OWNERSHIP, not by topic");
-    expect(src).toContain("Members do NOT commit.");
-    expect(src).toContain("Parallelize research, serialize writes");
-    // And they are inside the g.swarm conditional of coordinatorPreamble.
+    // The lead-side rules ride ONLY the swarm branch of the preamble and
+    // match the isolation model (2026-12-01 review: the old text still
+    // taught shared-tree partitioning).
+    expect(src).toContain("OWN ISOLATED COPY of the host project");
+    expect(src).toContain("swarm_member_diff(member)");
+    expect(src).toContain("swarm_member_apply(member)");
+    expect(src).toContain("swarm_member_discard(member)");
+    expect(src).toContain("Members never commit.");
+    // The stale shared-tree partitioning text is gone from the preamble.
+    expect(src).not.toContain("PARTITION BY FILE OWNERSHIP, not by topic");
+    // And the swarm branch sits inside coordinatorPreamble.
     const i = src.indexOf("...(g.swarm");
-    const j = src.indexOf("PARTITION BY FILE OWNERSHIP");
+    const j = src.indexOf("OWN ISOLATED COPY of the host project");
     const k = src.indexOf("function coordinatorPreamble");
     const end = src.indexOf("].join(\"\\n\");", k);
     expect(i).toBeGreaterThan(k);
     expect(j).toBeGreaterThan(i);
     expect(j).toBeLessThan(end);
+  });
+
+  it("swarm copies are group-scoped and lifecycle-cleaned (2026-12-01 review)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(
+      new URL("./groupChatStore.ts", import.meta.url),
+      "utf8",
+    );
+    // Group-scoped key helper exists and the removal/delete paths use it.
+    expect(src).toContain("export function swarmInstanceKey");
+    expect(src).toContain("discardSwarmCopies(g, [projectId])");
+    expect(src).toContain("g.participants.map((p) => p.projectId)");
+    // The lead tools derive the same key (parity with the member run).
+    const tools = readFileSync(
+      new URL("../../ai/tools/group.ts", import.meta.url),
+      "utf8",
+    );
+    expect(tools).toContain("const keyOf = (member: string) => swarmInstanceKey(group.id, member)");
+    // Busy guard: apply/discard refuse while the member runs.
+    expect(tools).toContain("is still running — stop it first");
   });
 });
