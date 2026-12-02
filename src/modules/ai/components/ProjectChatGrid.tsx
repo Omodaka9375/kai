@@ -1300,8 +1300,8 @@ const CardContextRing = memo(function CardContextRing({
           </label>
           <span className="text-[10px] text-muted-foreground">
             {proxyManaged
-              ? "Durable-memory session (MemoChain): folds overflow into capsule; /compact off."
-              : "Auto-compacts above 40% of conversation budget."}
+              ? "Durable-memory session (MemoChain)"
+              : "Auto-compacts above 40% of conversation."}
           </span>
         </ContextContentFooter>
       </ContextContent>
