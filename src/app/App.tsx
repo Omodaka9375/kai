@@ -2046,7 +2046,22 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
                   if (isActiveRef.current) writeWorkspaceLeft(size.inPixels);
                 }}
               >
-                <div className="flex h-full min-h-0 flex-col border-r border-border/60 bg-card">
+                <div
+                  className={cn(
+                    "flex h-full min-h-0 flex-col border-r border-border/60 bg-card",
+                    // WORKSPACES OCCLUSION (2026-12-03 report: "in Workspaces
+                    // mode I can see the last project's sidebar open behind"):
+                    // the grid covers the whole post-header area but the
+                    // ACTIVE project keeps rendering underneath - its file
+                    // tree bled through the 8px outer margins, card gaps and
+                    // bg-background/95 card bodies, exactly like the
+                    // terminal leak fixed 2026-11-22 in TerminalStack
+                    // (occludedByOverlay). Flip the sidebar content to
+                    // visibility:hidden while the grid is up; same commit as
+                    // the grid open/close so there is no flash on the fade.
+                    chatGridOpen && "invisible",
+                  )}
+                >
                   <div className="min-h-0 flex-1">
                     {sidebarView === "explorer" ? (
                       <FileExplorer
