@@ -261,6 +261,15 @@ export async function loadMessagesForRoot(root: string | null | undefined, id: s
   const scoped = new LazyStore(scopedPath(root, env), { defaults: {}, autoSave: 200 });
   const raw = await scoped.get<unknown>(messagesKey(id)).catch(() => null);
   if (!Array.isArray(raw)) return null;
+  // LEGACY BLOAT SLIM + LOAD CAP (2026-12-03 freeze): this cross-scope path
+  // served by hydrateSessions(root, runtime) in Workspaces multi-project mode
+  // previously returned the RAW blob. A session persisted before the media
+  // base64 strip (the 3000-tool-call video run) bloated its scoped store file
+  // to ~54 MB; hydrating that project parsed + rendered the whole thing on the
+  // main thread and froze KAI on every launch. loadMessages (same-scope path)
+  // already slimmed on load; this path must not differ. Keep the most recent
+  // messages only - matching the persist-side MAX_MESSAGES_JSON_BYTES trim.
+  slimLoadedMessages(raw, id);
   return raw as UIMessage[];
 }
 
@@ -306,11 +315,8 @@ export async function loadMessages(id: string): Promise<UIMessage[] | null> {
       if (msg.metadata?.createdAt != null) continue;
       msg.metadata = { ...(msg.metadata as object | undefined), legacyNoTs: true };
     }
-    // LEGACY BLOAT SLIM (2026-12-03): sessions persisted before the media
-    // base64 strip can carry tens of MB of video bytes. Slim them at load so
-    // the webview renders light and the NEXT persist writes the slim copy
-    // (the store file itself shrinks naturally as sessions are touched).
-    stripMediaBase64InPlace(raw);
+    // LEGACY BLOAT SLIM + LOAD CAP (2026-12-03 freeze): see slimLoadedMessages.
+    slimLoadedMessages(raw, id);
     return raw as UIMessage[];
   } catch (err) {
     console.error("[loadMessages] Failed to load — resetting:", id, err);
@@ -465,8 +471,29 @@ function stripMediaBase64InPlace(items: unknown[]): void {
   }
 }
 
+/** LOAD-SIDE SLIM + CAP (2026-12-03 Workspaces freeze): shared by
+ *  loadMessages and loadMessagesForRoot. Sessions persisted before the media
+ *  base64 strip can carry tens of MB (the 3000-tool-call video run bloated a
+ *  scoped store file to ~54 MB); hydrating them froze the webview on every
+ *  launch. Strip the dead media weight in place, elide bulky tool inputs,
+ *  and cap the loaded message count (persist-side MAX_MESSAGES_JSON_BYTES
+ *  keeps ~the newest turns; the load cap mirrors that so a legacy blob can
+ *  never hydrate wholesale even after stripping). */
+const MAX_LOADED_MESSAGES = 800;
+function slimLoadedMessages(raw: unknown[], id: string): void {
+  stripMediaBase64InPlace(raw);
+  elideScreenCaptureOutputsInPlace(raw);
+  elideBulkyToolInputsInPlace(raw);
+  if (raw.length > MAX_LOADED_MESSAGES) {
+    console.warn(
+      `[loadMessages] ${id}: capping ${raw.length} legacy messages to newest ${MAX_LOADED_MESSAGES}`,
+    );
+    raw.splice(0, raw.length - MAX_LOADED_MESSAGES);
+  }
+}
+
 /** look_at_screen's OUTPUT carries a screenshot dataUrl for the transcript
- *  thumbnail — same dead weight on disk (a 4K JPEG is ~300KB of base64).
+ *  thumbnail - same dead weight on disk (a 4K JPEG is ~300KB of base64).
  *  Persisted sessions drop the payload and keep a marker; the thumbnail is
  *  live-session-only, exactly like inline user images. */
 function elideScreenCaptureOutputsInPlace(items: unknown[]): void {

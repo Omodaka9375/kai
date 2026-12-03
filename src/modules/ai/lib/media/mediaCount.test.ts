@@ -64,7 +64,7 @@ describe("multi-media rendering", () => {
   });
 
   it("does not render a broken entry as a blank frame", () => {
-    expect(mediaSrc).toMatch(/return all\.filter\(\(e\) => entrySrc\(e\) !== ""\)/);
+    expect(mediaSrc).toMatch(/return all\.filter\(\(e\) => entrySrc\(e\) !== "" \|\| \(e\.base64Removed && e\.savedPath\)\)/);
   });
 
   it("saving targets the clicked image, not always the first", () => {
