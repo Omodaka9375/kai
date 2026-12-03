@@ -110,8 +110,38 @@ fn scrub_entry(mut e: ArchiveEntry) -> ArchiveEntry {
 /// Append newly-seen or updated transcript entries for one session.
 /// Fire-and-forget safe: never truncates prior archived history even when the
 /// caller's hot UI store trimmed older turns past 512 KB.
+///
+/// Async (2026-12-03 freeze): this opens + parses the WHOLE archive file to
+/// dedupe (load_latest_map). As a SYNC command it ran on the MAIN thread -
+/// with a multi-MB archive, every ~300ms streaming persist froze the entire
+/// app (Workspaces "stops responding" reports). Async commands run on the
+/// runtime worker pool; the JS invoke() side is identical.
 #[tauri::command]
-pub fn session_archive_append(session_id: String, entries_json: String) -> Result<usize, String> {
+pub async fn session_archive_append(
+    session_id: String,
+    entries_json: String,
+) -> Result<usize, String> {
+    // Async command body: run the sync core on the runtime worker pool via
+    // spawn_blocking? Not needed - Tauri async commands already run OFF the
+    // main thread; the body below is plain sync IO executed in the async
+    // context, which is exactly the "don't block the main thread" guarantee.
+    session_archive_append_core(session_id, entries_json)
+}
+
+/// Blocking twin for the unit tests (the command itself is async).
+#[cfg(test)]
+fn session_archive_append_blocking(
+    session_id: String,
+    entries_json: String,
+) -> Result<usize, String> {
+    session_archive_append_core(session_id, entries_json)
+}
+
+/// The actual append logic (sync core shared by the async command + tests).
+fn session_archive_append_core(
+    session_id: String,
+    entries_json: String,
+) -> Result<usize, String> {
     let file_name = safe_session_file(&session_id)?;
     let incoming: Vec<ArchiveEntry> =
         serde_json::from_str(&entries_json).map_err(|e| format!("decode archive entries: {e}"))?;
@@ -181,8 +211,21 @@ pub fn session_archive_append(session_id: String, entries_json: String) -> Resul
 
 /// Read all archived turns for a session in chronological order (latest
 /// version per message id). Returns an empty vec if no archive exists yet.
+/// Async: same main-thread rationale as session_archive_append.
 #[tauri::command]
-pub fn session_archive_read(session_id: String) -> Result<Vec<ArchiveEntry>, String> {
+pub async fn session_archive_read(
+    session_id: String,
+) -> Result<Vec<ArchiveEntry>, String> {
+    let file_name = safe_session_file(&session_id)?;
+    let dir = archive_dir()?;
+    let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
+    let path = dir.join(&file_name).with_extension("jsonl");
+    Ok(load_latest_map(&path))
+}
+
+/// Blocking twin of session_archive_read for the unit tests.
+#[cfg(test)]
+fn session_archive_read_blocking(session_id: String) -> Result<Vec<ArchiveEntry>, String> {
     let file_name = safe_session_file(&session_id)?;
     let dir = archive_dir()?;
     let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
@@ -243,7 +286,7 @@ mod tests {
                 fingerprint: "fp2a".into(),
             },
         ];
-        let written1 = session_archive_append(
+        let written1 = session_archive_append_blocking(
             "s-arch-1".into(),
             serde_json::to_string(&batch1).unwrap(),
         )
@@ -269,7 +312,7 @@ mod tests {
                 fingerprint: "fp3".into(),
             },
         ];
-        let written2 = session_archive_append(
+        let written2 = session_archive_append_blocking(
             "s-arch-1".into(),
             serde_json::to_string(&batch2).unwrap(),
         )
@@ -277,14 +320,14 @@ mod tests {
         assert_eq!(written2, 2);
 
         // Repeat identical flush is a no-op.
-        let written3 = session_archive_append(
+        let written3 = session_archive_append_blocking(
             "s-arch-1".into(),
             serde_json::to_string(&batch2).unwrap(),
         )
         .unwrap();
         assert_eq!(written3, 0);
 
-        let all = session_archive_read("s-arch-1".into()).unwrap();
+        let all = session_archive_read_blocking("s-arch-1".into()).unwrap();
         assert_eq!(all.len(), 3);
         assert_eq!(all[0].id, "m1");
         assert_eq!(all[0].text, "First turn from 200 messages ago");
@@ -293,7 +336,7 @@ mod tests {
         assert_eq!(all[2].id, "m3");
 
         session_archive_clear("s-arch-1".into());
-        assert!(session_archive_read("s-arch-1".into()).unwrap().is_empty());
+        assert!(session_archive_read_blocking("s-arch-1".into()).unwrap().is_empty());
 
         std::env::remove_var("KAI_TRANSCRIPT_ARCHIVE_DIR");
         let _ = std::fs::remove_dir_all(&dir);
@@ -305,7 +348,7 @@ mod tests {
         let dir = temp_dir("scrub");
         std::env::set_var("KAI_TRANSCRIPT_ARCHIVE_DIR", &dir);
 
-        assert!(session_archive_append("../../evil".into(), "[]".into()).is_err());
+        assert!(session_archive_append_blocking("../../evil".into(), "[]".into()).is_err());
 
         let batch = vec![ArchiveEntry {
             id: "m1".into(),
@@ -315,13 +358,13 @@ mod tests {
             timestamp: None,
             fingerprint: "fp1".into(),
         }];
-        session_archive_append(
+        session_archive_append_blocking(
             "s-arch-2".into(),
             serde_json::to_string(&batch).unwrap(),
         )
         .unwrap();
 
-        let all = session_archive_read("s-arch-2".into()).unwrap();
+        let all = session_archive_read_blocking("s-arch-2".into()).unwrap();
         assert_eq!(all.len(), 1);
         assert!(!all[0].text.contains("supersecretvalue123"));
 

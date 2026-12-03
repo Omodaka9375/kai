@@ -56,6 +56,20 @@ export function buildArchiveEntry(msg: UIMessage, index: number): ArchivedTurnEn
   const id = typeof msg.id === "string" && msg.id.trim() ? msg.id.trim() : `turn-${index}`;
   const role = typeof msg.role === "string" ? msg.role : "unknown";
 
+  // STREAMING-SKIP (2026-12-03 freeze): never archive a message that is
+  // still in flight. Persist flushes fire every ~300ms during a run, and the
+  // old code archived the partial message each flush - its fingerprint
+  // changed as parts streamed, so ONE growing assistant message was appended
+  // 100-200+ times (~33 MB of duplicates per archive). Skipping the whole
+  // message while any part is unresolved means the archive only ever sees
+  // settled turns; the finalized version lands on the first idle flush.
+  const earlyParts = Array.isArray(msg.parts) ? msg.parts : [];
+  for (const rawPart of earlyParts) {
+    if (!rawPart || typeof rawPart !== "object") continue;
+    const st = (rawPart as { state?: string }).state;
+    if (st === "input-streaming" || st === "approval-requested") return null;
+  }
+
   const meta = (msg as { metadata?: { createdAt?: unknown } }).metadata;
   let timestamp: string | null = null;
   if (typeof meta?.createdAt === "number" && Number.isFinite(meta.createdAt)) {
