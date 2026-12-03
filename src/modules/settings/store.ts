@@ -59,6 +59,10 @@ export type Preferences = {
    *  former per-model `memoChainModelIds` picker (auto-migrated on load: any
    *  non-empty legacy list seeds `memoChainEnabled: true`). */
   memoChainEnabled: boolean;
+  /** Global default for Code mode (2026-12-03): when true, new and
+   *  non-overridden sessions run the /code token diet (coding-core tools
+   *  + slim prompt). Individual sessions override with /code or /code off. */
+  codeModeEnabled: boolean;
   favoriteModelIds: string[];
   recentModelIds: string[];
   vimMode: boolean;
@@ -178,7 +182,7 @@ export type Preferences = {
   /** Workspaces grid layout SHAPE (2026-12-01): "auto" follows the open-
    *  project count tier (gridLayoutFor); any concrete shape pins the grid
    *  regardless of count (extra projects get no card, same as the cap).
-   *  "hero" = one 50%-width tall card + a 2x2 square of smaller cards. */
+   *  "hero" = one tall left card + a 2x2 right grid (extends to 2x3 for 6-7). */
   gridLayoutShape: GridLayoutShape;
 };
 
@@ -192,6 +196,7 @@ const KEY_RESTORE_WINDOW = "restoreWindowState";
 const KEY_OPENAI_COMPAT_BASE_URL = "openaiCompatibleBaseURL";
 const KEY_OPENAI_COMPAT_MODEL_ID = "openaiCompatibleModelId";
 const KEY_MEMOCHAIN_ENABLED = "memoChainEnabled";
+const KEY_CODE_MODE_ENABLED = "codeModeEnabled";
 const LEGACY_KEY_MEMOCHAIN_MODELS = "memoChainModelIds";
 const KEY_FAVORITE_MODELS = "favoriteModelIds";
 const KEY_RECENT_MODELS = "recentModelIds";
@@ -290,7 +295,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   restoreWindowState: true,
   openaiCompatibleBaseURL: OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
   openaiCompatibleModelId: "",
-  memoChainEnabled: false,
+    memoChainEnabled: false,
+    codeModeEnabled: false,
   favoriteModelIds: [],
   recentModelIds: [],
   vimMode: false,
@@ -387,6 +393,9 @@ export async function loadPreferences(): Promise<Preferences> {
     openaiCompatibleModelId:
       get<string>(KEY_OPENAI_COMPAT_MODEL_ID) ??
       DEFAULT_PREFERENCES.openaiCompatibleModelId,
+    codeModeEnabled:
+      get<boolean>(KEY_CODE_MODE_ENABLED) ??
+      DEFAULT_PREFERENCES.codeModeEnabled,
     memoChainEnabled: (() => {
       const explicit = get<boolean>(KEY_MEMOCHAIN_ENABLED);
       if (typeof explicit === "boolean") return explicit;
@@ -772,6 +781,10 @@ export async function setMemoChainEnabled(value: boolean): Promise<void> {
   await writePref(KEY_MEMOCHAIN_ENABLED, value);
 }
 
+export async function setCodeModeEnabled(value: boolean): Promise<void> {
+  await writePref(KEY_CODE_MODE_ENABLED, value);
+}
+
 export async function setFavoriteModelIds(value: string[]): Promise<void> {
   await writePref(KEY_FAVORITE_MODELS, value);
 }
@@ -1000,6 +1013,7 @@ export async function onPreferencesChange(
     [KEY_COMPAT_THINKING]: "openaiCompatibleThinkingMode",
     [KEY_COMPAT_VISION]: "openaiCompatibleVision",
     [KEY_MEMOCHAIN_ENABLED]: "memoChainEnabled",
+    [KEY_CODE_MODE_ENABLED]: "codeModeEnabled",
     [KEY_UI_THEME]: "uiThemeId",
     projectModelIds: "projectModelIds",
     [KEY_SUBAGENT_MAX_STEPS]: "subagentMaxSteps",

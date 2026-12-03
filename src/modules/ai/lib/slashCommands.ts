@@ -213,15 +213,18 @@ export async function tryRunSlashCommand(
       if (!sessionId) {
         return { kind: "handled", toast: "No active session" };
       }
-      const turnOff = tail === "off" || tail === "exit";
-      const nowCode = turnOff
-        ? false
-        : !getSessionPreferences(sessionId).codeMode;
+      const arg = tail.toLowerCase();
+      const nowCode =
+        arg === "off" || arg === "exit"
+          ? false
+          : arg === "on"
+            ? true
+            : !getSessionPreferences(sessionId).codeMode;
       setSessionPreferences(sessionId, { codeMode: nowCode || undefined });
       return {
         kind: "handled",
         toast: nowCode
-          ? "Code mode on - next request ships the coding core only (~17 tools, slim prompt). /code off to restore."
+          ? "Code mode on - next request ships the coding core only (~20 tools, slim prompt). /code off to restore."
           : "Code mode off - full toolset restored.",
       };
     }

@@ -24,10 +24,11 @@ import type { GridLayoutShape } from "@/modules/settings/store";
  * picker (left of the search bar, Workspaces mode). A pinned shape wins
  * over the adaptive tier; projects beyond the shape's capacity render no
  * card (the same cap-notice path). "hero" is the split view — one tall
- * card on the left half, a 2x2 square of smaller cards on the right —
- * implemented as a 2x4 grid with the first card spanning rows 1-2 x cols
- * 1-2 (grid-row: span 2, grid-column: span 2), so drag-reorder and CSS
- * Grid `order` keep working unchanged.
+ * card on the left, a 2x2 square of smaller cards on the right (2x4 grid,
+ * up to 5 projects) that extends to 2x3 on the right (2x5 grid, up to 7
+ * projects) when 6+ projects are open — with the first card spanning rows
+ * 1-2 x cols 1-2 (grid-row: span 2, grid-column: span 2), so drag-reorder
+ * and CSS Grid `order` keep working unchanged.
  */
 export const GRID_ROWS = 2;
 export const GRID_COLS = 4;
@@ -92,16 +93,16 @@ export const GRID_LAYOUT_SHAPES: ReadonlyArray<{
   },
   {
     id: "hero",
-    label: "Hero + 2x2",
-    desc: "One tall left, four right",
-    capacity: 5,
+    label: "Hero + 2x2 / 2x3",
+    desc: "One tall left, up to 6 right",
+    capacity: 7,
   },
 ];
 
 /** Resolve the effective layout for a shape + open-project count.
- *  "auto" delegates to the adaptive tier; every pinned shape reports its
- *  own fixed rows/cols (hero renders as a 2x4 with the first card
- *  spanning 2x2). */
+ *  "auto" delegates to the adaptive tier; pinned shapes report their own
+ *  rows/cols (hero renders as 2x4 for <= 5 projects and extends to 2x5 for
+ *  6+ projects, with the first card spanning 2x2). */
 export function resolveGridLayout(
   shape: GridLayoutShape,
   projectCount: number,
@@ -116,9 +117,12 @@ export function resolveGridLayout(
     case "eight":
       return { layout: { rows: 2, cols: 4 }, hero: false };
     case "hero":
-      // 2x4 grid; card 0 spans cols 1-2 rows 1-2 (50% x 100%), cards 1-4
-      // fill the right half as a 2x2 square.
-      return { layout: { rows: 2, cols: 4 }, hero: true };
+      // 2x4 grid (hero span 2x2 + 2x2 right, up to 5 projects); extends to
+      // 2x5 (hero span 2x2 + 2x3 right, up to 7 projects) when 6+ are open.
+      return {
+        layout: { rows: 2, cols: projectCount > 5 ? 5 : 4 },
+        hero: true,
+      };
     default:
       return { layout: gridLayoutFor(projectCount), hero: false };
   }

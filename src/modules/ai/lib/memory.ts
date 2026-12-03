@@ -3,10 +3,17 @@
  *
  * Modeled after Claude Code's auto-memory: each project gets
  * `~/.kai/memory/<project-hash>/MEMORY.md` which the agent can read and write.
- * The MOST RECENT 200 lines (or 25KB) are loaded into every session's system
- * prompt — a TAIL window, because the file is append-only: head-loading would
- * pin the agent's view to the OLDEST entries once the file outgrows the cap
- * (new saves appended past the cap were silently invisible forever).
+ * The MOST RECENT 8KB tail is loaded into every session's system prompt —
+ * a TAIL window, because the file is append-only: head-loading would pin the
+ * agent's view to the OLDEST entries once the file outgrows the cap (new
+ * saves appended past the cap were silently invisible forever).
+ *
+ * LEAN CACHE (2026-12-03 input-spend fix): the prompt load dropped from
+ * 25KB/200 lines (~6k tokens EVERY step of every session) to 8KB (~2k
+ * tokens). This is safe NOW because entries carry `(session: s-...)`
+ * pointers and `session_search` / `session_read` can pull the full verbatim
+ * detail on demand — MEMORY.md is the high-frequency CACHE, not the archive
+ * (the archive is the transcript store + the transcript JSONL on disk).
  *
  * The agent uses `save_memory` to persist learnings and `read_file` to recall.
  */
@@ -16,8 +23,8 @@ import { native, type NativeClient } from "./native";
 import { workspaceScopeKey } from "@/modules/workspace/env";
 import { neutralizeFenceMarkers, neutralizeInjectionMarkers } from "./fence";
 
-const MAX_MEMORY_LOAD_BYTES = 25 * 1024;
-const MAX_MEMORY_LOAD_LINES = 200;
+const MAX_MEMORY_LOAD_BYTES = 8 * 1024;
+const MAX_MEMORY_LOAD_LINES = 80;
 
 /**
  * Fit a memory file into the system-prompt window, keeping the NEWEST content

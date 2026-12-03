@@ -1,6 +1,7 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { MediaLightbox } from "./MediaLightbox";
 import { saveMediaViaDialog } from "../lib/media/save";
+import { native } from "../lib/native";
 import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
 import Download04Icon from "@hugeicons/core-free-icons/Download04Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -11,6 +12,10 @@ type ImageEntry = {
   mimeType: string;
   width: number;
   height: number;
+  /** Persisted copies strip giant base64 (base64Removed) — this is the
+   *  durable file the card re-loads bytes from after a restart. */
+  savedPath?: string;
+  base64Removed?: boolean;
 };
 
 type ImageOutput = {
@@ -25,6 +30,8 @@ type ImageOutput = {
   /** Present when the user asked for more than one image. The single fields
    *  above mirror entry 0 so single-image consumers stay unchanged. */
   images?: ImageEntry[];
+  savedPath?: string;
+  base64Removed?: boolean;
 };
 
 type VideoEntry = {
@@ -33,13 +40,15 @@ type VideoEntry = {
   mimeType: string;
   durationSeconds: number;
   thumbnailBase64?: string;
+  savedPath?: string;
+  base64Removed?: boolean;
 };
 
 type VideoOutput = {
   type: "video";
   url: string;
   /** Inline bytes — Omni's URI needs an auth header, so bytes are the only
-   * thing a bare <video src> can play. */
+   *  thing a bare <video src> can play. */
   base64?: string;
   mimeType: string;
   durationSeconds: number;
@@ -49,6 +58,8 @@ type VideoOutput = {
   /** Present when the user asked for more than one video. The single fields
    *  above mirror entry 0. */
   videos?: VideoEntry[];
+  savedPath?: string;
+  base64Removed?: boolean;
 };
 
 type Props = {
@@ -75,6 +86,39 @@ export type MediaGeneratingOutput = {
   prompt: string;
 };
 
+/** SAVED-PATH FALLBACK (2026-12-03): persisted sessions strip giant base64
+ *  (the 51MB store froze the app) — such entries carry savedPath instead.
+ *  Rehydrate the bytes from disk into a blob URL (CSP media-src allows blob:)
+ *  so old media cards keep rendering after a restart. */
+function useSavedPathSrc(
+  savedPath: string | undefined,
+  base64Removed: boolean,
+  mimeType: string,
+): string | null {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!base64Removed || !savedPath) return;
+    let alive = true;
+    let url: string | null = null;
+    native
+      .readFileBytes(savedPath)
+      .then((bytes) => {
+        if (!alive) return;
+        const blob = new Blob([new Uint8Array(bytes)], { type: mimeType });
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+      })
+      .catch(() => {
+        // File moved/deleted — the card's placeholder text explains it.
+      });
+    return () => {
+      alive = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [savedPath, base64Removed, mimeType]);
+  return src;
+}
+
 /** Detect if a tool output is an in-progress background generation. */
 export function isGeneratingMedia(
   output: unknown,
@@ -85,6 +129,39 @@ export function isGeneratingMedia(
     o.status === "generating" &&
     (o.kind === "image" || o.kind === "video") &&
     typeof o.provider === "string"
+  );
+}
+
+/** A single video frame. Stripped persisted entries render from the
+ *  parent-resolved fallback (entry 0) or their own savedPath re-load. */
+function SavedPathVideo({
+  entry,
+  fallback,
+}: {
+  entry: VideoEntry;
+  fallback: string | null;
+}) {
+  const own = useSavedPathSrc(entry.savedPath, Boolean(entry.base64Removed), entry.mimeType);
+  const direct = entrySrc(entry);
+  const src = direct !== "" ? direct : fallback ?? own;
+  if (!src) {
+    return (
+      <div className="flex h-40 items-center justify-center rounded-md bg-muted/40 px-2 text-center text-[10.5px] text-muted-foreground">
+        Video saved to {entry.savedPath ?? "disk"} — bytes not in history
+      </div>
+    );
+  }
+  return (
+    <video
+      src={src}
+      controls
+      className="max-h-80 w-full rounded-md"
+      poster={
+        entry.thumbnailBase64
+          ? `data:image/jpeg;base64,${entry.thumbnailBase64}`
+          : undefined
+      }
+    />
   );
 }
 
@@ -101,27 +178,39 @@ export const MediaMessage = memo(function MediaMessage({ output }: Props) {
   const [lightboxIndex, setLightboxIndex] = useState(-1);
 
   // Every image to render: the `images` array when the request asked for
-  // several, else the single fields. An empty source is dropped so a broken
-  // entry cannot render a blank frame.
+  // several, else the single fields. base64-stripped persisted entries stay
+  // in the list — useSavedPathSrc re-loads them from ~/.kai/media/.
   const imageEntries = useMemo<ImageEntry[]>(() => {
     if (output.type !== "image") return [];
     const all = output.images ?? [output];
-    return all.filter((e) => entrySrc(e) !== "");
+    return all.filter((e) => entrySrc(e) !== "" || (e.base64Removed && e.savedPath));
   }, [output]);
 
   // Video: prefer inline bytes — Omni's URI needs an auth header to fetch,
-  // which a bare <video src> cannot send.
+  // which a bare <video src> cannot send. base64-stripped persisted entries
+  // render via useSavedPathSrc once the bytes load from ~/.kai/media/.
   const videoEntries = useMemo<VideoEntry[]>(() => {
     if (output.type !== "video") return [];
-    return (output.videos ?? [output]).filter((e) => entrySrc(e) !== "");
+    return output.videos ?? [output];
   }, [output]);
+
+  // FIRST-ENTRY FALLBACK (multi renders below): when the primary entry's
+  // bytes were stripped from the persisted copy, re-load them from disk.
+  const primary = output.type === "image" ? imageEntries[0] : videoEntries[0];
+  const savedPathFallback = useSavedPathSrc(
+    primary?.savedPath ?? output.savedPath,
+    Boolean(primary?.base64Removed ?? output.base64Removed),
+    output.mimeType,
+  );
 
   const src = useMemo(() => {
     if (output.type === "image") {
-      return imageEntries.length > 0 ? entrySrc(imageEntries[0]!) : "";
+      if (imageEntries.length === 0) return "";
+      return entrySrc(imageEntries[0]!) || (savedPathFallback ?? "");
     }
-    return videoEntries.length > 0 ? entrySrc(videoEntries[0]!) : "";
-  }, [output, imageEntries, videoEntries]);
+    if (videoEntries.length === 0) return "";
+    return entrySrc(videoEntries[0]!) || (savedPathFallback ?? "");
+  }, [output, imageEntries, videoEntries, savedPathFallback]);
 
   if (!src) return null;
   const multi = output.type === "image"
@@ -190,16 +279,10 @@ export const MediaMessage = memo(function MediaMessage({ output }: Props) {
           ) : (
             <div className={multi ? "grid grid-cols-2 gap-1.5" : undefined}>
               {videoEntries.map((entry, i) => (
-                <video
+                <SavedPathVideo
                   key={`${i}-${entry.mimeType}`}
-                  src={entrySrc(entry)}
-                  controls
-                  className="max-h-80 w-full rounded-md"
-                  poster={
-                    entry.thumbnailBase64
-                      ? `data:image/jpeg;base64,${entry.thumbnailBase64}`
-                      : undefined
-                  }
+                  entry={entry}
+                  fallback={i === 0 ? savedPathFallback : null}
                 />
               ))}
             </div>

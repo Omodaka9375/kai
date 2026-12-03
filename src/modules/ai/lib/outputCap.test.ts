@@ -4,7 +4,13 @@ import {
   isCappedResult,
   MAX_OUTPUT_CHARS,
 } from "./outputCap";
-import { noteToolSavings, getToolSavings, resetToolSavings } from "./savingsLedger";
+import {
+  noteToolSavings,
+  getToolSavings,
+  resetToolSavings,
+  subscribeToolSavings,
+  getToolSavingsVersion,
+} from "./savingsLedger";
 
 // Gortex-inspired response-shaping disciplines (2026-11-28):
 //  1. outputCap - budget-by-default backstop on every tool result
@@ -85,5 +91,39 @@ describe("savingsLedger - honesty rules", () => {
     noteToolSavings(SID, "not-modified", 40_000, 0, 5);
     // 10k tokens * $5/M = $0.05
     expect(getToolSavings(SID).usd).toBeCloseTo(0.05, 6);
+  });
+
+  it("notifies subscribers and bumps version on savings updates and reset", () => {
+    resetToolSavings(SID);
+    let calls = 0;
+    const unsub = subscribeToolSavings(() => {
+      calls++;
+    });
+    const v0 = getToolSavingsVersion();
+    noteToolSavings(SID, "tool-diet", 40_000, 10_000);
+    expect(calls).toBe(1);
+    expect(getToolSavingsVersion()).toBe(v0 + 1);
+    resetToolSavings(SID);
+    expect(calls).toBe(2);
+    unsub();
+    noteToolSavings(SID, "tool-diet", 40_000, 10_000);
+    expect(calls).toBe(2);
+  });
+
+  it("ToolSavingsRow renders outside the MemoChain gate in both context dropdowns", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const rel of [
+      "../components/AiMiniWindow.tsx",
+      "../components/ProjectChatGrid.tsx",
+    ]) {
+      const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+      expect(src).toContain("<ToolSavingsRow sessionId={sessionId} />");
+    }
+    const statsSrc = readFileSync(
+      new URL("../components/MemoChainContextStats.tsx", import.meta.url),
+      "utf8",
+    );
+    const memoRows = statsSrc.split("export function MemoChainContextRows")[1] ?? "";
+    expect(memoRows).not.toContain("Tool savings");
   });
 });

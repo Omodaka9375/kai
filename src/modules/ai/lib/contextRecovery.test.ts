@@ -36,9 +36,12 @@ describe("mid-run re-elision (agent.ts prepareStep)", () => {
 
   it("a changed step history overrides THIS step's messages (the SDK contract)", () => {
     expect(agent).toMatch(/messages = stepCompact\.messages;/);
+    // The tail is cache-breakpoint-extended (2026-12-03), so the returned
+    // identity check runs against the extended array, not the raw stepMessages.
     expect(agent).toMatch(
-      /return messages === stepMessages\s*\n\s*\?\s*undefined\s*\n\s*:\s*\{ messages \};/,
+      /return tailMarked === stepMessages\s*\n\s*\?\s*undefined\s*\n\s*:\s*\{ messages: tailMarked \};/,
     );
+    expect(agent).toContain("extendCacheBreakpointTail(messages, provider, modelId)");
   });
 
   it("mid-run elision is journaled like the pre-run one (model-visible <=> logged)", () => {

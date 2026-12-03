@@ -3,6 +3,7 @@ import { LazyStore } from "@tauri-apps/plugin-store";
 import { normalizeWorkspacePath } from "./workspacePath";
 import { workspaceScopeKey, type WorkspaceEnv } from "@/modules/workspace/env";
 import { splitQuoteBlock } from "./chatText";
+import { archiveSessionMessages, clearSessionArchive } from "./sessionArchive";
 
 export type SessionMeta = {
   id: string;
@@ -305,6 +306,11 @@ export async function loadMessages(id: string): Promise<UIMessage[] | null> {
       if (msg.metadata?.createdAt != null) continue;
       msg.metadata = { ...(msg.metadata as object | undefined), legacyNoTs: true };
     }
+    // LEGACY BLOAT SLIM (2026-12-03): sessions persisted before the media
+    // base64 strip can carry tens of MB of video bytes. Slim them at load so
+    // the webview renders light and the NEXT persist writes the slim copy
+    // (the store file itself shrinks naturally as sessions are touched).
+    stripMediaBase64InPlace(raw);
     return raw as UIMessage[];
   } catch (err) {
     console.error("[loadMessages] Failed to load — resetting:", id, err);
@@ -402,6 +408,63 @@ function stripInlineImagesInPlace(items: unknown[]): void {
  *  and force history trimming. Keeps a short head for context. */
 const TOOL_INPUT_ELIDE_KEEP = 120;
 
+/** Base64 strings in tool OUTPUTS larger than this are dead weight on disk:
+ *  generated media is persisted to ~/.kai/media/ at generation time, so the
+ *  savedPath is the durable copy. Below this (thumbnails, tiny icons) stays. */
+const MEDIA_BASE64_STRIP_MIN_CHARS = 256 * 1024;
+
+/** MEDIA PAYLOAD STRIP (2026-12-03 freeze report): a generate_video result
+ *  carried ~9MB of base64 twice (top-level mirror + videos[] entry) in the
+ *  persisted transcript; three such sessions blew the store file to 51MB,
+ *  and EVERY later persist re-serialized it on the main thread — the UI
+ *  froze mid-agent-run (Stop button dead) and boot hung on the same file.
+ *
+ *  For tool outputs of media shape (type: image|video) WITH a savedPath,
+ *  replace giant base64 fields (top-level and images[]/videos[] entries)
+ *  with `base64Removed: true`. When there is NO savedPath (the disk persist
+ *  failed) the base64 is the ONLY copy — keep it, whatever the size. The
+ *  live in-memory chat keeps its base64 (the card renders as it happens);
+ *  only the persisted/loaded copy is slimmed, and MediaMessage renders from
+ *  savedPath after a restart. */
+function stripMediaBase64InPlace(items: unknown[]): void {
+  const stripEntry = (entry: Record<string, unknown>): void => {
+    const b64 = entry.base64;
+    if (
+      typeof b64 === "string" &&
+      b64.length > MEDIA_BASE64_STRIP_MIN_CHARS &&
+      typeof entry.savedPath === "string" &&
+      entry.savedPath.length > 0
+    ) {
+      entry.base64Removed = true;
+      entry.base64Chars = b64.length;
+      delete entry.base64;
+    }
+  };
+  for (const m of items) {
+    if (m == null || typeof m !== "object") continue;
+    const msg = m as Record<string, unknown>;
+    if (!Array.isArray(msg.parts)) continue;
+    for (const p of msg.parts) {
+      if (p == null || typeof p !== "object") continue;
+      const part = p as Record<string, unknown>;
+      const type = typeof part.type === "string" ? part.type : "";
+      if (!type.startsWith("tool-")) continue;
+      const output = part.output;
+      if (!output || typeof output !== "object") continue;
+      const rec = output as Record<string, unknown>;
+      if (rec.type !== "image" && rec.type !== "video") continue;
+      stripEntry(rec);
+      for (const key of ["images", "videos"] as const) {
+        const arr = rec[key];
+        if (!Array.isArray(arr)) continue;
+        for (const e of arr) {
+          if (e && typeof e === "object") stripEntry(e as Record<string, unknown>);
+        }
+      }
+    }
+  }
+}
+
 /** look_at_screen's OUTPUT carries a screenshot dataUrl for the transcript
  *  thumbnail — same dead weight on disk (a 4K JPEG is ~300KB of base64).
  *  Persisted sessions drop the payload and keep a marker; the thumbnail is
@@ -460,6 +523,9 @@ export async function saveMessages(
   id: string,
   messages: UIMessage[],
 ): Promise<void> {
+  // Mirror full unclipped turns to the append-only archive BEFORE the 512 KB
+  // LazyStore cap trims older turns (fire-and-forget, deduplicated per id).
+  archiveSessionMessages(id, messages);
   const toStore = prepareMessagesForStore(messages);
   if (!toStore) return;
   if (await refuseEmptyOverwrite(store, id, toStore)) return;
@@ -480,6 +546,7 @@ export async function saveMessagesForRoot(
   messages: UIMessage[],
   env?: WorkspaceEnv,
 ): Promise<void> {
+  archiveSessionMessages(id, messages);
   const toStore = prepareMessagesForStore(messages);
   if (!toStore) return;
   const scoped = new LazyStore(scopedPath(root, env), { defaults: {}, autoSave: 200 });
@@ -548,11 +615,12 @@ function prepareOne(m: UIMessage, cacheable: boolean): PreparedEntry | null {
     return null;
   }
   // Strip image data-URLs and bulky tool payloads to keep the store file
-  // compact. All three walk per-message parts, so a 1-element array works.
+  // compact. All four walk per-message parts, so a 1-element array works.
   const single = [stored];
   stripInlineImagesInPlace(single);
   elideBulkyToolInputsInPlace(single);
   elideScreenCaptureOutputsInPlace(single);
+  stripMediaBase64InPlace(single);
   let json: string;
   try {
     json = JSON.stringify(stored);
@@ -635,6 +703,7 @@ async function writePreparedMessages(
 }
 
 export async function deleteSessionData(id: string): Promise<void> {
+  clearSessionArchive(id);
   await store.delete(messagesKey(id));
 }
 

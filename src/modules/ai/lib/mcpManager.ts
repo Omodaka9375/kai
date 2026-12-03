@@ -482,6 +482,30 @@ class McpClientManager {
     return merged;
   }
 
+  /** Resolve a connected server's CONFIG ID by its (case-insensitive) name.
+   *  Returns null when no connected server matches. */
+  getServerIdByName(name: string): string | null {
+    const key = name.trim().toLowerCase();
+    if (!key) return null;
+    for (const [id, managed] of this.clients) {
+      if (managed.status.status !== "connected") continue;
+      if (managed.config.name.trim().toLowerCase() === key) return id;
+    }
+    return null;
+  }
+
+  /** Get tools for connected servers matched by (case-insensitive) NAME —
+   *  the mcpLazy activation set. Unknown/inactive names are skipped. */
+  getToolsForServersByName(names: Set<string>): Record<string, unknown> {
+    const ids: string[] = [];
+    for (const name of names) {
+      const id = this.getServerIdByName(name);
+      if (id) ids.push(id);
+    }
+    if (ids.length === 0) return {};
+    return this.getToolsForServers(ids);
+  }
+
   /** Get tools for specific server IDs only. */
   getToolsForServers(serverIds: string[]): Record<string, unknown> {
     const idSet = new Set(serverIds);
@@ -537,11 +561,21 @@ class McpClientManager {
     }
   }
 
-  /** List connected server names (for system prompt). */
-  getConnectedServerSummaries(): { name: string; tools: string[]; instructions: string | null }[] {
+  /** List connected server names (for system prompt). Optionally restricted
+   *  to a set of case-insensitive server NAMES (the per-session activation
+   *  set from mcpLazy) — other connected servers are omitted entirely. */
+  getConnectedServerSummaries(
+    onlyNames?: Set<string>,
+  ): { name: string; tools: string[]; instructions: string | null }[] {
     const out: { name: string; tools: string[]; instructions: string | null }[] = [];
     for (const [, managed] of this.clients) {
       if (managed.status.status !== "connected") continue;
+      if (
+        onlyNames &&
+        !onlyNames.has(managed.config.name.trim().toLowerCase())
+      ) {
+        continue;
+      }
       out.push({
         name: managed.config.name,
         tools: Object.keys(managed.tools),

@@ -28,12 +28,12 @@ import {
 } from "../lib/agents";
 import { useAgentsStore } from "../store/agentsStore";
 import {
-  useChatStore,
   newSessionForProject,
   stopSession,
   getSessionAgentMeta,
 } from "../store/chatStore";
 import { activeProjectId } from "../store/projectRegistry";
+import { listProjectSessions } from "../lib/sessionLog";
 
 /** Local date formatting used by BOTH the tool result and the reflex
  *  summary line - one timezone source (the runtime locale), so the
@@ -142,21 +142,39 @@ export function buildReflexTools(ctx: ToolContext) {
     list_sessions: tool({
       needsApproval: false,
       description:
-        "List THIS project's chat sessions (title, last-updated, id). Use for 'which chats are open', 'list my sessions'.",
-      inputSchema: z.object({}),
-      execute: async () => {
-        const projectId = ctx.projectId ?? activeProjectId() ?? null;
-        const sessions = useChatStore
-          .getState()
-          .sessions.filter(
-            (s) => !projectId || (s as { projectId?: string }).projectId === projectId,
-          )
-          .slice(0, 20)
-          .map((s) => ({
-            id: s.id,
-            title: s.title,
-            updatedAt: s.updatedAt,
-          }));
+        "List THIS project's chat sessions (id, title, createdAt, updatedAt, turnCount). Optional after/before ISO date filters (e.g. '2026-12-01') and limit. Use for 'which chats are open', 'list my sessions', or to find a sessionId for session_search / session_read.",
+      inputSchema: z.object({
+        after: z
+          .string()
+          .optional()
+          .describe("Only sessions updated on or after this ISO date (e.g. '2026-12-01')."),
+        before: z
+          .string()
+          .optional()
+          .describe("Only sessions updated on or before this ISO date (e.g. '2026-12-03')."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("Max sessions to return (default 20, max 50)."),
+      }),
+      execute: async (input) => {
+        const root =
+          ctx.getRealWorkspaceRoot?.() ?? ctx.getWorkspaceRoot() ?? null;
+        const sessions = await listProjectSessions(
+          {
+            workspaceRoot: root,
+            workspaceEnv: ctx.workspaceEnv,
+            currentSessionId: ctx.getSessionId(),
+          },
+          {
+            after: input?.after,
+            before: input?.before,
+            limit: input?.limit,
+          },
+        );
         return {
           count: sessions.length,
           sessions,

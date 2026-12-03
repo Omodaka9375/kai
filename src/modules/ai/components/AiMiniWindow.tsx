@@ -47,12 +47,13 @@ import {
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { SandboxBadge } from "./SandboxBadge";
 import { MemoChainBadge } from "./MemoChainBadge";
-import { MemoChainContextRows } from "./MemoChainContextStats";
+import { MemoChainContextRows, ToolSavingsRow } from "./MemoChainContextStats";
 import { ShadowStrip, ShadowSessionMenuItem } from "./ShadowStrip";
 import { TrustStrip } from "./TrustStrip";
 import { TelegramMonitorMenuItem } from "./TelegramMonitorMenuItem";
 import { estimateCost, getModel, getModelContextLimit } from "../config";
 import {
+  getSessionPreferences,
   isMemoChainActiveForSession,
   setSessionPreferences,
   subscribeSessionPreferences,
@@ -340,6 +341,7 @@ function Body({
       />
 
       <PlanModeStrip />
+      <CodeModeStrip sessionId={sessionId} />
       <TrustStrip />
 
       <div className="flex min-h-0 flex-1 flex-col">
@@ -395,6 +397,31 @@ function PlanModeStrip() {
       <button
         type="button"
         onClick={() => disable()}
+        className="rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        Exit
+      </button>
+    </div>
+  );
+}
+
+function CodeModeStrip({ sessionId }: { sessionId: string }) {
+  const active = useSyncExternalStore(
+    subscribeSessionPreferences,
+    () => getSessionPreferences(sessionId).codeMode === true,
+  );
+  if (!active) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-border/40 bg-muted/40 px-3 py-1.5">
+      <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
+      <span className="text-[11px] font-medium text-foreground">Code mode</span>
+      <span className="text-[11px] text-muted-foreground">
+        · coding tools only
+      </span>
+      <span className="flex-1" />
+      <button
+        type="button"
+        onClick={() => setSessionPreferences(sessionId, { codeMode: undefined })}
         className="rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         Exit
@@ -616,6 +643,7 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
               </span>
             </div>
           )}
+          <ToolSavingsRow sessionId={sessionId} />
           {reported > 0 && (
             <div className="flex items-center justify-between text-muted-foreground">
               <span>Session</span>
@@ -625,9 +653,14 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
             </div>
           )}
           {tokens.cachedInputTokens > 0 && (
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span>Cache hit</span>
-              <span className="font-mono text-foreground">{cacheRate}%</span>
+            <div
+              className="flex items-center justify-between text-muted-foreground"
+              title="Input tokens split into FRESH (billed at full price) vs CACHED (billed at ~10% on most providers). A high cached share is the sign the cache-friendly harness (stable prompt prefix, breakpoints) is working; a high fresh share on multi-step runs means the prefix is churning."
+            >
+              <span>Fresh / cached in</span>
+              <span className="font-mono text-foreground">
+                {formatTokens(tokens.inputTokens - tokens.cachedInputTokens)} / {formatTokens(tokens.cachedInputTokens)} ({cacheRate}%)
+              </span>
             </div>
           )}
           {cost != null && reported > 0 && (
@@ -642,10 +675,10 @@ function ContextIndicator({ messages }: { messages: UIMessage[] }) {
             </div>
           )}
         </ContextContentBody>
-        <ContextContentFooter className="flex flex-col gap-2 py-2">
+        <ContextContentFooter className="flex flex-col items-stretch gap-2 py-2">
           {sessionId && (
             <label
-              className="flex cursor-pointer items-center justify-between gap-2 text-[11px]"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 text-[11px]"
               onClick={(e) => e.stopPropagation()}
             >
               <span className="text-foreground">MemoChain</span>

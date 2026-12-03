@@ -30,7 +30,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { MemoChainBadge } from "./MemoChainBadge";
-import { MemoChainContextRows } from "./MemoChainContextStats";
+import { MemoChainContextRows, ToolSavingsRow } from "./MemoChainContextStats";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -783,7 +783,8 @@ type GridCellProps = {
    *  nodes (moving DOM nodes via insertBefore resets descendant scrollTop). */
   gridOrderIndex: number;
   /** HERO SHAPE (2026-12-01): true ONLY for the first-by-order card in the
-   *  hero layout — spans 2 cols x 2 rows (50% width, 100% height). */
+   *  hero layout — spans 2 cols x 2 rows (100% height; left side alongside
+   *  a 2x2 right grid for <= 5 projects or 2x3 right grid for 6-7). */
   hero?: boolean;
   micRecording: boolean;
   micTranscribing: boolean;
@@ -851,10 +852,10 @@ const GridCell = memo(function GridCell(props: GridCellProps) {
         {
           order: gridOrderIndex,
           // HERO SPAN: the first-by-order card in the hero shape takes the
-          // whole left half; the remaining cards flow into the right half's
-          // implicit 2x2. Plain grid-column/row spans compose with the
-          // `order` property, so drag-reorder still moves which card is
-          // the hero.
+          // tall left span (2 cols x 2 rows); the remaining cards flow into
+          // the right 2x2 (<= 5 projects) or 2x3 (6-7 projects). Plain
+          // grid-column/row spans compose with the `order` property, so
+          // drag-reorder still moves which card is the hero.
           ...(props.hero ? { gridColumn: "span 2", gridRow: "span 2" } : {}),
           ...(status !== "idle"
             ? { "--kai-card-glow": CARD_GLOW_COLOR[status] }
@@ -1038,6 +1039,7 @@ const GridCell = memo(function GridCell(props: GridCellProps) {
           TrustStrip, so trusted projects never flash). Placed between the
           tinted header and the body so the transcript scrolls below it. */}
       <CardTrustStrip projectId={projectId} />
+      {!group && sessionId ? <CardCodeModeStrip sessionId={sessionId} /> : null}
 
       {group ? (
         <GroupCardBody group={group} {...props} projectId={projectId} />
@@ -1052,6 +1054,35 @@ const GridCell = memo(function GridCell(props: GridCellProps) {
           No chat yet — open project
         </button>
       )}
+    </div>
+  );
+});
+
+/** Compact Code-mode indicator strip on a Workspaces card when `/code` is
+ *  enabled for its active session (mirrors CodeModeStrip in AiMiniWindow). */
+const CardCodeModeStrip = memo(function CardCodeModeStrip({
+  sessionId,
+}: {
+  sessionId: string;
+}) {
+  const active = useSyncExternalStore(
+    subscribeSessionPreferences,
+    () => getSessionPreferences(sessionId).codeMode === true,
+  );
+  if (!active) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 border-b border-border/40 bg-muted/40 px-2.5 py-1 text-[10.5px]">
+      <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
+      <span className="font-medium text-foreground">Code mode</span>
+      <span className="text-muted-foreground">· coding tools only</span>
+      <span className="flex-1" />
+      <button
+        type="button"
+        onClick={() => setSessionPreferences(sessionId, { codeMode: undefined })}
+        className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        Exit
+      </button>
     </div>
   );
 });
@@ -1257,6 +1288,7 @@ const CardContextRing = memo(function CardContextRing({
               </span>
             </div>
           )}
+          <ToolSavingsRow sessionId={sessionId} />
           {reported > 0 && (
             <div className="flex items-center justify-between text-muted-foreground">
               <span>Session</span>
@@ -1266,9 +1298,14 @@ const CardContextRing = memo(function CardContextRing({
             </div>
           )}
           {tokens.cachedInputTokens > 0 && (
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span>Cache hit</span>
-              <span className="font-mono text-foreground">{cacheRate}%</span>
+            <div
+              className="flex items-center justify-between text-muted-foreground"
+              title="Input tokens split into FRESH (billed at full price) vs CACHED (billed at ~10% on most providers). A high cached share is the sign the cache-friendly harness (stable prompt prefix, breakpoints) is working; a high fresh share on multi-step runs means the prefix is churning."
+            >
+              <span>Fresh / cached in</span>
+              <span className="font-mono text-foreground">
+                {formatCardTokens(tokens.inputTokens - tokens.cachedInputTokens)} / {formatCardTokens(tokens.cachedInputTokens)} ({cacheRate}%)
+              </span>
             </div>
           )}
           {cost != null && reported > 0 && (
@@ -1283,9 +1320,9 @@ const CardContextRing = memo(function CardContextRing({
             </div>
           )}
         </ContextContentBody>
-        <ContextContentFooter className="flex flex-col gap-2 py-2">
+        <ContextContentFooter className="flex flex-col items-stretch gap-2 py-2">
           <label
-            className="flex cursor-pointer items-center justify-between gap-2 text-[11px]"
+            className="flex w-full cursor-pointer items-center justify-between gap-2 text-[11px]"
             onClick={(e) => e.stopPropagation()}
           >
             <span className="text-foreground">MemoChain</span>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   foldLimitsFor,
   getHotWindowTokens,
@@ -7,7 +7,11 @@ import {
 } from "../lib/memochain";
 import { native, type MemoChainSessionInfo } from "../lib/native";
 import { getModelContextLimit, hasCustomContextLimit } from "../config";
-import { getToolSavings } from "../lib/savingsLedger";
+import {
+  getToolSavings,
+  getToolSavingsVersion,
+  subscribeToolSavings,
+} from "../lib/savingsLedger";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 
 /**
@@ -66,6 +70,29 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** Independent tool-savings row shown in EVERY session's context dropdown
+ *  (MemoChain on or off): unchanged re-read cache hits, output-cap / test
+ *  compaction, and `/code` tool-diet savings. Subscribes reactively to the
+ *  savings ledger so live events appear immediately. */
+export function ToolSavingsRow({ sessionId }: { sessionId: string | null }) {
+  useSyncExternalStore(subscribeToolSavings, getToolSavingsVersion);
+  const toolSavings = getToolSavings(sessionId);
+  if (toolSavings.tokens <= 0) return null;
+  return (
+    <div
+      className="flex items-center justify-between text-muted-foreground"
+      title="Tokens you did not pay for because tool responses were cheaper than the naive alternative: unchanged re-reads served from cache, oversized outputs clipped by the token budget, and the Code-mode tool diet. Independent of MemoChain - this ledger runs in every session."
+    >
+      <span>Tool savings</span>
+      <span className="font-mono text-foreground">
+        {toolSavings.usd > 0
+          ? `${fmtTokens(toolSavings.tokens)} · $${toolSavings.usd < 0.01 ? toolSavings.usd.toFixed(4) : toolSavings.usd < 1 ? toolSavings.usd.toFixed(3) : toolSavings.usd.toFixed(2)} (${toolSavings.events} avoided)`
+          : `${fmtTokens(toolSavings.tokens)} tokens (${toolSavings.events} avoided)`}
+      </span>
+    </div>
+  );
+}
+
 /** Compact fold/memory rows for a durable-memory (MemoChain) session.
  *  Replaces the regular window rows in both AiMiniWindow and Workspaces
  *  CardContextRing so the popover stays scannable at a glance. */
@@ -109,10 +136,6 @@ export function MemoChainContextRows({
   // endpoints) accumulate tokens only; the USD part shows the priced subset
   // - "free" would be a lie (local inference costs electricity and VRAM).
   const saved = getMemoChainSavings(sessionId);
-  // TOOL SAVINGS (gortex honest ledger, 2026-11-28): same honesty rules as
-  // the MemoChain row - only measured avoided bytes, priced subset only.
-  // read_file etag stubs + central output-cap clips accumulate here.
-  const toolSavings = getToolSavings(sessionId);
   return (
     <>
       <div className="mt-1 flex items-center justify-between text-muted-foreground">
@@ -127,19 +150,6 @@ export function MemoChainContextRows({
             ? `${fmtTokens(saved.tokens)} · $${saved.usd < 0.01 ? saved.usd.toFixed(4) : saved.usd < 1 ? saved.usd.toFixed(3) : saved.usd.toFixed(2)}`
             : `${fmtTokens(saved.tokens)} tokens`}
         </Row>
-      )}
-      {toolSavings.tokens > 0 && (
-        <div
-          className="flex items-center justify-between text-muted-foreground"
-          title="Tokens you did not pay for because tool responses were cheaper than the naive alternative: unchanged re-reads served from cache, oversized outputs clipped by the token budget, and the Code-mode tool diet. Independent of MemoChain - this ledger runs in every session."
-        >
-          <span>Tool savings</span>
-          <span className="font-mono text-foreground">
-            {toolSavings.usd > 0
-              ? `${fmtTokens(toolSavings.tokens)} · $${toolSavings.usd < 0.01 ? toolSavings.usd.toFixed(4) : toolSavings.usd < 1 ? toolSavings.usd.toFixed(3) : toolSavings.usd.toFixed(2)} (${toolSavings.events} avoided)`
-              : `${fmtTokens(toolSavings.tokens)} tokens (${toolSavings.events} avoided)`}
-          </span>
-        </div>
       )}
       <Row label="Folded">
         {exists ? `${folded} msgs (${step} ${step === 1 ? "step" : "steps"})` : "none yet"}

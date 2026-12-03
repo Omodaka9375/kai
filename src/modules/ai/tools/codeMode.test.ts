@@ -54,14 +54,18 @@ describe("CODE_MODE_TOOLS allowlist", () => {
     expect(CODE_MODE_TOOLS.length).toBeLessThan(live.size);
   });
 
-  it("the coding core covers the full edit-run-verify loop", () => {
+  it("the coding core covers the full edit-run-verify loop plus kill and session recall", () => {
     const diet = new Set(CODE_MODE_TOOLS);
     // Locate
     for (const t of ["read_file", "grep", "glob", "list_directory"]) expect(diet.has(t)).toBe(true);
     // Edit + undo + recovery
     for (const t of ["edit", "batch_edit", "write_file", "checkpoint_undo"]) expect(diet.has(t)).toBe(true);
-    // Run + verify
-    for (const t of ["bash_run", "bash_logs"]) expect(diet.has(t)).toBe(true);
+    // Run + verify + stop background processes
+    for (const t of ["bash_run", "bash_background", "bash_logs", "bash_list", "bash_kill"]) {
+      expect(diet.has(t)).toBe(true);
+    }
+    // Closed-loop session history (keeps MemoChain / MEMORY.md pointers working in /code)
+    for (const t of ["session_search", "session_read"]) expect(diet.has(t)).toBe(true);
   });
 });
 
@@ -76,10 +80,13 @@ describe("buildStableSystem code-mode prompt diet", () => {
     expect(diet).toContain("CODE MODE");
   });
 
-  it("the diet KEEPS the sections the coding core exercises", () => {
+  it("the diet KEEPS the sections the coding core exercises (including # Tool budget)", () => {
     for (const section of [
       "# Environment",
       "# Operating principles",
+      "# Tool budget",
+      "ANTI-LOOP",
+      "DENIED TOOL CALLS",
       "# Editing",
       "# Path resolution",
       "# Shell",
@@ -99,5 +106,19 @@ describe("buildStableSystem code-mode prompt diet", () => {
     expect(diet.length).toBeLessThan(base.length);
     // And by a meaningful margin (the pruned sections are thousands of chars).
     expect(base.length - diet.length).toBeGreaterThan(1500);
+  });
+
+  it("agent.ts gates MCP block, X notice, and journal mcpServerCount on codeMode", () => {
+    const agentSrc = readFileSync(join(repoRoot, "src/modules/ai/lib/agent.ts"), "utf8");
+    expect(agentSrc).toContain("!codeMode && opts.mcpSummary?.length");
+    expect(agentSrc).toContain("xUnconfigured && !codeMode");
+    expect(agentSrc).toContain("mcpServerCount: codeDietApplied ? 0 : (opts.mcpSummary?.length ?? 0)");
+  });
+
+  it("slashCommands handles explicit `/code on` without toggling off", () => {
+    const slashSrc = readFileSync(join(repoRoot, "src/modules/ai/lib/slashCommands.ts"), "utf8");
+    const codeCase = slashSrc.split('case "code":')[1]?.split('case "memo":')[0] ?? "";
+    expect(codeCase).toContain('arg === "on"');
+    expect(codeCase).toContain('arg === "off" || arg === "exit"');
   });
 });

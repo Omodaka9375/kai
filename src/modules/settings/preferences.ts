@@ -1,4 +1,8 @@
-import { setCustomContextLimit, setMemoChainDefault } from "@/modules/ai/config";
+import {
+  setCodeModeDefault,
+  setCustomContextLimit,
+  setMemoChainDefault,
+} from "@/modules/ai/config";
 import { create } from "zustand";
 import {
   DEFAULT_PREFERENCES,
@@ -21,6 +25,12 @@ function syncContextOverrides(prefs: Preferences) {
  *  `isMemoChainEnabledForSession` answers for the CURRENT preference state. */
 function syncMemoChainDefault(prefs: Preferences) {
   setMemoChainDefault(prefs.memoChainEnabled === true);
+}
+
+/** Push the global Code-mode default into the config module so
+ *  `isCodeModeActiveForSession` answers for the CURRENT preference state. */
+function syncCodeModeDefault(prefs: Preferences) {
+  setCodeModeDefault(prefs.codeModeEnabled === true);
 }
 
 /** Push the user's group-name pool into the group store (empty = defaults).
@@ -53,6 +63,8 @@ export const usePreferencesStore = create<State>((set) => ({
     syncContextOverrides(prefs);
     // Push the global MemoChain default into the config module.
     syncMemoChainDefault(prefs);
+    // Push the global Code-mode default into the config module.
+    syncCodeModeDefault(prefs);
     if (prefs.groupNamePool) syncGroupNamePool(prefs.groupNamePool);
     void onPreferencesChange((key, value) => {
       set({ [key]: value } as Partial<State>);
@@ -66,6 +78,12 @@ export const usePreferencesStore = create<State>((set) => ({
         syncMemoChainDefault({
           ...usePreferencesStore.getState(),
           memoChainEnabled: value === true,
+        });
+      }
+      if (key === "codeModeEnabled") {
+        syncCodeModeDefault({
+          ...usePreferencesStore.getState(),
+          codeModeEnabled: value === true,
         });
       }
       if (key === "groupNamePool") syncGroupNamePool(String(value ?? ""));

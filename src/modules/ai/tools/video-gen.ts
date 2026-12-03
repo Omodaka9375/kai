@@ -173,7 +173,11 @@ Only call it again if the user asks for a NEW, different video.`,
               mimeType: first.mimeType,
               durationSeconds: first.durationSeconds,
               url: first.url,
-              base64: first.base64,
+              // NO top-level base64 mirror (2026-12-03 freeze report): the
+              // bytes live in videos[i].base64 (MediaMessage reads
+              // `videos ?? [output]`) — the mirror DOUBLED a ~9MB payload in
+              // the persisted transcript and blew the sessions store to
+              // tens of MB, freezing the UI mid-run and on boot.
               savedPath: savedPaths[0],
               videos: results.map((r, i) => ({
                 url: r.url,

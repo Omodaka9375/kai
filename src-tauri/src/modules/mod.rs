@@ -17,6 +17,7 @@ pub mod sandbox;
 pub mod screen;
 pub mod startup_env;
 pub mod secrets;
+pub mod session_archive;
 pub mod session_journal;
 pub mod shell;
 pub mod telegram;

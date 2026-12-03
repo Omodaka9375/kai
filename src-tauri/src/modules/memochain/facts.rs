@@ -218,7 +218,13 @@ pub fn render_active_facts(facts: &[StoredFact]) -> String {
     }
     let lines: Vec<String> = facts
         .iter()
-        .map(|f| format!("- [{}] {}", f.id, f.text))
+        .map(|f| {
+            if f.step > 0 {
+                format!("- [{} · step {}] {}", f.id, f.step, f.text)
+            } else {
+                format!("- [{}] {}", f.id, f.text)
+            }
+        })
         .collect();
     let full = lines.join("\n");
     if full.len() <= MAX_RENDERED_FACTS_CHARS {
@@ -317,8 +323,8 @@ mod tests {
             ]
         );
         let rendered = render_active_facts(&active);
-        assert!(rendered.contains("[f2] Ivana Petrov owns billing-gateway"));
-        assert!(rendered.contains("[f3] Staging moved to port 9443"));
+        assert!(rendered.contains("[f2 · step 1] Ivana Petrov owns billing-gateway"));
+        assert!(rendered.contains("[f3 · step 3] Staging moved to port 9443"));
         assert!(!rendered.contains("8080"));
 
         let _ = fs::remove_dir_all(path.parent().unwrap());

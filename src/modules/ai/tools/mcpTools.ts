@@ -16,6 +16,11 @@ import { newMcpServerId } from "../lib/mcp";
 import { mcpManager } from "../lib/mcpManager";
 import { useMcpStore } from "../store/mcpStore";
 import { agentAuthorship } from "../lib/authorship";
+import {
+  activateMcpServerForSession,
+  deactivateMcpServerForSession,
+  getSessionMcpServers,
+} from "../lib/mcpLazy";
 import type { ToolContext } from "./context";
 
 /** How long to wait for the connect to settle before reporting "connecting". */
@@ -26,7 +31,7 @@ const TRANSPORTS = ["stdio", "sse", "http"] as const;
 
 const transportSchema = z.enum(TRANSPORTS);
 
-export function buildMcpTools(_ctx: ToolContext) {
+export function buildMcpTools(ctx: ToolContext) {
   return {
     mcp_add_server: tool({
       description:
@@ -169,20 +174,85 @@ export function buildMcpTools(_ctx: ToolContext) {
 
     mcp_list_servers: tool({
       description:
-        "List registered MCP servers with their live connection status and tool counts. Use this before adding a server to avoid duplicates, or to check whether a server connected successfully.",
+        "List registered MCP servers with their live connection status, tool counts, and which are ACTIVE for this session. Use this before adding a server to avoid duplicates, or to check whether a server connected successfully.",
       inputSchema: z.object({}),
       needsApproval: false,
       execute: async () => {
         const { servers } = useMcpStore.getState();
+        const sessionId = ctx.getSessionId();
+        const active = sessionId ? getSessionMcpServers(sessionId) : new Set<string>();
         return {
-          servers: servers.map((s) => ({
-            name: s.name,
-            transport: s.transport,
-            enabled: s.enabled,
-            status: mcpManager.getStatus(s.id).status,
-            toolCount: mcpManager.getStatus(s.id).toolCount,
-            error: mcpManager.getStatus(s.id).error,
-          })),
+          note: "Only ACTIVE servers' tools are loaded in this session; call mcp_use_server to activate another.",
+          servers: servers.map((s) => {
+            const status = mcpManager.getStatus(s.id);
+            return {
+              name: s.name,
+              transport: s.transport,
+              enabled: s.enabled,
+              status: status.status,
+              toolCount: status.toolCount,
+              error: status.error,
+              active: active.has(s.name.trim().toLowerCase()),
+            };
+          }),
+        };
+      },
+    }),
+
+    mcp_use_server: tool({
+      description:
+        "Activate an MCP server's tools for THIS session. Only active servers' tool schemas ride the request; other connected servers are listed by name in the system prompt and cost zero context. Activating is cheap and persists for the session — call this BEFORE invoking any of the server's tools (they appear as <name>__<tool> on the next request).",
+      inputSchema: z.object({
+        name: z
+          .string()
+          .min(1)
+          .describe(
+            "The MCP server name as listed in the system prompt or mcp_list_servers (e.g. 'Browserr').",
+          ),
+      }),
+      needsApproval: false,
+      execute: async ({ name }) => {
+        const sessionId = ctx.getSessionId();
+        if (!sessionId) return { error: "no active session" };
+        const id = mcpManager.getServerIdByName(name);
+        if (!id) {
+          return {
+            error: `no CONNECTED MCP server named "${name}" - call mcp_list_servers for names/statuses`,
+          };
+        }
+        activateMcpServerForSession(sessionId, name);
+        const status = mcpManager.getStatus(id);
+        return {
+          ok: true,
+          name: name.trim(),
+          status: status.status,
+          toolCount: status.toolCount,
+          note: "Tools load on the NEXT request as <name>__<tool>. Their schemas now ride each request of this session; call mcp_stop_server to unload.",
+        };
+      },
+    }),
+
+    mcp_stop_server: tool({
+      description:
+        "Deactivate an MCP server's tools for this session (they stop riding requests). Use when done with a server to reclaim context.",
+      inputSchema: z.object({
+        name: z
+          .string()
+          .min(1)
+          .describe("The MCP server name, as reported by mcp_list_servers."),
+      }),
+      needsApproval: false,
+      execute: async ({ name }) => {
+        const sessionId = ctx.getSessionId();
+        if (!sessionId) return { error: "no active session" };
+        const had = deactivateMcpServerForSession(sessionId, name);
+        return {
+          ok: true,
+          name: name.trim(),
+          deactivated: had,
+          note: had
+            ? "Tools stop riding requests from the next one."
+            : "That server was not active for this session.",
         };
       },
     }),

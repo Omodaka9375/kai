@@ -37,6 +37,24 @@ export type ToolSavingsKind =
 type SavingsEntry = { tokens: number; usd: number; events: number };
 
 const bySession = new Map<string, SavingsEntry>();
+const listeners = new Set<() => void>();
+let version = 0;
+
+function notify(): void {
+  version++;
+  for (const l of listeners) l();
+}
+
+export function subscribeToolSavings(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getToolSavingsVersion(): number {
+  return version;
+}
 
 /** Per-event cap so one pathological call cannot dominate the ledger. */
 const MAX_TOKENS_PER_EVENT = 100_000;
@@ -63,6 +81,7 @@ export function noteToolSavings(
         : 0),
     events: prev.events + 1,
   });
+  notify();
   void kind; // kind reserved for per-kind breakdown in the UI
 }
 
@@ -74,5 +93,5 @@ export function getToolSavings(
 
 /** Test isolation / session clear. */
 export function resetToolSavings(sessionId: string): void {
-  bySession.delete(sessionId);
+  if (bySession.delete(sessionId)) notify();
 }

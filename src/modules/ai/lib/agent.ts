@@ -7,6 +7,7 @@ import {
   type ModelMessage,
   type UIMessage,
 } from "ai";
+import { z } from "zod";
 import {
   CODE_MODE_TOOL_NOTICE,
   DEFAULT_MODEL_ID,
@@ -35,9 +36,10 @@ import { noteToolSavings } from "./savingsLedger";
 import { routeThinkingMode } from "./effortRouter";
 import { buildTools, CODE_MODE_TOOLS, type ToolContext } from "../tools/tools";
 import {
-  getSessionPreferences,
+  isCodeModeActiveForSession,
   isMemoChainActiveForSession,
 } from "../store/sessionPreferences";
+import { getSessionMcpServers } from "./mcpLazy";
 import { repairEditToolCallInput } from "../tools/edit";
 import { primeXBearerPresence, xBearerKnownAbsent } from "../tools/social";
 import { compactModelMessagesDetailed } from "./compact";
@@ -55,6 +57,7 @@ import {
   noteHotWindowTokens,
   noteMemoChainCacheHitRatio,
   noteMemoChainSavings,
+  shouldRunLlmFactExtraction,
   suggestCheapFoldModelId,
 } from "./memochain";
 import { appendUsageRows, buildUsageRow } from "./usageLedger";
@@ -330,7 +333,10 @@ export function buildStableSystem(
   let base = SYSTEM_PROMPT;
   if (codeMode) {
     const cutStart = base.indexOf("# Tools\n");
-    const cutEnd = base.indexOf("# Editing");
+    // Stop at `# Tool budget` (NOT `# Editing`): read_file paging/unchanged
+    // cache, ANTI-LOOP, DENIED TOOL CALLS, and todo_write stability rules all
+    // govern the coding core directly.
+    const cutEnd = base.indexOf("# Tool budget");
     if (cutStart >= 0 && cutEnd > cutStart) {
       base =
         base.slice(0, cutStart) +
@@ -374,12 +380,24 @@ export function buildStableSystem(
 
 // OpenAI / Gemini / DeepSeek apply prefix caching automatically; only
 // Anthropic needs explicit breakpoints. Mark the stable system prefix and
-// the rotating conversation tail.
+// the rotating conversation tail. OpenRouter forwards cache_control for
+// anthropic/* models (and google/* supports it too), so include it.
+function cacheBreakpointProvider(
+  provider: ProviderId,
+  modelId: string,
+): boolean {
+  if (provider === "anthropic") return true;
+  if (provider !== "openrouter") return false;
+  const low = modelId.toLowerCase();
+  return low.startsWith("anthropic/") || low.startsWith("google/");
+}
+
 function applyCacheBreakpoints(
   messages: ModelMessage[],
   provider: ProviderId,
+  modelId: string,
 ): ModelMessage[] {
-  if (provider !== "anthropic" || messages.length === 0) return messages;
+  if (!cacheBreakpointProvider(provider, modelId) || messages.length === 0) return messages;
   const marker = {
     anthropic: { cacheControl: { type: "ephemeral" as const } },
   };
@@ -391,6 +409,38 @@ function applyCacheBreakpoints(
   out[0] = withMarker(out[0]);
   const lastIdx = out.length - 1;
   if (lastIdx > 0) out[lastIdx] = withMarker(out[lastIdx]);
+  return out;
+}
+
+/** MID-RUN CACHE BREAKPOINTS (2026-12-03 input-spend fix): during a multi-
+ *  step run, steps 1..N append new assistant/tool messages AFTER the single
+ *  trailing breakpoint set on Step 0, so every step re-billed all earlier
+ *  tool results of the same run at full uncached input price. Re-marking the
+ *  LAST message per step extends the cached prefix to cover everything up to
+ *  the previous step, making each new step pay cache-read price for the whole
+ *  history and fresh price only for its own delta. Anthropic allows up to 4
+ *  breakpoints; we use exactly 2 (system prefix + rolling tail). */
+function extendCacheBreakpointTail(
+  messages: ModelMessage[],
+  provider: ProviderId,
+  modelId: string,
+): ModelMessage[] {
+  if (!cacheBreakpointProvider(provider, modelId) || messages.length === 0) return messages;
+  const lastIdx = messages.length - 1;
+  if (lastIdx <= 0) return messages;
+  const last = messages[lastIdx];
+  const alreadyMarked =
+    (last as { providerOptions?: { anthropic?: { cacheControl?: unknown } } })
+      ?.providerOptions?.anthropic?.cacheControl != null;
+  if (alreadyMarked) return messages;
+  const out = messages.slice();
+  out[lastIdx] = {
+    ...last,
+    providerOptions: {
+      ...(last.providerOptions ?? {}),
+      anthropic: { cacheControl: { type: "ephemeral" as const } },
+    },
+  };
   return out;
 }
 
@@ -762,15 +812,43 @@ export async function runAgentStream(opts: RunAgentOptions) {
   );
   const provider = getModel(modelId).provider;
 
-  const mcpBlock = opts.mcpSummary?.length
-    ? `\n\n## MCP Tools\nThe following MCP servers are connected. Their tools are available alongside built-in tools (prefixed with servername__).\n${opts.mcpSummary.map((s) => {
-        let entry = `- **${s.name}**: ${s.tools.join(", ")}`;
-        if (s.instructions) {
-          entry += `\n  Instructions: ${s.instructions}`;
-        }
-        return entry;
-      }).join("\n")}`
-    : "";
+  // CODE MODE (2026-11-30): resolve ONCE from the session preference (the
+  // explicit opts.codeMode wins - headless callers can force it); unset
+  // sessions inherit the GLOBAL default (Settings → Models, 2026-12-03).
+  // Frozen for the whole run: tools and prompt are the cache prefix, a mid-run
+  // flip would bust the cache every step - the opposite of saving.
+  const codeMode =
+    opts.codeMode ?? isCodeModeActiveForSession(opts.sessionId);
+
+  // Skip the MCP tools directory block in codeMode: all MCP tools are pruned
+  // from the toolset, so advertising them in the system prompt contradicts
+  // CODE_MODE_TOOL_NOTICE and burns prompt tokens on unavailable tools.
+  // DEFERRED MCP (2026-12-03): `activeMcpNames` lists the session-ACTIVATED
+  // servers (mcp_use_server) whose schemas ride THIS request; the rest are
+  // listed by NAME only with the activation pointer - a name row is ~10
+  // tokens vs ~1-3k tokens of schemas per server.
+  const activeMcpNames =
+    opts.sessionId && opts.sessionId !== "unknown"
+      ? getSessionMcpServers(opts.sessionId)
+      : new Set<string>();
+  const isNameActive = (name: string) =>
+    activeMcpNames.has(name.trim().toLowerCase());
+  const mcpBlock =
+    !codeMode && opts.mcpSummary?.length
+      ? `\n\n## MCP Tools\nConnected MCP servers (tools are exposed as <name>__<tool>). Only ACTIVE servers' tools are loaded; activate one with mcp_use_server(name) BEFORE calling its tools, and mcp_stop_server(name) when done.\n${opts.mcpSummary.map((s) => {
+          const active = isNameActive(s.name);
+          let entry = `- **${s.name}** (${active ? "ACTIVE" : "inactive — call mcp_use_server to load its tools"})`;
+          if (active) {
+            entry += `: ${s.tools.join(", ")}`;
+            if (s.instructions) {
+              entry += `\n  Instructions: ${s.instructions}`;
+            }
+          } else {
+            entry += `: ${s.tools.length} tools (names hidden until activated)`;
+          }
+          return entry;
+        }).join("\n")}`
+      : "";
 
   const fencePrompt = opts.fenceState ? fenceSystemPrompt(opts.fenceState) : "";
 
@@ -796,16 +874,6 @@ export async function runAgentStream(opts: RunAgentOptions) {
     runtimeModelName,
     opts.customVisionOverride,
   );
-
-  // CODE MODE (2026-11-30): resolve ONCE from the session preference (the
-  // explicit opts.codeMode wins - headless callers can force it). Frozen
-  // for the whole run: tools and prompt are the cache prefix, a mid-run
-  // flip would bust the cache every step - the opposite of saving.
-  const codeMode =
-    opts.codeMode ??
-    (opts.sessionId
-      ? getSessionPreferences(opts.sessionId).codeMode === true
-      : false);
 
   const stableSystem = buildStableSystem(
     modelId,
@@ -865,6 +933,10 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // Model-agnostic: switching models mid-chat keeps MemoChain active.
   const memoSessionId = opts.sessionId ?? null;
   const memoChain = isMemoChainActiveForSession(memoSessionId);
+  // Tier gate (2026-12-03): frontier models rely on closed-loop session_search
+  // / session_read + synchronous deterministic anchors instead of paying for
+  // background LLM fact extraction; small/mid/local models keep LLM extraction.
+  const runLlmFactExtraction = memoChain && shouldRunLlmFactExtraction(provider, modelId);
   // Cheap fold-model routing (MemoChain v0.2.0 Phase D): lazily build a
   // fast/cheap non-reasoning model on the SAME cloud provider for background
   // fact extraction (e.g. Opus/Sonnet -> Haiku, GPT-5 -> mini, Gemini Pro ->
@@ -952,19 +1024,21 @@ export async function runAgentStream(opts: RunAgentOptions) {
           await memoChainFactSheet(memoSessionId, folded.newlyFolded);
           // FAIL-OPEN: a background extraction failure must surface as a
           // console warning, never as an unhandled-rejection banner.
-          void resolveCheapFoldModel()
-            .then((cheap) =>
-              memoChainExtractFactsAsync(
-                memoSessionId,
-                folded.newlyFolded,
-                model,
-                cheap?.model ?? null,
-                extractionLedgerCtx
-                  ? { ...extractionLedgerCtx, cheapModelId: cheap?.id ?? null }
-                  : null,
-              ),
-            )
-            .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+          if (runLlmFactExtraction) {
+            void resolveCheapFoldModel()
+              .then((cheap) =>
+                memoChainExtractFactsAsync(
+                  memoSessionId,
+                  folded.newlyFolded,
+                  model,
+                  cheap?.model ?? null,
+                  extractionLedgerCtx
+                    ? { ...extractionLedgerCtx, cheapModelId: cheap?.id ?? null }
+                    : null,
+                ),
+              )
+              .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+          }
         }
       }
     } catch (e) {
@@ -1003,9 +1077,11 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // pruned, and the model must know WHY it's missing and what to use
   // instead — otherwise "what are people saying on X about Y" requests
   // silently downgrade with no explanation and the model retries nothing.
-  const systemWithNotices = xUnconfigured
-    ? `${systemContent}\n\n## X (Twitter) — NOT AVAILABLE\nThe social_read tool is disabled because no X developer Bearer token is configured. Do NOT try to read X/Twitter content. For social sentiment around a topic, use web_search or platform_reach (GitHub/Reddit/HN) instead; for X specifically, say the user can configure a token in Settings → Social → X (Twitter).`
-    : systemContent;
+  // Skip in codeMode: web_search and platform_reach are also pruned there.
+  const systemWithNotices =
+    xUnconfigured && !codeMode
+      ? `${systemContent}\n\n## X (Twitter) — NOT AVAILABLE\nThe social_read tool is disabled because no X developer Bearer token is configured. Do NOT try to read X/Twitter content. For social sentiment around a topic, use web_search or platform_reach (GitHub/Reddit/HN) instead; for X specifically, say the user can configure a token in Settings → Social → X (Twitter).`
+      : systemContent;
   // MEMOCHAIN MEMORY BLOCK: keep the stable fact sheet in the system prompt
   // (only changes on fold -> preserves prompt cache) and inject per-turn
   // top-K recalled verbatim chunks right before the latest user message so
@@ -1084,7 +1160,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const messages: ModelMessage[] = [{ role: "system", content: systemFinal }];
   messages.push(...injectRecalledBeforeLastUser(compactedHistory, memoRecalledBlock));
 
-  const finalMessages = applyCacheBreakpoints(messages, provider);
+  const finalMessages = applyCacheBreakpoints(messages, provider, modelId);
 
 // Build provider-specific thinking / reasoning options.
 const pinnedThinkingMode: ThinkingMode = (opts.thinkingMode ?? "off") as ThinkingMode;
@@ -1199,13 +1275,14 @@ const modelTags = getModel(modelId).tags;
         break;
     }
   }
-  // OpenAI prompt cache key hint (MemoChain v0.2.0 Phase A): gives OpenAI
-  // direct routes a stable routing key per MemoChain session so prefix caches
-  // hit reliably across turns.
-  if (memoChain && memoSessionId && provider === "openai") {
+  // OpenAI prompt cache key hint: a stable routing key per session lets
+  // OpenAI's prefix cache hit reliably across turns - not just for
+  // MemoChain sessions (2026-12-03: widened to ALL OpenAI sessions; a
+  // mid-run model call changing keys would break cache affinity).
+  if (memoSessionId && provider === "openai") {
     thinkingProviderOpts.openai = {
       ...(thinkingProviderOpts.openai ?? {}),
-      promptCacheKey: `memochain:${memoSessionId}`,
+      promptCacheKey: `kai:${memoSessionId}`,
     };
   }
   const hasProviderOpts = Object.keys(thinkingProviderOpts).length > 0;
@@ -1282,6 +1359,7 @@ const modelTags = getModel(modelId).tags;
   // the whole point. The counterfactual (full-set chars) vs actual (diet
   // chars) feeds the honest tool-savings ledger once per run.
   let prunedTools: Record<string, unknown> = socialPruned as Record<string, unknown>;
+  let codeDietApplied = false;
   if (codeMode) {
     const diet = new Set(CODE_MODE_TOOLS);
     const fullEntries = Object.entries(socialPruned as Record<string, unknown>);
@@ -1299,12 +1377,42 @@ const modelTags = getModel(modelId).tags;
       );
     } else {
       prunedTools = Object.fromEntries(dietEntries);
+      codeDietApplied = true;
+      const toolWireChars = ([name, t]: [string, unknown]): number => {
+        const rec = t && typeof t === "object" ? (t as Record<string, unknown>) : null;
+        const descLen = typeof rec?.description === "string" ? rec.description.length : 0;
+        let schemaLen = 0;
+        const schema = rec?.inputSchema;
+        if (schema && typeof schema === "object") {
+          const maybeJson = (schema as { jsonSchema?: unknown }).jsonSchema;
+          if (maybeJson !== undefined) {
+            try {
+              schemaLen = JSON.stringify(maybeJson).length;
+            } catch {
+              schemaLen = 0;
+            }
+          } else {
+            try {
+              schemaLen = JSON.stringify(
+                z.toJSONSchema(schema as Parameters<typeof z.toJSONSchema>[0]),
+              ).length;
+            } catch {
+              try {
+                schemaLen = JSON.stringify(schema).length;
+              } catch {
+                schemaLen = 0;
+              }
+            }
+          }
+        }
+        return name.length + descLen + schemaLen;
+      };
       const counterfactualChars = fullEntries.reduce(
-        (acc, [, t]) => acc + JSON.stringify(t).length,
+        (acc, entry) => acc + toolWireChars(entry),
         0,
       );
       const actualChars = dietEntries.reduce(
-        (acc, [, t]) => acc + JSON.stringify(t).length,
+        (acc, entry) => acc + toolWireChars(entry),
         0,
       );
       noteToolSavings(
@@ -1355,7 +1463,7 @@ const modelTags = getModel(modelId).tags;
       thinkingMode: String(thinkingMode),
       systemPrompt: systemWithNotices,
       toolNames: Object.keys(fencedTools).sort(),
-      mcpServerCount: opts.mcpSummary?.length ?? 0,
+      mcpServerCount: codeDietApplied ? 0 : (opts.mcpSummary?.length ?? 0),
       messageCount: finalMessages.length,
     }),
   );
@@ -1455,19 +1563,21 @@ const modelTags = getModel(modelId).tags;
               opts.onCompact?.({ droppedCount: stepFold.foldedMessages, kind: "memo-fold" });
               await memoChainFactSheet(memoSessionId, stepFold.newlyFolded);
               // FAIL-OPEN: same contract as the pre-run chain above.
-              void resolveCheapFoldModel()
-                .then((cheap) =>
-                  memoChainExtractFactsAsync(
-                    memoSessionId,
-                    stepFold.newlyFolded,
-                    model,
-                    cheap?.model ?? null,
-                    extractionLedgerCtx
-                      ? { ...extractionLedgerCtx, cheapModelId: cheap?.id ?? null }
-                      : null,
-                  ),
-                )
-                .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+              if (runLlmFactExtraction) {
+                void resolveCheapFoldModel()
+                  .then((cheap) =>
+                    memoChainExtractFactsAsync(
+                      memoSessionId,
+                      stepFold.newlyFolded,
+                      model,
+                      cheap?.model ?? null,
+                      extractionLedgerCtx
+                        ? { ...extractionLedgerCtx, cheapModelId: cheap?.id ?? null }
+                        : null,
+                    ),
+                  )
+                  .catch((e) => console.warn("MemoChain fact extraction failed (fail-open):", e));
+              }
             }
           }
         } catch (e) {
@@ -1508,12 +1618,19 @@ const modelTags = getModel(modelId).tags;
       if (nudge) {
         loopNudgeMessage = null;
         return {
-          messages: [...messages, { role: "user", content: nudge }],
+          messages: extendCacheBreakpointTail(
+            [...messages, { role: "user", content: nudge }],
+            provider,
+            modelId,
+          ),
         };
       }
-      return messages === stepMessages
+      // MID-RUN CACHE EXTENSION: mark the (possibly new) tail so this step's
+      // request re-uses the previous steps' cached prefix at cache-read price.
+      const tailMarked = extendCacheBreakpointTail(messages, provider, modelId);
+      return tailMarked === stepMessages
         ? undefined
-        : { messages };
+        : { messages: tailMarked };
     },
     ...(hasProviderOpts ? { providerOptions: thinkingProviderOpts } : {}),
     onChunk: (chunk) => {

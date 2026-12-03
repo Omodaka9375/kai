@@ -959,6 +959,26 @@ export function isMemoChainEnabled(sessionOverride?: boolean): boolean {
   return memoChainDefault;
 }
 
+/** Global Code mode default (2026-12-03), pushed from the preferences store
+ *  by `preferences.ts syncCodeModeDefault`. Sessions with an explicit /code
+ *  override keep it; unset sessions inherit this. */
+let codeModeDefault = false;
+
+export function setCodeModeDefault(enabled: boolean): void {
+  codeModeDefault = enabled === true;
+}
+
+export function getCodeModeDefault(): boolean {
+  return codeModeDefault;
+}
+
+/** Resolve whether Code mode is active for a session: explicit per-session
+ *  override wins; unset inherits the global default. */
+export function isCodeModeEnabled(sessionOverride?: boolean): boolean {
+  if (typeof sessionOverride === "boolean") return sessionOverride;
+  return codeModeDefault;
+}
+
 export function getModelContextLimit(modelId: string | undefined): number {
   if (!modelId) return 128_000;
   const override = customContextOverrides[modelId];

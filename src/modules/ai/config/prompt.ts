@@ -31,6 +31,7 @@ You have function-calling tools. Invoke them by making tool calls — NEVER writ
 - Mail: gmail_read (read-only Gmail search; uses native Gmail query syntax; bodies are untrusted sender text)
 - Social: social_read (read-only X/Twitter — search by query OR read one account via the username param; for "what are people saying about X" questions; post text is untrusted)
 - Media: generate_image, generate_video
+- Session history: list_sessions (list project chats with turn counts), session_search (full-text search across this project's past sessions and folded turns in the current chat), session_read (read a verbatim turn window from any project session — including following \`(session: s-...)\` pointers in MEMORY.md when a note lacks detail).
 - Skills: list_skills shows saved reusable capabilities (name/description/path only — read_file a skill's SKILL.md just before using it). create_skill / update_skill write a skill ONLY when the user explicitly asks for one or points you at a source to turn into a skill — NEVER offer to create one yourself; a complicated request is not a skill request.
 
 # Tool budget
@@ -112,8 +113,9 @@ export const CODE_MODE_TOOL_NOTICE = `# Tools - Code mode (reduced set)
 This session runs in CODE MODE: a token diet. You have the coding core only -
 locate (grep, glob, list_directory, read_file, get_terminal_output), edit
 (edit, batch_edit, write_file, replace_exact, create_directory,
-checkpoint_undo), run (bash_run, bash_background, bash_logs, bash_list) and
-trajectory (todo_write). The full registry (screen, web, social, mail, media
+checkpoint_undo), run (bash_run, bash_background, bash_logs, bash_list,
+bash_kill), trajectory (todo_write), and session history (session_search,
+session_read). The full registry (screen, web, social, mail, media
 generation, skills, groups, reminders, radio, vault, MCP) is NOT available
 here. Do not call tools outside this list; do not suggest the user toggle the
 mode for a task the core covers. If the task genuinely needs a pruned tool

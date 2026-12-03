@@ -12,6 +12,7 @@ import { compactModelMessagesDetailed } from "./compact";
 import { summarizeMediaOutputs } from "./media/modelSummary";
 import type { ProviderKeys } from "./keyring";
 import { mcpManager } from "./mcpManager";
+import { getSessionMcpServers } from "./mcpLazy";
 import { buildSessionState } from "./sessionState";
 import { appendSessionEvent, sessionEventsClear } from "./sessionEvents";
 import type { FileSnapshot } from "./fileTracker";
@@ -272,7 +273,7 @@ export function createContextAwareTransport(deps: Deps) {
         ? null
         : await loadProjectMemoryCached(live.workspaceRoot, projectNative);
     const autoMemoryBlock = autoMemory?.trim()
-      ? `\n\n## AUTO MEMORY — Agent-written project knowledge\n${autoMemory.trim()}`
+      ? `\n\n## AUTO MEMORY — Agent-written project knowledge\nNote: entries stamped \`(session: s-...)\` are live pointers — call \`session_search\` or \`session_read\` with that sessionId when a note lacks exact code, errors, or commands.\n\n${autoMemory.trim()}`
       : "";
     // WORKSPACE TRUST (2026-11-25): a project the user has not trusted gets
     // an explicit untrusted-notice AROUND its repo-sourced rules/memory so
@@ -339,8 +340,17 @@ export function createContextAwareTransport(deps: Deps) {
     const messagesForRun = envWithRelevance
       ? injectEnvIntoLastUser(summarized, envWithRelevance)
       : summarized;
-    // Gather MCP tools from all connected servers.
-    const mcpTools = mcpManager.getActiveTools();
+    // DEFERRED MCP TOOL SCHEMAS (2026-12-03 input-spend fix): ship tool
+    // schemas ONLY for servers the model activated for this session
+    // (mcp_use_server); the rest are listed by NAME in the system prompt
+    // with the activation pointer. A few connected servers otherwise cost
+    // 15-30k tokens of schemas on EVERY step of every turn.
+    const activeMcpNames =
+      sessionId !== "unknown" ? getSessionMcpServers(sessionId) : new Set<string>();
+    const hasActiveMcp = activeMcpNames.size > 0;
+    const mcpTools = hasActiveMcp
+      ? mcpManager.getToolsForServersByName(activeMcpNames)
+      : mcpManager.getActiveTools();
     const mcpSummary = mcpManager.getConnectedServerSummaries();
 
     // REPLY STYLE (2026-11-19): structured "how to write to me" fields from

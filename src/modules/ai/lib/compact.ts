@@ -489,6 +489,18 @@ function truncateLargeToolResult(part: ToolPart): { changed: boolean; part: Tool
   };
 }
 
+/** FLAT-FLOOR STALE-READ ELISION (2026-12-03 input-spend fix): on 1M-context
+ *  models the old 40%-of-limit trigger meant stale read_file bodies rode
+ *  every step until ~400k tokens of history accumulated. Dead weight is
+ *  dead weight at any window size: elide superseded reads once the
+ *  conversation holds a modest flat floor (30k tokens) OR crosses 40% of
+ *  the effective limit — whichever comes first. Cache note: this runs at
+ *  SEND time (turn boundary), before breakpoints are applied, so on cached
+ *  providers it eats the prefix-cache benefit of those dead turns —
+ *  deliberately, because dead file bodies are re-billed on every subsequent
+ *  step FOREVER otherwise, which strictly dominates the one-time re-prefill. */
+const STALE_READ_FLOOR_TOKENS = 30_000;
+
 export function compactModelMessagesDetailed(
   messages: ModelMessage[],
   contextLimit: number,
@@ -502,8 +514,12 @@ export function compactModelMessagesDetailed(
   const effectiveLimit = effectiveContextLimit(contextLimit);
 
   // ── Phase 1: drop superseded reads (stale file content) ──
-  // Trigger earlier — at 40% of effective limit, not 50%.
-  if (approxTokens >= 0.4 * effectiveLimit) {
+  // Trigger at the flat floor OR 40% of effective limit, whichever is lower
+  // (see STALE_READ_FLOOR_TOKENS above).
+  if (
+    approxTokens >= STALE_READ_FLOOR_TOKENS ||
+    approxTokens >= 0.4 * effectiveLimit
+  ) {
     const r = dropSupersededReads(working);
     if (r.touched) {
       working = r.out;

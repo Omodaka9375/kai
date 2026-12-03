@@ -56,8 +56,11 @@ export const CODE_MODE_TOOLS: readonly string[] = [
   "bash_background",
   "bash_logs",
   "bash_list",
-  // Trajectory
+  "bash_kill",
+  // Trajectory & closed-loop session history
   "todo_write",
+  "session_search",
+  "session_read",
 ];
 
 /** Core tools: filesystem, editing, shell, terminal — always available. */

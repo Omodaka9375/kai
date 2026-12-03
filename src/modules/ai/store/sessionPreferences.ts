@@ -1,5 +1,5 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
-import { isMemoChainEnabled, type ModelId } from "../config";
+import { isCodeModeEnabled, isMemoChainEnabled, type ModelId } from "../config";
 
 export type SessionPreferences = {
   /** Runtime identity; allows the project control center to group sessions
@@ -157,4 +157,16 @@ export function isMemoChainActiveForSession(
 ): boolean {
   const override = sessionId ? getSessionPreferences(sessionId).memoChain : undefined;
   return isMemoChainEnabled(override);
+}
+
+/** Resolve whether Code mode is active for a given session (2026-12-03):
+ *  explicit per-session override (from /code) wins; unset inherits the
+ *  global default (`codeModeEnabled` from Settings). */
+export function isCodeModeActiveForSession(
+  sessionId: string | null | undefined,
+): boolean {
+  const override = sessionId
+    ? getSessionPreferences(sessionId).codeMode
+    : undefined;
+  return isCodeModeEnabled(override);
 }

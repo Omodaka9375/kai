@@ -20,8 +20,13 @@
  * shipped) into the savings ledger only when an actual clip happened.
  */
 
-/** Backstop: ~50k tokens of text. Normal tool results are well under. */
-export const MAX_OUTPUT_CHARS = 200_000;
+/** Backstop cap for a single tool result's model-bound text.
+ *  2026-12-03 input-spend fix: 200k chars (~50k tokens) let one runaway MCP
+ *  / scrape result dominate multiple steps of context at full price. 60k
+ *  chars (~15k tokens) still dwarfs any legitimate single result (read_file
+ *  pages, grep, bounded shell output are all far below) while capping the
+ *  pathological ones; the in-band note tells the model to narrow and re-run. */
+export const MAX_OUTPUT_CHARS = 60_000;
 
 export type CappedResult = {
   value: unknown;

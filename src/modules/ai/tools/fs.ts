@@ -22,7 +22,7 @@ export function buildFsTools(ctx: ToolContext) {
     read_file: tool({
       needsApproval: false,
       description:
-        "Read a KNOWN file's content (page large files with offset/limit; max 2000 lines / 25KB per call). To locate code, use `grep` (contents) or `glob` (paths) FIRST — do not read files one-by-one across a tree you haven't narrowed. Also handles PDF, DOCX, ZIP/JAR, audio, and images (png/jpg/webp/gif/tiff; OCR only if a tesseract binary is installed, otherwise dimensions only). Returns a short preview if unchanged since your last read; pass `force: true` to re-fetch in full. Refuses oversized files and secrets (.env, keys, credentials).",
+        "Read a KNOWN file (pages of max 2000 lines / 25KB via offset/limit; locate code with grep/glob FIRST). Handles PDF, DOCX, ZIP, audio, images (OCR needs tesseract installed). Unchanged since your last read → short preview; `force: true` refetches in full; echo the returned etag via if_none_match for a tiny not_modified response. Refuses oversized files and secrets (.env, keys).",
       inputSchema: z.object({
         path: z
           .string()
@@ -41,11 +41,11 @@ export function buildFsTools(ctx: ToolContext) {
         force: z
           .boolean()
           .optional()
-          .describe("Bypass the unchanged-dedup cache and return the full content even if the file hasn't changed since the last read."),
+          .describe("Bypass the unchanged cache; return the full content."),
         etag: z
           .string()
           .optional()
-          .describe("Content hash returned with this read - echo it back via if_none_match on re-reads to get a tiny not_modified response instead of the full body."),
+          .describe("Content hash from this read; echo via if_none_match on re-reads for a tiny not_modified response."),
         if_none_match: z
           .string()
           .optional()

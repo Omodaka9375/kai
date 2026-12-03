@@ -1190,4 +1190,55 @@ describe("MemoChain v0.2.0 Phases A-D upgrades (tool compaction, cheap routing, 
       "if (memoChain && memoSessionId && stepsSeen > 0 && (!passthroughSafe || stepOverBudget))",
     );
   });
+
+  it("shouldRunLlmFactExtraction skips frontier models and keeps small/mid/local models on", async () => {
+    const { shouldRunLlmFactExtraction } = await import("./memochain");
+    // Frontier models (intelligence 5) skip background LLM fact extraction.
+    expect(shouldRunLlmFactExtraction("anthropic", "claude-opus-5")).toBe(false);
+    expect(shouldRunLlmFactExtraction("anthropic", "claude-fable-5")).toBe(false);
+    expect(shouldRunLlmFactExtraction("openai", "gpt-5.6-sol")).toBe(false);
+    expect(shouldRunLlmFactExtraction("openai", "gpt-5.5")).toBe(false);
+    expect(shouldRunLlmFactExtraction("google", "gemini-4-carbon")).toBe(false);
+    expect(shouldRunLlmFactExtraction("google", "gemini-3.1-pro")).toBe(false);
+    // Small / mid-tier / fast models keep LLM extraction on.
+    expect(shouldRunLlmFactExtraction("anthropic", "claude-haiku-4-5")).toBe(true);
+    expect(shouldRunLlmFactExtraction("anthropic", "claude-sonnet-4-6")).toBe(true);
+    expect(shouldRunLlmFactExtraction("openai", "gpt-5.4-mini")).toBe(true);
+    expect(shouldRunLlmFactExtraction("openai", "gpt-5.6-luna")).toBe(true);
+    expect(shouldRunLlmFactExtraction("google", "gemini-2.5-flash")).toBe(true);
+    // Local / compat endpoints always keep LLM extraction on.
+    expect(shouldRunLlmFactExtraction("openai-compatible", "openai-compatible-custom")).toBe(true);
+    expect(shouldRunLlmFactExtraction("openai-compatible", "qwen3-32b")).toBe(true);
+    // Agent wires both fold sites behind runLlmFactExtraction.
+    const { readFileSync } = await import("node:fs");
+    const agentSrc = readFileSync(new URL("./agent.ts", import.meta.url), "utf8");
+    expect(agentSrc).toContain("shouldRunLlmFactExtraction(provider, modelId)");
+    expect((agentSrc.match(/if \(runLlmFactExtraction\)/g) ?? []).length).toBe(2);
+  });
+
+  it("memoChainMemorySections and renderRecalledFence carry session/step pointers for closed-loop follow-up", async () => {
+    const { native } = await import("./native");
+    const { memoChainMemorySections, renderRecalledFence } = await import("./memochain");
+    const { createFenceState } = await import("./fence");
+
+    vi.mocked(native.memochainRecall).mockResolvedValue({
+      summary: "Earlier asks:\n- migrate db",
+      factsText: "- [f1] DB runs on db.internal:5433",
+      activeFactsCount: 1,
+      step: 4,
+      stateDigest: "d4",
+      chunks: [{ score: 0.91, step: 2, role: "assistant", text: "Switched to prc_v2" }],
+    });
+
+    const fs = createFenceState();
+    const sections = await memoChainMemorySections("s-ptr-1", [user("what column?")], fs);
+    expect(sections?.summaryBlock).toContain("session: s-ptr-1");
+    expect(sections?.summaryBlock).toContain("session_search");
+    expect(sections?.summaryBlock).toContain("session_read");
+    expect(sections?.recalledBlock).toContain("session: s-ptr-1");
+    expect(sections?.recalledBlock).toContain("fold step 2");
+    expect(renderRecalledFence([{ score: 0.8, step: 3, role: "user", text: "hi" }], fs)).toContain(
+      "(fold step 3, score 0.8)",
+    );
+  });
 });

@@ -37,8 +37,8 @@ describe("capMemoryForPrompt", () => {
     expect(out).toContain("C:/mem/MEMORY.md");
     // Starts at an entry boundary after the notice.
     expect(out).toMatch(/\[kai-memory\][^\n]*\n\n## 2026-/);
-    // Cap honored (notice overhead allowed).
-    expect(out.length).toBeLessThanOrEqual(25 * 1024 + 400);
+    // Cap honored (notice overhead allowed) - 8KB lean cache (2026-12-03).
+    expect(out.length).toBeLessThanOrEqual(8 * 1024 + 400);
   });
 
   it("snaps the window start to a `## ` entry header", () => {
@@ -58,7 +58,7 @@ describe("capMemoryForPrompt", () => {
 
   it("keeps the newest lines when the file is long but byte-small", () => {
     // 300 tiny lines fit the byte cap — the whole file loads regardless of
-    // the 200-line preference (bytes are the real constraint).
+    // the 80-line preference (bytes are the real constraint).
     const content = Array.from({ length: 300 }, (_, i) => `l${i}`).join("\n");
     const out = capMemoryForPrompt(content, "mem.md");
     expect(out).toContain("l299");

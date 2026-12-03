@@ -40,6 +40,7 @@ import {
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   emitKeysChanged,
+  setCodeModeEnabled,
   setDefaultModel,
   setMemoChainEnabled,
   setOpenaiCompatibleBaseURL,
@@ -137,6 +138,7 @@ export function ModelsSection() {
       />
 
       <MemoChainBlock />
+      <CodeModeBlock />
 
       <CostTrackerBlock />
 
@@ -784,6 +786,43 @@ function MemoChainBlock() {
               checked={enabled}
               onCheckedChange={(checked) => {
                 void setMemoChainEnabled(checked);
+              }}
+            />
+          </div>
+        </FieldRow>
+      </div>
+    </div>
+  );
+}
+
+/** Code mode global default (2026-12-03): token diet on by default — new
+ *  and non-overridden sessions ship the ~20-tool coding core + slim prompt.
+ *  Sessions override with /code or /code off. */
+function CodeModeBlock() {
+  const enabled = usePreferencesStore((s) => s.codeModeEnabled);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <Label>Code mode (token diet)</Label>
+        <span className="text-[10.5px] text-muted-foreground">
+          Run sessions on the reduced coding toolset by default (~20 tools
+          instead of ~75, slim system prompt) — a large cut of input-token
+          spend on every step of every turn. Sessions can override with
+          /code and /code off. MCP tools stay deferred behind mcp_use_server
+          either way.
+        </span>
+      </div>
+      <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
+        <FieldRow label="Default">
+          <div className="flex flex-1 items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              Enable Code mode for sessions by default
+            </span>
+            <Switch
+              aria-label="Enable Code mode by default"
+              checked={enabled}
+              onCheckedChange={(checked) => {
+                void setCodeModeEnabled(checked);
               }}
             />
           </div>

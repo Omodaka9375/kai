@@ -460,6 +460,29 @@ const REGISTRY: Record<string, ToolPresentation> = {
     fence: false,
     remoteSurface: false,
   },
+  session_search: {
+    label: "Search sessions",
+    status: (a) => `Searching sessions for ${ellipsize(String(a.query ?? ""), 40)}`,
+    summary: (a) => str(a, "query"),
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
+  session_read: {
+    label: "Read session",
+    status: (a) => `Reading session ${str(a, "sessionId") ?? "current"}`,
+    summary: (a) => {
+      const sid = str(a, "sessionId") ?? "current";
+      const from = typeof a.fromTurn === "number" ? a.fromTurn : null;
+      const to = typeof a.toTurn === "number" ? a.toTurn : null;
+      if (from != null && to != null) return `${sid} (${from}..${to})`;
+      if (from != null) return `${sid} (from ${from})`;
+      return sid;
+    },
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
 
   // ── Structure / delegation ────────────────────────────────────────────
   todo_write: {
@@ -714,6 +737,22 @@ const REGISTRY: Record<string, ToolPresentation> = {
     summary: (a) => str(a, "name"),
     effect: "COMMITTED",
     fence: true,
+    remoteSurface: false,
+  },
+  mcp_use_server: {
+    label: "MCP activate",
+    status: (a) => `Activating MCP server ${String(a.name ?? "")}`,
+    summary: (a) => str(a, "name"),
+    effect: "COMMITTED",
+    fence: false,
+    remoteSurface: false,
+  },
+  mcp_stop_server: {
+    label: "MCP deactivate",
+    status: (a) => `Deactivating MCP server ${String(a.name ?? "")}`,
+    summary: (a) => str(a, "name"),
+    effect: "COMMITTED",
+    fence: false,
     remoteSurface: false,
   },
   mcp_list_servers: {

@@ -96,11 +96,28 @@ describe("project chat grid store", () => {
     });
   });
 
-  it("resolveGridLayout: hero renders as a 2x4 grid with the hero flag", () => {
-    // The 2x4 with card 0 spanning 2x2 gives: one 50%-width 100%-height card
-    // on the left + a 2x2 square of smaller cards on the right (capacity 5).
-    const hero = resolveGridLayout("hero", 5);
-    expect(hero).toEqual({ layout: { rows: 2, cols: 4 }, hero: true });
+  it("resolveGridLayout: hero uses 2x4 up to 5 projects and extends to 2x5 for 6+ projects", () => {
+    // Up to 5 projects: 2x4 grid with card 0 spanning 2x2 (1 hero + 2x2 right).
+    for (let n = 1; n <= 5; n++) {
+      expect(resolveGridLayout("hero", n)).toEqual({
+        layout: { rows: 2, cols: 4 },
+        hero: true,
+      });
+    }
+    // 6-7+ projects (5-6 side projects next to the hero): extends to 2x5
+    // (1 hero spanning 2x2 + 2x3 right, capacity 7).
+    expect(resolveGridLayout("hero", 6)).toEqual({
+      layout: { rows: 2, cols: 5 },
+      hero: true,
+    });
+    expect(resolveGridLayout("hero", 7)).toEqual({
+      layout: { rows: 2, cols: 5 },
+      hero: true,
+    });
+    expect(resolveGridLayout("hero", 9)).toEqual({
+      layout: { rows: 2, cols: 5 },
+      hero: true,
+    });
   });
 
   it("the shape catalog covers every shape id with a capacity", () => {
@@ -123,8 +140,8 @@ describe("project chat grid store", () => {
     }
   });
 
-  it("hero capacity is 5: one tall card + four in the right square", () => {
+  it("hero capacity is 7: one tall card + up to six (2x3) on the right", () => {
     const hero = GRID_LAYOUT_SHAPES.find((s) => s.id === "hero");
-    expect(hero?.capacity).toBe(5);
+    expect(hero?.capacity).toBe(7);
   });
 });
