@@ -33,11 +33,33 @@ const MIGRATION_MARKER = "__migrated_to_projects__";
 const messagesKey = (id: string) => `messages:${id}`;
 
 // The active store. Swapped by `setSessionsScope` to a per-project file so two
+// projects never write one file (see setSessionsScope).
 // concurrent KAI instances on different projects never clobber each other's
 // chat history — the store writes the whole JSON file on every save(), so a
 // shared file makes parallel sessions a last-writer-wins data race.
 let store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
 let currentScopePath: string = STORE_PATH;
+
+// STORE CACHE (2026-12-05 freeze): one LazyStore per scoped file. Every
+// cross-scope read/write used to construct `new LazyStore(path)` per call —
+// with several Workspaces projects streaming, that read+JSON.parsed the
+// ENTIRE session file (multi-MB here) on every ~300ms persist flush per
+// project, all on the webview main thread. LazyStore re-reads the file at
+// construction; caching one instance per path amortizes that to once per
+// file per boot. `setSessionsScope` drops the cache entry it takes over so a
+// stale cached instance can never race the active `store` (both classes are
+// thin frontends over the same on-disk file, but the swap contract stays
+// explicit: the ACTIVE scope is always the module `store`, never a cache
+// entry — `writePreparedMessages` bypasses the cache for the active scope).
+const scopedStoreCache = new Map<string, LazyStore>();
+function scopedStore(path: string): LazyStore {
+  let s = scopedStoreCache.get(path);
+  if (!s) {
+    s = new LazyStore(path, { defaults: {}, autoSave: 200 });
+    scopedStoreCache.set(path, s);
+  }
+  return s;
+}
 
 /** Stable 64-bit FNV-1a (base36) of a workspace path — compact, filename-safe. */
 function projectKey(root: string | null | undefined, env?: WorkspaceEnv): string | null {
@@ -116,6 +138,10 @@ export async function setSessionsScope(
   currentScopePath = path;
   scopeOwnerRoot = root ?? null;
   scopeOwnerEnv = env;
+  // The new active scope is now owned by the module `store`; drop any
+  // cached LazyStore for it so a later cross-scope write cannot keep a
+  // second instance alive against the active one.
+  scopedStoreCache.delete(path);
   store = new LazyStore(path, { defaults: {}, autoSave: 200 });
 }
 
@@ -249,7 +275,7 @@ export async function loadAll(): Promise<LoadedSessions> {
 
 export async function loadAllForRoot(root: string | null | undefined, env?: WorkspaceEnv): Promise<LoadedSessions> {
   if (scopedPath(root, env) === currentScopePath) return loadAll();
-  const scoped = new LazyStore(scopedPath(root, env), { defaults: {}, autoSave: 200 });
+  const scoped = scopedStore(scopedPath(root, env));
   const sessions = (await scoped.get<SessionMeta[]>(KEY_SESSIONS).catch(() => [])) ?? [];
   let activeId = (await scoped.get<string | null>(KEY_ACTIVE).catch(() => null)) ?? null;
   if (activeId && !sessions.some((s) => s.id === activeId)) activeId = null;
@@ -258,7 +284,7 @@ export async function loadAllForRoot(root: string | null | undefined, env?: Work
 
 export async function loadMessagesForRoot(root: string | null | undefined, id: string, env?: WorkspaceEnv): Promise<UIMessage[] | null> {
   if (scopedPath(root, env) === currentScopePath) return loadMessages(id);
-  const scoped = new LazyStore(scopedPath(root, env), { defaults: {}, autoSave: 200 });
+  const scoped = scopedStore(scopedPath(root, env));
   const raw = await scoped.get<unknown>(messagesKey(id)).catch(() => null);
   if (!Array.isArray(raw)) return null;
   // LEGACY BLOAT SLIM + LOAD CAP (2026-12-03 freeze): this cross-scope path
@@ -275,7 +301,7 @@ export async function loadMessagesForRoot(root: string | null | undefined, id: s
 
 export async function saveSessionsListForRoot(root: string | null | undefined, sessions: SessionMeta[], env?: WorkspaceEnv): Promise<void> {
   if (scopedPath(root, env) === currentScopePath) return saveSessionsList(sessions);
-  const scoped = new LazyStore(scopedPath(root, env), { defaults: {}, autoSave: 200 });
+  const scoped = scopedStore(scopedPath(root, env));
   const owner = normalizeWorkspacePath(root);
   const own = sessions.filter((s) =>
     normalizeWorkspacePath(s.workspaceRoot) === owner &&
@@ -288,7 +314,7 @@ export async function saveSessionsListForRoot(root: string | null | undefined, s
 
 export async function saveActiveIdForRoot(root: string | null | undefined, id: string | null, env?: WorkspaceEnv): Promise<void> {
   if (scopedPath(root, env) === currentScopePath) return saveActiveId(id);
-  const scoped = new LazyStore(scopedPath(root, env), { defaults: {}, autoSave: 200 });
+  const scoped = scopedStore(scopedPath(root, env));
   await scoped.set(KEY_ACTIVE, id);
   await scoped.save().catch(() => {});
 }
@@ -375,10 +401,7 @@ export async function saveActiveId(id: string | null): Promise<void> {
       (ownerEnv?.kind !== "wsl" || meta?.workspaceEnv?.kind === "wsl" && meta.workspaceEnv.distro === ownerEnv.distro);
     if (r != null && owner != null && (r !== owner || !sameEnv)) {
       // Foreign id — write it to its own project file instead.
-      const s = new LazyStore(scopedPath(meta?.workspaceRoot, meta?.workspaceEnv), {
-        defaults: {},
-        autoSave: 200,
-      });
+      const s = scopedStore(scopedPath(meta?.workspaceRoot, meta?.workspaceEnv));
       await s.set(KEY_ACTIVE, id);
       await s.save().catch(() => {});
       return;
@@ -576,7 +599,7 @@ export async function saveMessagesForRoot(
   archiveSessionMessages(id, messages);
   const toStore = prepareMessagesForStore(messages);
   if (!toStore) return;
-  const scoped = new LazyStore(scopedPath(root, env), { defaults: {}, autoSave: 200 });
+  const scoped = scopedStore(scopedPath(root, env));
   if (await refuseEmptyOverwrite(scoped, id, toStore)) return;
   await writePreparedMessages(scopedPath(root, env), id, toStore);
 }
@@ -713,15 +736,17 @@ function prepareMessagesForStore(messages: UIMessage[]): unknown[] | null {
 }
 
 /** Write a prepared message blob into the store file at `path`. Uses the
- *  module store when `path` is the current scope (the common case); opens a
- *  short-lived LazyStore for the re-routed cross-scope case. */
+ *  module store when `path` is the current scope (the common case); uses the
+ *  per-path CACHED LazyStore for the re-routed cross-scope case (2026-12-05
+ *  freeze fix - a fresh LazyStore per call re-read + re-parsed the whole
+ *  multi-MB session file on every ~300ms flush of every background project). */
 async function writePreparedMessages(
   path: string,
   id: string,
   toStore: unknown[],
 ): Promise<void> {
   if (path !== currentScopePath) {
-    const s = new LazyStore(path, { defaults: {}, autoSave: 200 });
+    const s = scopedStore(path);
     await s.set(messagesKey(id), toStore as UIMessage[]);
     await s.save().catch(() => {});
     return;
