@@ -36,6 +36,26 @@ const FIT_DEBOUNCE_MS = 8;
 const PTY_RESIZE_DEBOUNCE_MS = 256;
 const SNAPSHOT_SCROLLBACK_CAP = 5_000;
 
+// ── LIVE-OUTPUT PACING (2026-12-06 flood-freeze fix) ────────────────────────
+// The Rust PTY flusher pushes bytes every 4ms; writeLiveToSlot used to hand
+// every chunk STRAIGHT to term.write(). A flooding child (vitest/cargo test
+// suites, `pnpm install` with progress spam) saturated xterm's parser on the
+// webview main thread for seconds at a time and the whole UI froze. Now:
+//   * a direct write ONLY when nothing is queued and the chunk fits the
+//     per-frame budget (keeps typing latency at zero),
+//   * anything else joins a bounded backlog drained at a fixed byte budget
+//     per animation frame, so input/paint events get their frame slice,
+//   * a flood that outruns the backlog cap drops it (keeping the newest tail)
+//     and prints a visible truncation notice, like the PTY-side OVERFLOW_NOTICE.
+// Note requestAnimationFrame stops firing while the window is hidden, so a
+// backlog that built up in the background drains (paced) on the next visible
+// frame; while hidden it just accumulates under the same cap.
+const LIVE_WRITE_BUDGET_BYTES = 192 * 1024;
+const LIVE_BACKLOG_CAP_BYTES = 4 * 1024 * 1024;
+const LIVE_OVERFLOW_NOTICE_BYTES = new TextEncoder().encode(
+  "\r\n\x1b[7m[kai] high-volume output truncated to keep the app responsive\x1b[27m\r\n",
+);
+
 export type SlotAdapter = {
   resolveLeaf(leafId: number): LeafBridge | null;
   evictLeaf(leafId: number): void;
@@ -76,6 +96,11 @@ export type Slot = {
    *  only while a replay is running; set by replayBacklog (see
    *  writeLiveToSlot for why live output forces it). */
   finishReplay: (() => void) | null;
+  /** LIVE-OUTPUT PACING (2026-12-06): queued PTY chunks drained by
+   *  drainLiveBacklog at LIVE_WRITE_BUDGET_BYTES per animation frame. */
+  liveBacklog: Uint8Array[];
+  /** Pending rAF drain ticket for liveBacklog (null when none scheduled). */
+  liveRaf: number | null;
   webglRecoveryTimer: ReturnType<typeof setTimeout> | null;
   /** Once-per-bind: the first keystroke forwarded to the PTY is file-logged
    *  (input-path proof — see term.onData in createSlot). */
@@ -164,6 +189,8 @@ function createSlot(): Slot {
     unhideTimer: null,
     replayTimer: null,
     finishReplay: null,
+    liveBacklog: [],
+    liveRaf: null,
     webglRecoveryTimer: null,
     sawKeystroke: false,
     lastCols: term.cols,
@@ -400,7 +427,61 @@ function replayBacklog(
  */
 export function writeLiveToSlot(slot: Slot, bytes: Uint8Array): void {
   if (slot.finishReplay) slot.finishReplay();
-  slot.term.write(bytes);
+  if (bytes.length === 0) return;
+  // Idle fast path: a chunk that fits the whole per-frame budget with nothing
+  // queued goes straight through - typing and normal command output keep
+  // zero added latency. Everything heavier joins the paced backlog.
+  if (
+    slot.liveRaf === null &&
+    slot.liveBacklog.length === 0 &&
+    bytes.length <= LIVE_WRITE_BUDGET_BYTES
+  ) {
+    slot.term.write(bytes);
+    return;
+  }
+  let incoming: Uint8Array = bytes;
+  let total = incoming.length;
+  for (const c of slot.liveBacklog) total += c.length;
+  if (total > LIVE_BACKLOG_CAP_BYTES) {
+    // Flood: keep the newest tail that fits plus a visible notice, drop the
+    // rest. Same contract as the Rust reader's MAX_PENDING overflow notice.
+    const room = LIVE_BACKLOG_CAP_BYTES - LIVE_OVERFLOW_NOTICE_BYTES.length;
+    if (incoming.length > room) incoming = incoming.subarray(incoming.length - room);
+    slot.liveBacklog.length = 0;
+    slot.liveBacklog.push(LIVE_OVERFLOW_NOTICE_BYTES.subarray(0));
+    total = LIVE_OVERFLOW_NOTICE_BYTES.length + incoming.length;
+  }
+  slot.liveBacklog.push(incoming);
+  scheduleLiveDrain(slot);
+}
+
+/** Schedule at most ONE rAF drain per slot; the drain reschedules itself
+ *  while the backlog is non-empty (drainLiveBacklow keeps ordering). */
+function scheduleLiveDrain(slot: Slot): void {
+  if (slot.liveRaf !== null) return;
+  slot.liveRaf = requestAnimationFrame(() => {
+    slot.liveRaf = null;
+    drainLiveBacklog(slot);
+  });
+}
+
+/** Write queued live bytes at a fixed byte budget per frame. Order is
+ *  preserved (FIFO, head split mid-chunk when needed). */
+function drainLiveBacklog(slot: Slot): void {
+  let budget = LIVE_WRITE_BUDGET_BYTES;
+  while (budget > 0 && slot.liveBacklog.length > 0) {
+    const chunk = slot.liveBacklog[0]!;
+    if (chunk.length <= budget) {
+      slot.liveBacklog.shift();
+      slot.term.write(chunk);
+      budget -= chunk.length;
+    } else {
+      slot.liveBacklog[0] = chunk.subarray(budget);
+      slot.term.write(chunk.subarray(0, budget));
+      budget = 0;
+    }
+  }
+  if (slot.liveBacklog.length > 0) scheduleLiveDrain(slot);
 }
 
 function bindSlot(slot: Slot, p: AcquireParams): void {
@@ -735,6 +816,12 @@ function detachSlotFromLeaf(slot: Slot): void {
   // Drop the drain handle too: a live write arriving after the unbind must
   // not flush a replay that belongs to the previous leaf's buffer.
   slot.finishReplay = null;
+  // LIVE-OUTPUT PACING: cancel any pending drain and drop the backlog - a
+  // queued flood must never leak into the next leaf that binds this slot
+  // (the snapshot/replay path carries the visible state instead).
+  if (slot.liveRaf !== null) cancelAnimationFrame(slot.liveRaf);
+  slot.liveRaf = null;
+  slot.liveBacklog.length = 0;
 
   cancelPendingUnhide(slot);
   slot.host.style.visibility = "";
