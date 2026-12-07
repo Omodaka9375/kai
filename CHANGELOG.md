@@ -9,6 +9,15 @@ All notable changes to the KAI terminal emulator project are documented in this 
 - Shadow/swarm merge: fixed the Linux empty-plan bug
 ---
 
+## [3.6.7]
+
+- Terminal: paced live PTY output at a per-frame byte budget - a flooding child (vitest/cargo suites) no longer owns the main thread; typed input and every other tab stay responsive, with a visible truncation notice on extreme floods.
+- Workspaces: fixed the multi-project persist freeze - per-path stores are now cached instead of re-read and re-parsed on every streaming flush (cd71afe).
+- Swarm chats: hardened the review findings - the shadow copy is kept when conflicts or deletions remain (re-diff works), the stop-then-apply busy-guard TOCTOU is closed, persona strip lists are synced with the standing-authority set, and the shared-tree fallback clamps `..` escapes (dot-collapse in every path-containment copy).
+- Swarm chats: keyed shadow-copy creation now serializes behind a process-wide lock (the 8 GiB aggregate budget can no longer be double-spent) and the copy size is re-checked at merge time.
+- Drift gates: three repeated mistake classes are now checked in the test suite with failure messages naming the fix - per-call store construction, whole-module `#![cfg]` gates (Linux CI), and probe-less redaction patterns (streaming freeze).
+---
+
 ## [3.6.5]
 
 - MemoChain: cloud + local folding fixed - the 80k cap is restored for cloud models (a 1M model was folding at 800k), the summary block stays pinned in passthrough, intra-turn tool loops fold, the system prompt is excluded from the hot-window count, and Step 0 / cheap-model ledger attribution are fixed.
