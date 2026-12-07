@@ -31,7 +31,10 @@ type Pattern = {
   replacer?: (m: string, ...groups: string[]) => string;
 };
 
-const PATTERNS: Pattern[] = [
+/** Exported for the probeGate drift test — every pattern must stay probe-gated
+ *  (an un-gated global regex over every tool output per token was the
+ *  streaming-render freeze, hit twice). */
+export const PATTERNS: Pattern[] = [
   {
     kind: "private-key-block",
     probe: ["BEGIN "],
