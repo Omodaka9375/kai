@@ -4,11 +4,6 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
-## [3.6.6]
-
-- Shadow/swarm merge: fixed the Linux empty-plan bug
----
-
 ## [3.6.7]
 
 - Terminal: paced live PTY output at a per-frame byte budget - a flooding child (vitest/cargo suites) no longer owns the main thread; typed input and every other tab stay responsive, with a visible truncation notice on extreme floods.
@@ -17,6 +12,13 @@ All notable changes to the KAI terminal emulator project are documented in this 
 - Swarm chats: keyed shadow-copy creation now serializes behind a process-wide lock (the 8 GiB aggregate budget can no longer be double-spent) and the copy size is re-checked at merge time.
 - Drift gates: three repeated mistake classes are now checked in the test suite with failure messages naming the fix - per-call store construction, whole-module `#![cfg]` gates (Linux CI), and probe-less redaction patterns (streaming freeze).
 ---
+
+
+## [3.6.6]
+
+- Shadow/swarm merge: fixed the Linux empty-plan bug
+---
+
 
 ## [3.6.5]
 
