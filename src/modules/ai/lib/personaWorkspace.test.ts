@@ -115,7 +115,23 @@ describe("excluded tools - desktop-UI-bound + global user-surface", () => {
       "reminder_cancel",
       // mcpTools.ts - global MCP config from a headless context
       "mcp_add_server",
+      // STANDING-AUTHORITY SYNC (2026-12-07): the four standing-authority
+      // names that were missing - skill bodies ride every future system
+      // prompt, delete_persona mutates the registry, save_memory writes
+      // MEMORY.md which is injected into every future session.
+      "create_skill",
+      "update_skill",
+      "delete_persona",
+      "save_memory",
     ]);
+  });
+
+  it("excludes every STANDING_AUTHORITY_TOOLS entry (no drift)", async () => {
+    const { STANDING_AUTHORITY_TOOLS } = await import("../lib/autoApprovePrediction");
+    const excluded = new Set(PERSONA_EXCLUDED_TOOLS);
+    for (const t of STANDING_AUTHORITY_TOOLS) {
+      if (!excluded.has(t)) throw new Error(`persona strip list missing standing-authority tool: ${t}`);
+    }
   });
 
   it("excludes paid media generation because group results have no media renderer", () => {
@@ -144,7 +160,6 @@ describe("excluded tools - desktop-UI-bound + global user-surface", () => {
       "web_search",
       "web_browse",
       "run_subagent",
-      "save_memory",
       "todo_write",
       "gmail_read",
       "social_read",

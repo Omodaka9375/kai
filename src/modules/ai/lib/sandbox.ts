@@ -49,11 +49,36 @@ function normPath(p: string): string {
   return s;
 }
 
+/** Lexically collapse "." and ".." segments on a normalized (forward-slash)
+ *  path. Unlike fs::canonicalize this works on NON-EXISTENT paths — the
+ *  security.ts fallback paths canonicalize neither target nor parent, so a
+ *  raw `<root>/a/../../evil` must be collapsed before any prefix check or
+ *  it sails past `isWithin` (2026-12-07 swarm review MUST). Climb past the
+ *  drive root (e.g. `C:/`) keeps the drive prefix, matching how the OS
+ *  resolves a leading-rooted relative climb. */
+export function collapseDots(p: string): string {
+  const drive = /^[A-Za-z]:\//.test(p) ? p.slice(0, 3) : p.startsWith("/") ? "/" : "";
+  const rest = p.slice(drive.length);
+  const out: string[] = [];
+  for (const seg of rest.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length > 0) out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  const joined = out.join("/");
+  return drive + (joined === "" ? "" : joined);
+}
+
 /** True when `abs` is the root itself or a descendant. Case-insensitive on
- * Windows (case-preserving but case-insensitive FS). */
+ * Windows (case-preserving but case-insensitive FS). Both sides are
+ * dot-collapsed first — a literal `..` segment is the classic prefix-match
+ * escape. */
 function isWithin(abs: string, root: string): boolean {
-  const a = normPath(abs);
-  const r = normPath(root);
+  const a = collapseDots(normPath(abs));
+  const r = collapseDots(normPath(root));
   if (a === r) return true;
   if (IS_WINDOWS) {
     const al = a.toLowerCase();

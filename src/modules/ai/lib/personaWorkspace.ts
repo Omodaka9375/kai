@@ -202,6 +202,19 @@ export const PERSONA_EXCLUDED_TOOLS: readonly string[] = [
   // context (defense-in-depth: it is approval-gated, but the card would
   // land in the group panel with no desktop context).
   "mcp_add_server",
+  // STANDING-AUTHORITY SYNC (2026-12-07 swarm review): these four are in
+  // STANDING_AUTHORITY_TOOLS (autoApprovePrediction.ts) — the carve-out
+  // class that is never auto-approved for the foreground agent because
+  // they mutate durable user surfaces. They were missing here, so persona
+  // and swarm members could still reach them (approval-gated, but a
+  // headless run has no desktop context to justify the card): skill
+  // bodies ride every future system prompt (create/update_skill), the
+  // global agent registry (delete_persona), and MEMORY.md, which is
+  // injected into every future session (save_memory).
+  "create_skill",
+  "update_skill",
+  "delete_persona",
+  "save_memory",
 ];
 
 /**

@@ -432,8 +432,14 @@ function abortPersonaMachinery(groupId: string, sessionId: string): void {
   denyPersonaApprovals(key);
   personaAborters.get(key)?.abort();
   personaAborters.delete(key);
-  personaBusy.delete(key);
-  personaBusyBySession.delete(sessionId);
+  // BUSY-CLEAR OWNERSHIP (2026-12-07 swarm review): do NOT clear
+  // personaBusy/personaBusyBySession here. The aborted generateText loop
+  // (and any in-flight tool write into the member's shadow copy) may still
+  // be settling; runPersonaReply's `finally` clears busy AFTER the run
+  // truly unwinds. Clearing synchronously here let the lead apply/discard
+  // the copy while writes were still landing (busy-guard TOCTOU) — and
+  // stop-then-apply is the documented workflow, so the race was the
+  // COMMON path, not an edge case.
   void import("../tools/shell")
     .then(({ cancelAllShellSessions }) => cancelAllShellSessions(sessionId))
     .catch(() => undefined);

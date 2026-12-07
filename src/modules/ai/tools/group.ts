@@ -379,7 +379,18 @@ function buildSwarmReviewTools(
       // first.
       const live = getGroup(group.id);
       const target = live?.participants.find((p) => p.projectId === member);
-      if (target && participantActivity(target.sessionId, group.id) !== "idle") {
+      // BUSY GUARD HARDENING (2026-12-07 review): a lookup miss used to
+      // SKIP the guard entirely (stale member id / not-yet-reloaded group
+      // record) — refuse instead; the copy may still be mid-write.
+      if (!target) {
+        return {
+          ok: false,
+          member,
+          applied: [],
+          note: `Member ${member} not found in this swarm — cannot verify it is idle. Reload the group or pass the exact participant id. Available members: ${participantNames}.`,
+        };
+      }
+      if (participantActivity(target.sessionId, group.id) !== "idle") {
         return {
           ok: false,
           member,
@@ -402,9 +413,14 @@ function buildSwarmReviewTools(
           note:
             `Applied ${report.copied.length} change(s).` +
             (report.conflicts.length
-              ? ` ${report.conflicts.length} file(s) changed in BOTH the copy and the real project were left untouched: ${report.conflicts.join(", ")}. Resolve them manually.`
+              ? ` ${report.conflicts.length} file(s) changed in BOTH the copy and the real project were left untouched: ${report.conflicts.join(", ")}. Resolve them manually — the member's copy was KEPT with the member's versions.`
               : "") +
-            " Now review the project state and commit.",
+            (report.deletedInShadow.length
+              ? ` ${report.deletedInShadow.length} file(s) the member DELETED were NOT deleted in the real project (deletions are never auto-applied): ${report.deletedInShadow.join(", ")}. Delete them manually if intended.`
+              : "") +
+            ((report.conflicts.length || report.deletedInShadow.length)
+              ? " The member's copy was kept for manual resolution — swarm_member_discard it when done."
+              : " Now review the project state and commit."),
         };
       } catch (e) {
         return {

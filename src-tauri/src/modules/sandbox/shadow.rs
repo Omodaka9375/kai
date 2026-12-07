@@ -571,7 +571,20 @@ fn merge_inner(root: &Path, dir: &Path, dry_run: bool) -> Result<ShadowMergeRepo
             }
             std::fs::copy(&src, &dst).map_err(|e| format!("merge copy {rel}: {e}"))?;
         }
-        let _ = std::fs::remove_dir_all(dir);
+        // CONFLICT COPY RETENTION (2026-12-07 swarm review): the member's
+        // version of every conflicted file exists ONLY in this copy. The
+        // apply tool tells the lead "conflicts were left untouched - resolve
+        // them manually", which is impossible if we just deleted the copy.
+        // Keep the copy (meta intact, so re-diff still works) when anything
+        // could not be applied cleanly; only a fully-clean apply consumes it.
+        // (Deletions are never executed - deleted_in_shadow is informational;
+        // keeping the copy also preserves those member-side deletions for
+        // manual resolution. A re-create for the same key still refuses via
+        // the existing meta check - discard the copy to start over.)
+        let unresolved = !plan.conflicts.is_empty() || !plan.deleted_in_shadow.is_empty();
+        if !unresolved {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     Ok(ShadowMergeReport {

@@ -341,6 +341,14 @@ export async function checkReadableCanonical(
     canonical = await canonicalize(path);
   } catch {
     // Path doesn't exist yet — fine for the read tool to surface ENOENT.
+    // SANDBOX STILL APPLIES (2026-12-07 swarm review MUST): canonicalize
+    // failing means no link resolution, so a raw `<root>/a/../../evil` kept
+    // its literal `..` segments. collapseDots + isWithin handle that form.
+    const sandboxMiss = await checkSandbox("read", path, override);
+    if (!sandboxMiss.ok) {
+      auditDeny("read", path, sandboxMiss.reason);
+      return sandboxMiss;
+    }
     return { ok: true, canonical: path };
   }
   // Always recheck — even when canonicalize returns the same string, the
@@ -418,6 +426,16 @@ export async function checkWritableCanonical(
       } catch {
         // Parent doesn't exist either — let the caller surface the actual error.
       }
+    }
+    // DEEP-MISSING FALLBACK (2026-12-07 swarm review MUST): neither target
+    // nor parent exists, so nothing was canonicalized and NOTHING above ran
+    // a sandbox check on this path. A raw `<root>/a/../../evil` (or any
+    // not-yet-created tree) must still be confined: checkSandbox → isWithin
+    // now dot-collapses, so the prefix check cannot be fooled by `..`.
+    const sandboxMiss = await checkSandbox("write", path, override);
+    if (!sandboxMiss.ok) {
+      auditDeny("write", path, sandboxMiss.reason);
+      return sandboxMiss;
     }
     return { ok: true, canonical: path };
   }
