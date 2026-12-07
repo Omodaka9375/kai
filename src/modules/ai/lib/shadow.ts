@@ -23,6 +23,7 @@
 
 import type { ShadowInfo } from "./native";
 import { native } from "./native";
+import { collapseDots } from "./sandbox";
 
 const SEP_RE = /[\\/]/;
 
@@ -91,10 +92,13 @@ export function getShadow(projectRoot: string | null | undefined): ShadowInfo | 
   return shadows.get(norm(projectRoot)) ?? null;
 }
 
-/** True when `abs` is inside the real project tree (case-insensitive on win). */
+/** True when `abs` is inside the real project tree (case-insensitive on win).
+ *  Dot-collapses both sides first (see sandbox.ts collapseDots, 2026-12-07
+ *  swarm review) — a raw `..` segment in the path must not defeat the prefix
+ *  match. */
 function isWithin(abs: string, root: string): boolean {
-  const a = norm(abs);
-  const r = norm(root);
+  const a = collapseDots(norm(abs));
+  const r = collapseDots(norm(root));
   const al = a.toLowerCase();
   const rl = r.toLowerCase();
   return al === rl || al.startsWith(`${rl}/`);

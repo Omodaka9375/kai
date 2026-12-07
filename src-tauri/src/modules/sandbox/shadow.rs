@@ -642,6 +642,17 @@ pub async fn shadow_instance_create(
         ));
     }
     tokio::task::spawn_blocking(move || {
+        // CREATE RACE (2026-12-07 review): the aggregate scan used to run
+        // unlocked, and two members of parallel-swarming groups could both
+        // scan under-budget and both publish — the cap was advisory under
+        // concurrency. Hold a process-wide lock across the whole
+        // scan-to-rename window so keyed creates serialize. Contention is
+        // harmless: creates are rare (one per member turn) and slow (full
+        // copy) anyway, and the guard is released when the closure ends.
+        static CREATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = CREATE_LOCK
+            .lock()
+            .map_err(|_| "swarm create lock poisoned".to_string())?;
         // AGGREGATE SWARM BUDGET (2026-12-01 hardening): sum every OTHER
         // keyed copy of THIS project before building a new one. The per-copy
         // 2 GiB cap alone let a 12-instance swarm allocate ~24+ GiB.
@@ -699,7 +710,21 @@ pub async fn shadow_instance_merge(
     if !meta_path(&dir).exists() {
         return Err("no isolated copy exists for this swarm member".into());
     }
-    tokio::task::spawn_blocking(move || merge_inner(&root, &dir, dry_run))
+    tokio::task::spawn_blocking(move || {
+        // POST-CREATE SIZE RE-CHECK (2026-12-07 review): the 2 GiB cap was
+        // only enforced during create; a member could grow its copy past it
+        // (and the aggregate budget) by writing afterwards. Enforce at merge
+        // time too - an overgrown copy is reported, not silently absorbed
+        // into the real project. Dry-run diffs stay allowed (read-only) so
+        // the lead can still see what happened.
+        if !dry_run && dir_tree_bytes(&dir) > MAX_TREE_BYTES {
+            return Err(format!(
+                "isolated copy exceeds the {} GiB per-copy cap - inspect it with a diff, discard oversized files, or discard the copy",
+                MAX_TREE_BYTES / (1024 * 1024 * 1024)
+            ));
+        }
+        merge_inner(&root, &dir, dry_run)
+    })
         .await
         .map_err(|e| e.to_string())?
 }

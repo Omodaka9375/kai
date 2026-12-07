@@ -1397,6 +1397,14 @@ async function runPersonaReply(
       } catch {
         shadowRoot = null;
       }
+      // NOTE (2026-12-07 review, accepted cost): the copy is created on the
+      // member's FIRST turn and REUSED for every later turn (existing ??),
+      // so pure Q&A replies after the first cost nothing extra — only the
+      // first turn pays the full copy. A member that never writes still
+      // allocates one copy on its first reply; skipping that would need
+      // write-intent detection before the run starts, which the turn content
+      // cannot reliably provide. The 8 GiB aggregate + discard/apply
+      // lifecycle keep the cost bounded.
     }
     let toolContext;
     let workspaceLines: string[];
@@ -2536,7 +2544,9 @@ export function coordinatorPreamble(g: GroupChat): string {
     .map((p) =>
       p.root
         ? `${p.name} (${p.root})`
-        : `${p.name} (persona — no project, answer it with send_to_project like any participant)`,
+        : g.swarm
+          ? `${p.name} (persona — works in its OWN ISOLATED COPY of ${g.swarm.root})`
+          : `${p.name} (persona — no project, answer it with send_to_project like any participant)`,
     );
   return [
     `[group: ${g.name}] You are now the COORDINATOR of a cross-project group chat.`,

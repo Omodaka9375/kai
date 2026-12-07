@@ -52,10 +52,13 @@ function norm(p: string): string {
   return s;
 }
 
-/** True when `abs` is inside `root` (case-insensitive, drive-letter aware). */
+/** True when `abs` is inside `root` (case-insensitive, drive-letter aware).
+ *  Dot-collapses both sides first (2026-12-07 swarm review) — the local
+ *  `collapse` handles `.`/`..` so a raw traversal segment cannot defeat the
+ *  prefix match. */
 function isWithin(abs: string, root: string): boolean {
-  const a = norm(abs);
-  const r = norm(root);
+  const a = collapse(abs);
+  const r = collapse(root);
   const al = a.toLowerCase();
   const rl = r.toLowerCase();
   return al === rl || al.startsWith(`${rl}/`);
