@@ -623,6 +623,14 @@ function ModelRow({
         <span className="shrink-0 text-[12px] font-medium leading-none">
           {model.label}
         </span>
+        {/* Provider disambiguator (2026-12-08): three registry entries can
+            share a label ("GLM 5.3 Flash" exists as OpenRouter, Z.ai cloud,
+            AND a local custom endpoint). The hint makes the wire the request
+            will ride visible at pick time - silent same-label picks are how
+            cloud calls got billed while the user believed they ran local. */}
+        <span className="shrink-0 rounded-sm border border-border/60 bg-muted/40 px-1 text-[9px] font-semibold uppercase leading-none text-muted-foreground">
+          {model.provider === "openai-compatible" ? "local" : PROVIDER_SHORT_LABEL[model.provider] ?? model.hint}
+        </span>
         {model.tags?.includes("free") ? (
           <span className="shrink-0 rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-1 text-[9px] font-semibold uppercase leading-none text-emerald-600 dark:text-emerald-400">
             Free
