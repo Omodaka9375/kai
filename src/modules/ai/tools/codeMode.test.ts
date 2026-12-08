@@ -110,8 +110,8 @@ describe("buildStableSystem code-mode prompt diet", () => {
 
   it("agent.ts gates MCP block, X notice, and journal mcpServerCount on codeMode", () => {
     const agentSrc = readFileSync(join(repoRoot, "src/modules/ai/lib/agent.ts"), "utf8");
-    expect(agentSrc).toContain("!codeMode && opts.mcpSummary?.length");
-    expect(agentSrc).toContain("xUnconfigured && !codeMode");
+    expect(agentSrc).toContain("!codeModeApplied && opts.mcpSummary?.length");
+    expect(agentSrc).toContain("xUnconfigured && !codeModeApplied");
     expect(agentSrc).toContain("mcpServerCount: codeDietApplied ? 0 : (opts.mcpSummary?.length ?? 0)");
   });
 
@@ -120,5 +120,53 @@ describe("buildStableSystem code-mode prompt diet", () => {
     const codeCase = slashSrc.split('case "code":')[1]?.split('case "memo":')[0] ?? "";
     expect(codeCase).toContain('arg === "on"');
     expect(codeCase).toContain('arg === "off" || arg === "exit"');
+  });
+});
+
+describe("code-mode prompt/toolset agreement (2026-12-08 review)", () => {
+  const diet = buildStableSystem("gpt-5.6-terra", null, undefined, null, null, true);
+  const base = buildStableSystem("gpt-5.6-terra", null, undefined, null, null, false);
+
+  it("the diet prompt never names a pruned tool", () => {
+    const live = liveToolNames();
+    const pruned = [...live].filter((n) => !CODE_MODE_TOOLS.includes(n));
+    // `sleep` is the one exception: the kept waiting guidance mentions the
+    // WORD only in its prohibition ("NEVER spawn shell sleep commands ...,
+    // `sleep`, ...") - the instructive "use the native `sleep` tool"
+    // phrasing is asserted absent below. Everything else must not appear.
+    const offenders = pruned
+      .filter((n) => n !== "sleep")
+      .filter((n) => diet.includes(n));
+    expect(
+      offenders,
+      `the code-mode prompt references pruned tools: ${offenders.join(", ")}. ` +
+        `The model would be instructed to call tools it does not have. Move ` +
+        `the reference into a section the diet cuts (e.g. "# Tools", ` +
+        `"# Watches") or add the tool to CODE_MODE_TOOLS.`,
+    ).toEqual([]);
+    expect(diet).not.toContain("use the native `sleep` tool");
+  });
+
+  it("the full prompt is allowed to name every tool (sanity check on the parser)", () => {
+    // Guards the previous test against a degenerate liveToolNames(): if the
+    // regex ever matched nothing, "no offenders" would be vacuous.
+    const live = liveToolNames();
+    expect(live.size).toBeGreaterThan(30);
+    for (const t of ["sleep", "watch_create", "web_search"]) {
+      expect(CODE_MODE_TOOLS).not.toContain(t);
+      expect(base).toContain(t);
+    }
+  });
+
+  it("the diet keeps the mode-safe waiting guidance and cuts the Watches section", () => {
+    expect(diet).not.toContain("# Watches");
+    expect(diet).not.toContain("watch_create");
+    expect(diet).toContain("NEVER spawn shell sleep commands");
+    expect(diet).toContain("wait_secs");
+    // The full prompt still documents the native sleep tool (in "# Tools")
+    // and the watches (their own section); the diet cuts both.
+    expect(base).toContain("# Watches");
+    expect(base).toContain("bash_kill, sleep");
+    expect(diet).not.toContain("bash_kill, sleep");
   });
 });

@@ -344,9 +344,11 @@ export function buildStableSystem(
         "\n\n" +
         base.slice(cutEnd);
     }
-    // Second cut: the screen-access and MCP sections sit between "# Shell"
-    // and "# Output style" - both describe pruned tools. Remove them as
-    // one block (still a section SWAP with stable indices per session).
+    // Second cut: the screen-access, MCP and Watches sections sit between
+    // "# Shell" and "# Output style" - all describe pruned tools. Remove them
+    // as one block (still a section SWAP with stable indices per session).
+    // Watches must stay INSIDE this range: the guard test in
+    // codeMode.test.ts fails if a kept section names a pruned tool.
     const screenStart = base.indexOf("# Screen access");
     const mcpStart = base.indexOf("# MCP servers");
     const styleStart = base.indexOf("# Output style");
@@ -820,6 +822,23 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const codeMode =
     opts.codeMode ?? isCodeModeActiveForSession(opts.sessionId);
 
+  // Validate the diet BEFORE any prompt assembly (2026-12-08 review): the
+  // system prompt, MCP block, X notice and journal flag all branch on the
+  // diet, so an allowlist-vs-registry drift (rename / new builder) must fail
+  // open COHERENTLY - everything switches to the full set together, instead
+  // of a diet prompt advertising over a full toolset (or vice versa).
+  const earlyTools = buildTools(opts.toolContext, opts.mcpTools);
+  const dietMissing = codeMode
+    ? CODE_MODE_TOOLS.filter((n) => !(n in earlyTools))
+    : [];
+  const codeModeApplied = codeMode && dietMissing.length === 0;
+  if (dietMissing.length > 0) {
+    console.warn(
+      "[code-mode] allowlist tools missing from registry, keeping full set:",
+      dietMissing.join(", "),
+    );
+  }
+
   // Skip the MCP tools directory block in codeMode: all MCP tools are pruned
   // from the toolset, so advertising them in the system prompt contradicts
   // CODE_MODE_TOOL_NOTICE and burns prompt tokens on unavailable tools.
@@ -834,7 +853,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const isNameActive = (name: string) =>
     activeMcpNames.has(name.trim().toLowerCase());
   const mcpBlock =
-    !codeMode && opts.mcpSummary?.length
+      !codeModeApplied && opts.mcpSummary?.length
       ? `\n\n## MCP Tools\nConnected MCP servers (tools are exposed as <name>__<tool>). Only ACTIVE servers' tools are loaded; activate one with mcp_use_server(name) BEFORE calling its tools, and mcp_stop_server(name) when done.\n${opts.mcpSummary.map((s) => {
           const active = isNameActive(s.name);
           let entry = `- **${s.name}** (${active ? "ACTIVE" : "inactive — call mcp_use_server to load its tools"})`;
@@ -881,7 +900,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
     opts.customInstructions,
     opts.projectMemory ?? null,
     opts.stackInfo ?? null,
-    codeMode,
+    codeModeApplied,
   ) + mcpBlock + fencePrompt + (canSee ? "" : `\n\n${NO_VISION_NOTICE}`);
 
   const rawHistory = stripUnsupportedImageParts(
@@ -1079,7 +1098,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
   // silently downgrade with no explanation and the model retries nothing.
   // Skip in codeMode: web_search and platform_reach are also pruned there.
   const systemWithNotices =
-    xUnconfigured && !codeMode
+      xUnconfigured && !codeModeApplied
       ? `${systemContent}\n\n## X (Twitter) — NOT AVAILABLE\nThe social_read tool is disabled because no X developer Bearer token is configured. Do NOT try to read X/Twitter content. For social sentiment around a topic, use web_search or platform_reach (GitHub/Reddit/HN) instead; for X specifically, say the user can configure a token in Settings → Social → X (Twitter).`
       : systemContent;
   // MEMOCHAIN MEMORY BLOCK: keep the stable fact sheet in the system prompt
@@ -1344,7 +1363,7 @@ const modelTags = getModel(modelId).tags;
   // Redaction is applied unconditionally and INNERMOST (see withToolRedaction)
   // — it is not an opt-in defense like fencing, it is the guarantee that
   // credentials never leave the machine. Order: redact → annotate → fence.
-  const tools = buildTools(opts.toolContext, opts.mcpTools);
+  const tools = earlyTools;
   // Defense in depth: buildSocialTools already prunes itself via the
   // primed cache; this second filter guarantees no social_read leaks into
   // the toolset even if the builder is bypassed (MCP merge, future refactor).
@@ -1360,10 +1379,13 @@ const modelTags = getModel(modelId).tags;
   // chars) feeds the honest tool-savings ledger once per run.
   let prunedTools: Record<string, unknown> = socialPruned as Record<string, unknown>;
   let codeDietApplied = false;
-  if (codeMode) {
+  if (codeModeApplied) {
     const diet = new Set(CODE_MODE_TOOLS);
     const fullEntries = Object.entries(socialPruned as Record<string, unknown>);
     const dietEntries = fullEntries.filter(([name]) => diet.has(name));
+    // The allowlist was validated against this exact toolset before prompt
+    // assembly (dietMissing), so `missing` is provably empty here - the
+    // belt-and-braces guard below stays for defense in depth.
     const missing = CODE_MODE_TOOLS.filter(
       (name) => !dietEntries.some(([n]) => n === name),
     );
