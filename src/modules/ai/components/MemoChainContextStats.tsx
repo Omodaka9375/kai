@@ -151,6 +151,17 @@ export function MemoChainContextRows({
             : `${fmtTokens(saved.tokens)} tokens`}
         </Row>
       )}
+      {/* PASSTHROUGH vs OFF distinction (2026-12-08): a 0 in the Saved row
+          previously read as "MemoChain is off". When the cache-aware
+          passthrough is active it means the opposite - the toggle IS honored,
+          the fold deliberately stands down because the provider cache
+          already covers the hot window at cache-read price and folding would
+          bust that prefix (cost, not save). */}
+      {saved.tokens === 0 && sessionId !== null && memoChainCachePassthrough(sessionId) && (
+        <Row label="Saved (fold)">
+          <span className="text-muted-foreground">0 · cache passthrough</span>
+        </Row>
+      )}
       <Row label="Folded">
         {exists ? `${folded} msgs (${step} ${step === 1 ? "step" : "steps"})` : "none yet"}
       </Row>
