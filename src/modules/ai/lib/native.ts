@@ -268,6 +268,13 @@ export type MemoChainRecallResult = {
   chunks: MemoChainRecalledChunk[];
 };
 
+/** Cumulative durable fold savings (savings.json next to the capsule). */
+export type MemoChainSavings = {
+  tokens: number;
+  usd: number;
+  updatedAt?: string;
+};
+
 export type MemoChainVerifyResult = {
   ok: boolean;
   error: string | null;
@@ -589,6 +596,14 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     }),
   memochainRecordFallback: (sessionId: string) =>
     invoke<number>("memochain_record_fallback", { sessionId }),
+  memochainNoteSavings: (sessionId: string, tokens: number, usd?: number | null) =>
+    invoke<MemoChainSavings>("memochain_note_savings", {
+      sessionId,
+      tokens,
+      usd: usd ?? null,
+    }),
+  memochainGetSavings: (sessionId: string) =>
+    invoke<MemoChainSavings>("memochain_get_savings", { sessionId }),
   memochainRecall: (sessionId: string, queryText: string, topK: number) =>
     invoke<MemoChainRecallResult>("memochain_recall", {
       sessionId,

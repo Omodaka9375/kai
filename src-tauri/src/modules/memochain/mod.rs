@@ -19,6 +19,8 @@
 //!   memochain_set_summary  persist the LLM-updated rolling fact sheet
 //!   memochain_recall       hybrid top-K verbatim chunk recall
 //!   memochain_verify       receipt-chain + capsule integrity audit
+//!   memochain_note_savings durable per-session fold-savings counter (savings.json)
+//!   memochain_get_savings  read the cumulative savings back
 //!   memochain_delete       drop one session's memory
 //!   memochain_clear_all    wipe the whole store (Settings)
 
@@ -615,6 +617,66 @@ pub fn memochain_record_fallback(
     meta.updated_at = now_iso();
     write_meta(&dir, &meta)?;
     Ok(meta.fold_fallback_count)
+}
+
+// ── Durable per-session fold savings (2026-12-08) ─────────────────────────
+// The context dropdown's "Saved" counter used to live ONLY in memory
+// (`memoChainSavedTokens`), so every restart wiped it - and local runs never
+// reach the usage ledger (they are unpriced by design), which made local
+// MemoChain efficiency untraceable. `savings.json` is a tiny read-modify-write
+// file next to the capsule; the TS side notes deltas fire-and-forget and
+// hydrates the cumulative counter on the next memoChain-active run.
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoChainSavings {
+    pub tokens: u64,
+    pub usd: f64,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+fn savings_path(dir: &Path) -> PathBuf {
+    dir.join("savings.json")
+}
+
+fn read_savings(dir: &Path) -> MemoChainSavings {
+    fs::read_to_string(savings_path(dir))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn write_savings(dir: &Path, s: &MemoChainSavings) -> Result<(), String> {
+    let json = serde_json::to_string(s).map_err(|e| format!("encode: {e}"))?;
+    fs::write(savings_path(dir), json).map_err(|e| format!("write: {e}"))
+}
+
+#[tauri::command]
+pub fn memochain_note_savings(
+    app: tauri::AppHandle,
+    session_id: String,
+    tokens: u64,
+    usd: Option<f64>,
+) -> Result<MemoChainSavings, String> {
+    let lock = session_lock(&session_id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = session_dir(&app, &session_id)?;
+    let mut s = read_savings(&dir);
+    s.tokens = s.tokens.saturating_add(tokens);
+    s.usd += usd.unwrap_or(0.0);
+    s.updated_at = now_iso();
+    write_savings(&dir, &s)?;
+    Ok(s)
+}
+
+#[tauri::command]
+pub fn memochain_get_savings(
+    app: tauri::AppHandle,
+    session_id: String,
+) -> Result<MemoChainSavings, String> {
+    let dir = session_dir(&app, &session_id)?;
+    Ok(read_savings(&dir))
 }
 
 #[derive(Debug, Serialize)]

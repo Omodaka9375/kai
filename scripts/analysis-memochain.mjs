@@ -162,6 +162,14 @@ for (const s of sessionDirs) {
     }
   } catch { /* n/a */ }
 
+  // Durable fold-savings counter (savings.json, 2026-12-08+).
+  let durableSavedTokens = null, durableSavedUsd = null;
+  try {
+    const sv = JSON.parse(fs.readFileSync(path.join(dir, "savings.json"), "utf8"));
+    if (typeof sv?.tokens === "number") durableSavedTokens = sv.tokens;
+    if (typeof sv?.usd === "number") durableSavedUsd = sv.usd;
+  } catch { /* pre-2026-12-08 capsule */ }
+
   capsules.push({
     session: s,
     steps: meta.step ?? 0,
@@ -176,14 +184,16 @@ for (const s of sessionDirs) {
     contextLimit,
     historyMsgs,
     historyTokEst,
+    durableSavedTokens,
+    durableSavedUsd,
   });
 }
 
 console.log(`capsules found: ${capsules.length}`);
 if (capsules.length > 0) {
-  console.log("\nsession | updated | steps | folded docs | fallbacks | chunks | store MB | msgs folded | ctx limit | history msgs | ~history tok");
+  console.log("\nsession | updated | steps | folded docs | fallbacks | chunks | store MB | msgs folded | ctx limit | history msgs | ~history tok | saved (durable)");
   for (const c of capsules.sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""))) {
-    console.log(`${c.session} | ${c.updated ?? "?"} | ${c.steps} | ${c.foldedDocs} | ${c.fallbacks} | ${c.chunks} | ${c.chunkStoreMB.toFixed(1)} | ${c.droppedMessages} | ${c.contextLimit ?? "?"} | ${c.historyMsgs} | ${fmtK(c.historyTokEst)}`);
+    console.log(`${c.session} | ${c.updated ?? "?"} | ${c.steps} | ${c.foldedDocs} | ${c.fallbacks} | ${c.chunks} | ${c.chunkStoreMB.toFixed(1)} | ${c.droppedMessages} | ${c.contextLimit ?? "?"} | ${c.historyMsgs} | ${fmtK(c.historyTokEst)} | ${c.durableSavedTokens != null ? `${fmtK(c.durableSavedTokens)} tok ($${(c.durableSavedUsd ?? 0).toFixed(4)})` : "-"}`);
   }
   const totalDropped = capsules.reduce((a, c) => a + c.droppedMessages, 0);
   const totalSteps = capsules.reduce((a, c) => a + c.steps, 0);

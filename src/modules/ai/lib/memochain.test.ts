@@ -26,6 +26,8 @@ vi.mock("./native", () => ({
     memochainGetFacts: vi.fn(),
     memochainAppendFacts: vi.fn(),
     memochainRecordFallback: vi.fn(),
+    memochainNoteSavings: vi.fn(),
+    memochainGetSavings: vi.fn(),
   },
 }));
 
@@ -36,6 +38,8 @@ import {
   MEMOCHAIN_RECALL_TOP_K,
   decideFold,
   foldMessages,
+  getMemoChainSavings,
+  hydrateMemoChainSavings,
   injectRecalledBeforeLastUser,
   memoChainFoldPrefix,
   memoChainMemorySections,
@@ -45,6 +49,8 @@ import {
   messageHash,
   messageText,
   messageWeightText,
+  noteMemoChainSavings,
+  resetMemoChainSavings,
 } from "./memochain";
 import type { ModelMessage } from "ai";
 
@@ -1240,5 +1246,52 @@ describe("MemoChain v0.2.0 Phases A-D upgrades (tool compaction, cheap routing, 
     expect(renderRecalledFence([{ score: 0.8, step: 3, role: "user", text: "hi" }], fs)).toContain(
       "(fold step 3, score 0.8)",
     );
+  });
+});
+
+describe("durable fold savings (savings.json, 2026-12-08)", () => {
+  it("notes deltas in memory and persists them through the debounce", async () => {
+    const { native } = await import("./native");
+    vi.mocked(native.memochainNoteSavings).mockClear();
+    vi.mocked(native.memochainNoteSavings).mockResolvedValue({ tokens: 0, usd: 0 });
+    vi.useFakeTimers();
+    try {
+      resetMemoChainSavings("s-durable-1");
+      noteMemoChainSavings("s-durable-1", 10_000, 3);
+      noteMemoChainSavings("s-durable-1", 5_000, null);
+      // Memory counter is live immediately.
+      expect(getMemoChainSavings("s-durable-1")).toEqual({ tokens: 15_000, usd: 0.03 });
+      // Nothing persisted before the debounce fires.
+      expect(native.memochainNoteSavings).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(native.memochainNoteSavings).toHaveBeenCalledTimes(1);
+      expect(native.memochainNoteSavings).toHaveBeenCalledWith("s-durable-1", 15_000, 0.03);
+    } finally {
+      vi.useRealTimers();
+      resetMemoChainSavings("s-durable-1");
+    }
+  });
+
+  it("reset flushes pending deltas and clears memory", async () => {
+    const { native } = await import("./native");
+    vi.mocked(native.memochainNoteSavings).mockClear();
+    vi.mocked(native.memochainNoteSavings).mockResolvedValue({ tokens: 0, usd: 0 });
+    resetMemoChainSavings("s-durable-2");
+    noteMemoChainSavings("s-durable-2", 1_000, null);
+    resetMemoChainSavings("s-durable-2");
+    expect(getMemoChainSavings("s-durable-2")).toEqual({ tokens: 0, usd: 0 });
+    expect(native.memochainNoteSavings).toHaveBeenCalledWith("s-durable-2", 1_000, null);
+  });
+
+  it("hydration loads the durable counter and never lowers it", async () => {
+    const { native } = await import("./native");
+    vi.mocked(native.memochainGetSavings).mockResolvedValue({ tokens: 1_500_000, usd: 0 });
+    resetMemoChainSavings("s-durable-3");
+    await hydrateMemoChainSavings("s-durable-3");
+    expect(getMemoChainSavings("s-durable-3")).toEqual({ tokens: 1_500_000, usd: 0 });
+    // A same-boot note that is smaller than disk cannot drag the counter down.
+    noteMemoChainSavings("s-durable-3", 100, null);
+    expect(getMemoChainSavings("s-durable-3").tokens).toBe(1_500_100);
+    resetMemoChainSavings("s-durable-3");
   });
 });

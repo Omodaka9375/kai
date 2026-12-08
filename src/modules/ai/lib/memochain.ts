@@ -226,21 +226,71 @@ export function resetMemoChainPassthrough(sessionId: string): void {
  *  shows the priced subset. */
 const memoChainSavedTokens = new Map<string, { tokens: number; usd: number }>();
 
+// DURABLE PERSISTENCE (2026-12-08): the in-memory counter above resets on
+// restart, and local runs never reach the usage ledger (unpriced by design).
+// Deltas are debounced into `savings.json` next to the capsule via
+// memochain_note_savings, and `hydrateMemoChainSavings` loads the cumulative
+// file back into memory on the next memoChain-active run of the session.
+const SAVINGS_FLUSH_MS = 5_000;
+const pendingSavings = new Map<string, { tokens: number; usd: number; timer: ReturnType<typeof setTimeout> | null }>();
+const savingsHydrated = new Set<string>();
+
+function flushPendingSavings(sessionId: string): void {
+  const pending = pendingSavings.get(sessionId);
+  if (!pending) return;
+  pendingSavings.delete(sessionId);
+  if (pending.timer) clearTimeout(pending.timer);
+  if (pending.tokens <= 0) return;
+  void native
+    .memochainNoteSavings(sessionId, pending.tokens, pending.usd > 0 ? pending.usd : null)
+    .catch(() => {
+      // fail-open: the in-memory counter already holds the value; a failed
+      // persist only costs durability for that delta.
+    });
+}
+
 export function noteMemoChainSavings(
   sessionId: string,
   savedTokens: number,
   inputPricePerMillion?: number | null,
 ): void {
   if (savedTokens <= 0) return;
+  const delta = Math.max(0, savedTokens);
   const prev = memoChainSavedTokens.get(sessionId) ?? { tokens: 0, usd: 0 };
+  const usdDelta =
+    inputPricePerMillion != null ? (delta * inputPricePerMillion) / 1_000_000 : 0;
   memoChainSavedTokens.set(sessionId, {
-    tokens: prev.tokens + Math.max(0, savedTokens),
-    usd:
-      prev.usd +
-      (inputPricePerMillion != null
-        ? (Math.max(0, savedTokens) * inputPricePerMillion) / 1_000_000
-        : 0),
+    tokens: prev.tokens + delta,
+    usd: prev.usd + usdDelta,
   });
+  // Debounced durable write: accumulate the delta, flush every 5s (or on
+  // reset). Keeps the per-step hot path free of extra IPC.
+  const pending = pendingSavings.get(sessionId) ?? { tokens: 0, usd: 0, timer: null };
+  pending.tokens += delta;
+  pending.usd += usdDelta;
+  if (pending.timer === null) {
+    pending.timer = setTimeout(() => flushPendingSavings(sessionId), SAVINGS_FLUSH_MS);
+  }
+  pendingSavings.set(sessionId, pending);
+}
+
+/** Load the cumulative durable counter (savings.json) into memory. Takes the
+ *  max of disk and memory so a hydration race can never LOWER the counter.
+ *  Memoized per session; fire-and-forget from memoChainMemorySections. */
+export async function hydrateMemoChainSavings(sessionId: string): Promise<void> {
+  if (savingsHydrated.has(sessionId)) return;
+  savingsHydrated.add(sessionId);
+  try {
+    const disk = await native.memochainGetSavings(sessionId);
+    if (!disk || !(disk.tokens > 0)) return;
+    const mem = memoChainSavedTokens.get(sessionId) ?? { tokens: 0, usd: 0 };
+    memoChainSavedTokens.set(sessionId, {
+      tokens: Math.max(mem.tokens, disk.tokens),
+      usd: Math.max(mem.usd, disk.usd),
+    });
+  } catch {
+    // fail-open: counter stays in-memory only
+  }
 }
 
 export function getMemoChainSavings(
@@ -251,9 +301,13 @@ export function getMemoChainSavings(
     : { tokens: 0, usd: 0 };
 }
 
-/** Test isolation / session clear. */
+/** Test isolation / session clear. Flushes any pending durable delta and
+ *  clears the in-memory counter (the durable file survives until the whole
+ *  memochain dir is deleted - same lifecycle as the capsule). */
 export function resetMemoChainSavings(sessionId: string): void {
+  flushPendingSavings(sessionId);
   memoChainSavedTokens.delete(sessionId);
+  savingsHydrated.delete(sessionId);
 }
 
 /** Minimum tool output length (chars) archived by overflow-boundary tool
@@ -1136,6 +1190,9 @@ export async function memoChainMemorySections(
   history: ModelMessage[],
   fenceState?: import("./fence").FenceState,
 ): Promise<MemoChainMemorySections | null> {
+  // Restore the cumulative durable savings counter (no-op when hydrated or
+  // when the capsule has no savings.json yet - e.g. fresh sessions).
+  void hydrateMemoChainSavings(sessionId);
   try {
     const lastUserText = lastUserQuery(history);
     const result = await buildMemoryBlock(sessionId, lastUserText);
