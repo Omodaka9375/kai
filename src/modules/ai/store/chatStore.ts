@@ -2069,10 +2069,19 @@ export const useChatStore = create<StoreState>((set, get) => ({
       autoApprove: "off" as AutoApproveMode,
       autoApprovedIds: new Set<string>(),
     });
-    // Memory-only until real content: persistMessages promotes the
+    // BIND THE REGISTRY (2026-12-09 "Workspaces doesn't show the session
+    // until saved"): newSession used to update only the foreground store
+    // fields. The Workspaces card reads the project binding
+    // (getProjectActiveSession), not activeSessionId - so a fresh
+    // memory-only session was invisible to the grid, and the grid's lazy
+    // resolver then read the project's sessions FILE (where the unsaved
+    // placeholder doesn't exist yet) and bound the stale persisted
+    // session. Bind the same way switchSession does. The session stays
+    // memory-only until real content: persistMessages promotes the
     // placeholder to disk on its first message (list + activeId). The
     // central ghost guards in the persist helpers are the real safety net
-    // if a future edit reintroduces a call here.
+    // if a future edit reintroduces a persist call here.
+    if (rt) setProjectActiveSession(rt.id, id);
     return id;
   },
 
@@ -2162,15 +2171,20 @@ export const useChatStore = create<StoreState>((set, get) => ({
     clearFenceState(id);
 
     if (remaining.length === 0) {
+      const freshRt = getActiveProjectRuntime();
       const fresh: SessionMeta = {
         id: newSessionId(),
         title: "New chat",
         createdAt: Date.now(),
         updatedAt: Date.now(),
         workspaceRoot: get().live?.getWorkspaceRoot?.(),
-      workspaceEnv: getActiveProjectRuntime()?.env,
+        workspaceEnv: freshRt?.env,
       };
       set({ sessions: [fresh], activeSessionId: fresh.id });
+      // Rebind the registry to the replacement placeholder (same class as
+      // the newSession fix above) or the Workspaces card keeps pointing at
+      // the just-deleted session.
+      if (freshRt) setProjectActiveSession(freshRt.id, fresh.id);
       // Record the DELETION on disk, but keep the replacement placeholder
       // memory-only (same contract as newSession).
       persistActiveSessionsList([]);
