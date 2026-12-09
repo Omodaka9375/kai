@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { getModelPricing, MODELS } from "./models";
+import { cacheHasNoDiscount, MODEL_PRICING } from "./models";
 
 /**
  * Pricing coverage gate (added 2026-11-15 after a dropdown/pricing review).
@@ -100,5 +101,30 @@ describe("cost display uses KAI pricing, not the bundled tokenlens catalog", () 
   it("context.tsx resolves prices through the KAI registry", () => {
     expect(src).toContain("getModelPricing");
     expect(src).toContain("estimateCost");
+  });
+});
+
+describe("cacheHasNoDiscount (fold-policy price ratio, 2026-12-10)", () => {
+  it("flags OpenRouter GLM 5.3 - the live evidence case (0.069/0.07 = 99%)", () => {
+    expect(cacheHasNoDiscount("z-ai/glm-5.3")).toBe(true);
+    // The registry entry itself pins the ratio the policy keys on.
+    const p = MODEL_PRICING["z-ai/glm-5.3"];
+    expect(p.cacheRead! / p.input).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it("does not flag cheap caches (the 85% overflow-guard population)", () => {
+    expect(cacheHasNoDiscount("z-ai/glm-5.3-flash")).toBe(false); // 0.03/0.15 = 20%
+    expect(cacheHasNoDiscount("deepseek-v4-flash")).toBe(false); // 0.003/0.15
+    expect(cacheHasNoDiscount("claude-sonnet-5")).toBe(false); // 0.2/2 = 10%
+    expect(cacheHasNoDiscount("gemini-4-neon")).toBe(false); // 0.3/3 = 10%
+  });
+
+  it("fails safe on unknown models and price entries without cacheRead", () => {
+    // "no price reported" is NOT "no discount" - some providers cache
+    // without publishing prices, so unknown must fall back to the 85% guard.
+    expect(cacheHasNoDiscount("totally-unknown-model")).toBe(false);
+    expect(cacheHasNoDiscount(undefined)).toBe(false);
+    expect(cacheHasNoDiscount("grok-4-fast-reasoning")).toBe(false); // no cacheRead
+    expect(cacheHasNoDiscount("gpt-oss-120b")).toBe(false); // no cacheRead
   });
 });

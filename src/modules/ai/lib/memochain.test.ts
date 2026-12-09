@@ -306,6 +306,25 @@ describe("foldLimitsFor (ablation-tuned thresholds, 2026-12-01)", () => {
     expect(foldLimitsFor(16_384, { customOverride: true })).toEqual({ hotLimit: 9_830, keepMin: 4_915 });
   });
 
+  it("no-discount caches fold EARLY at an absolute 80k cap (2026-12-10)", () => {
+    // Live evidence: OpenRouter z-ai/glm-5.3 (1M native window, cacheRead 0.069
+    // vs input 0.07 = 99%) sat at ~300k hot for days and never folded - the 85%
+    // guard waited for 850k while every request re-prefilled the full window
+    // at full price. With no discount to protect, big windows converge on the
+    // design's tuned 80k floor instead of a proportional share.
+    expect(foldLimitsFor(1_048_576, { noCacheDiscount: true })).toEqual({ hotLimit: 80_000, keepMin: 40_000 });
+    // 500k window -> same 80k cap.
+    expect(foldLimitsFor(500_000, { noCacheDiscount: true })).toEqual({ hotLimit: 80_000, keepMin: 40_000 });
+    // 256k window -> 60% of 256k = 153.6k, still capped at 80k.
+    expect(foldLimitsFor(256_000, { noCacheDiscount: true })).toEqual({ hotLimit: 80_000, keepMin: 40_000 });
+    // 128k window: 60% = 76.8k < 80k - small windows keep the proportional
+    // behavior, the cap never pushes the limit UP.
+    expect(foldLimitsFor(128_000, { noCacheDiscount: true })).toEqual({ hotLimit: 76_800, keepMin: 38_400 });
+    // Custom override WINS over the cache policy (local endpoints never
+    // consult pricing; their 60% uncapped rule is unchanged).
+    expect(foldLimitsFor(1_048_576, { customOverride: true, noCacheDiscount: true })).toEqual({ hotLimit: 629_145, keepMin: 314_572 });
+  });
+
   it("keepMin never exceeds hotLimit and floors protect degenerate windows", () => {
     // 1k window: hot floors at the 1k minimum, keep at 500.
     expect(foldLimitsFor(1_000)).toEqual({ hotLimit: 1_000, keepMin: 500 });

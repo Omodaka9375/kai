@@ -1080,6 +1080,23 @@ export function getModelPricing(modelId: string | undefined): ModelPricing | nul
   return MODEL_PRICING[modelId] ?? dynamicPricing[modelId] ?? null;
 }
 
+/** Cache-discount fold policy (2026-12-10): true when the provider's cache
+ *  reads cost >= 80% of fresh input — i.e. prompt caching exists but saves
+ *  almost nothing (z-ai/glm-5.3 on OpenRouter: 0.069 vs 0.07). MemoChain's
+ *  late-folding "overflow guard" exists to protect a CHEAP cached prefix;
+ *  with no discount that rationale is void and it folds early instead
+ *  (see foldLimitsFor's noCacheDiscount arm). False for cheap caches
+ *  (DeepSeek 0.03, Anthropic 0.10, Gemini 0.10) and — deliberately — for
+ *  UNKNOWN pricing: "no price reported" must fail safe to the 85% guard,
+ *  because some providers cache without publishing prices. Local custom
+ *  endpoints never consult this (their 60% uncapped rule already fires
+ *  early); the caller gates on customOverride before using this. */
+export function cacheHasNoDiscount(modelId: string | undefined): boolean {
+  const p = getModelPricing(modelId);
+  if (!p || !p.cacheRead || !p.input || p.input <= 0) return false;
+  return p.cacheRead / p.input >= 0.8;
+}
+
 export function estimateCost(
   modelId: string | undefined,
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number },

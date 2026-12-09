@@ -97,10 +97,23 @@ export const MEMOCHAIN_KEEP_MIN = 40_000;
  *    Context (tokens)): hot = 60% of the window — the small-window sweet
  *    spot (24k on a 40k model kept 12/12 recall and saved 31-54% tokens with
  *    zero cache penalty on self-hosted hardware). 40k -> 24k hot / 12k keep.
+ *  - NO-DISCOUNT CACHE (2026-12-10, live GLM 5.3 OpenRouter evidence): when
+ *    the provider's cacheRead price is >= 80% of the input price, the
+ *    "protect the cheap prefix" rationale is void — a fold resets a prefix
+ *    that costs nearly the same as a fresh prefill, so late folding only
+ *    delays trimming while every request re-prefills the whole window at
+ *    full price anyway (z-ai/glm-5.3: 0.069 vs 0.07 = 99%). Such models use
+ *    the recall-tuned absolute cap: hot = min(80k, 60% of window). The cap
+ *    is ABSOLUTE, not proportional: with no cache to protect, window size
+ *    stops mattering and the 80k default (the design's own tuned floor) is
+ *    the optimum — a proportional rule would let a 1M window drift to 600k
+ *    of always-full-price prefill. Small windows keep the 60% proportional
+ *    behavior (128k -> 76.8k). Unknown/missing cacheRead price FAILS SAFE to
+ *    the 85% overflow-guard rule ("no price" ≠ "no discount").
  *  Floors (1k/500) protect degenerate windows; missing/zero keeps 80k/40k. */
 export function foldLimitsFor(
   contextLimit?: number,
-  opts?: { customOverride?: boolean },
+  opts?: { customOverride?: boolean; noCacheDiscount?: boolean },
 ): {
   hotLimit: number;
   keepMin: number;
@@ -108,9 +121,15 @@ export function foldLimitsFor(
   if (!contextLimit || contextLimit <= 0) {
     return { hotLimit: MEMOCHAIN_HOT_LIMIT, keepMin: MEMOCHAIN_KEEP_MIN };
   }
+  const ratio = opts?.customOverride ? 0.6 : opts?.noCacheDiscount ? 0.6 : 0.85;
+  const proportional = Math.floor(contextLimit * ratio);
+  // Absolute cap for no-discount caches (see the doc block): big windows all
+  // converge on MEMOCHAIN_HOT_LIMIT; small windows keep the 60% proportion.
   const hotLimit = Math.max(
     1_000,
-    Math.floor(contextLimit * (opts?.customOverride ? 0.6 : 0.85)),
+    opts?.noCacheDiscount && !opts?.customOverride
+      ? Math.min(MEMOCHAIN_HOT_LIMIT, proportional)
+      : proportional,
   );
   const keepMin = Math.max(500, Math.floor(hotLimit * 0.5));
   // keepMin can never exceed hotLimit (decideFold clamps too, but the

@@ -14,6 +14,7 @@ import {
   getModel,
   getModelContextLimit,
   hasCustomContextLimit,
+  cacheHasNoDiscount,
   MAX_AGENT_STEPS,
   NO_VISION_NOTICE,
   providerNeedsKey,
@@ -943,7 +944,17 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const resolvedModelId = getModel(modelId).id;
   const contextLimit = getModelContextLimit(resolvedModelId);
   const customContextOverride = hasCustomContextLimit(resolvedModelId);
-  const memoFoldOpts = customContextOverride ? { customOverride: true } : undefined;
+  // Fold-budget policy (2026-12-10): custom local windows use their own 60%
+  // rule. REGISTRY/cloud models additionally consult the cache-discount ratio:
+  // when cacheRead >= 80% of input price (no meaningful discount - OpenRouter
+  // z-ai/glm-5.3 is 99%), the 85% "protect the cheap prefix" overflow guard
+  // protects nothing and the fold fires early instead (80k cap). Cheap or
+  // unknown caches keep the 85% guard (cacheHasNoDiscount fails safe).
+  const memoFoldOpts = customContextOverride
+    ? { customOverride: true }
+    : cacheHasNoDiscount(resolvedModelId)
+      ? { noCacheDiscount: true }
+      : undefined;
   // MEMOCHAIN-MANAGED MEMORY (2026-12-01 per-session): when MemoChain is active
   // for this session (explicit per-session override or global default), the
   // embedded memory handler owns prompt capping + memory compression (hot
