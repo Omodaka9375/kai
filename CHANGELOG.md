@@ -4,6 +4,18 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [3.6.8]
+
+- Linux ARM64: release builds for aarch64 (Omarchy on M1 Macs is Asahi/Arch ARM - the previous x86_64-only AppImage could not run there at all). The release matrix gains a `ubuntu-22.04-arm` arm (GitHub arm64 hosted runners), the PipeWire header build step derives its pkg-config triplet via `gcc -dumpmachine` instead of hardcoding x86_64, the in-app updater emits a `linux-aarch64` key, and the release verification job fails if that key is missing. CI's Rust job matrices over amd64 + arm64 so an aarch64-only compile break surfaces before a release.
+- MemoChain: per-session fold savings persist to disk (`savings.json` in the session's memochain dir) - local-model efficiency is now traceable in Cost Tracker instead of living only in memory for one boot; savings hydrate memoized (max of disk and in-memory) and reset cleanly.
+- MemoChain: the context dropdown's Saved row now says `0 · cache passthrough` when the cache-aware passthrough is active instead of showing nothing - a silent zero read as "MemoChain is off" while the toggle was actually honored (the fold deliberately stands down because the provider cache already covers the hot window at cache-read price).
+- Code mode: the diet prompt no longer instructs the model to use pruned tools - the kept Shell section told /code sessions to use the native `sleep` tool and `watch_create`/`watch_list`/`watch_kill`, none of which exist in the reduced set. Waiting guidance is now mode-safe (`bash_logs` `wait_secs`), the Watches section moves into the diet's cut range, and on allowlist/registry drift the whole run fails open coherently (prompt, toolset, MCP block, X notice and journal flag switch to the full set together) instead of shipping a diet prompt over the full toolset.
+- Model picker: rows carry a provider badge (LOCAL / OR / Z.AI / ...) - three registry entries share the label "GLM 5.3 Flash" (OpenRouter, Z.ai cloud, local custom endpoint) and identically-labeled rows made it easy to pick cloud while believing the request runs local.
+- Tooling: MemoChain efficiency analysis script (`scripts/analysis-memochain.mjs`) reads the usage ledger, memochain capsules, session journals and persisted transcripts to trace where folds happen and what they save.
+
+---
+
+
 ## [3.6.7]
 
 - Terminal: paced live PTY output at a per-frame byte budget - a flooding child (vitest/cargo suites) no longer owns the main thread; typed input and every other tab stay responsive, with a visible truncation notice on extreme floods.
