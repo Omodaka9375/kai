@@ -182,16 +182,59 @@ pub fn usage_ledger_read(limit: Option<u32>) -> Result<Vec<serde_json::Value>, S
     Ok(rows)
 }
 
-/// Wipe the ledger (Settings "clear" button).
+/// Wipe the ledger (Settings "clear" button). ARCHIVE, don't destroy
+/// (2026-12-10, post-incident): the clear used to delete both files
+/// outright, which silently destroyed the ONLY per-request cost history
+/// (the ledger freezes price snapshots at write time; totals can never be
+/// recomputed). The Gemini-4-Neon cost analysis died exactly this way.
+/// Now the live file and the `.1` rotation are renamed to
+/// `.bak-<YYYYMMDD-HHMMSS>` siblings (best-effort, same directory) before
+/// removal - the tracker's view resets, the evidence stays on disk.
 #[tauri::command]
 pub fn usage_ledger_clear() {
     let Ok(path) = ledger_path() else {
         return;
     };
-    let _ = std::fs::remove_file(&path);
+    let stamp = {
+        // Local-time stamp (chrono-free): seconds since epoch -> date via
+        // days-from-civil, matching the audit trail's approach.
+        let secs = now_ms() / 1000;
+        let days = secs.div_euclid(86_400);
+        let rem = secs.rem_euclid(86_400);
+        let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+        // days-from-civil (Howard Hinnant's algorithm), UTC.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = if month <= 2 { y + 1 } else { y };
+        format!("{year:04}{month:02}{d:02}-{h:02}{m:02}{s:02}")
+    };
+    let mut candidates = vec![path.clone()];
     let mut r = path.as_os_str().to_os_string();
     r.push(".1");
-    let _ = std::fs::remove_file(PathBuf::from(r));
+    candidates.push(PathBuf::from(r));
+    for p in candidates {
+        if !p.exists() {
+            continue;
+        }
+        let mut os = p.as_os_str().to_os_string();
+        os.push(format!(".bak-{stamp}"));
+        // Stamped names never collide within one clear (seconds resolution),
+        // but a stale same-name file from a clock skew would block the
+        // rename - remove it first; the archive replaces whatever was there.
+        let _ = std::fs::remove_file(PathBuf::from(&os));
+        if std::fs::rename(&p, PathBuf::from(&os)).is_err() {
+            // Rename failed (locked file, cross-device oddity): fall back to
+            // deletion so the clear still resets the view.
+            let _ = std::fs::remove_file(&p);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -256,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn clear_removes_ledger() {
+    fn clear_archives_instead_of_deleting() {
         let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
         let p = temp_path("clear");
         let _ = std::fs::remove_file(&p);
@@ -266,9 +309,27 @@ mod tests {
         ])
         .unwrap());
         usage_ledger_clear();
+        // The view resets...
         let rows = usage_ledger_read(Some(10)).unwrap();
         assert!(rows.is_empty());
+        // ...but the history survives as a dated .bak sibling (2026-12-10:
+        // the clear used to destroy the only frozen price-snapshot history;
+        // the Gemini cost analysis died on exactly that).
+        let baks: Vec<_> = std::fs::read_dir(p.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                n.starts_with("kai-usage-ledger-clear-")
+                    && n.contains(".jsonl.bak-")
+                    && !n.ends_with(".jsonl")
+            })
+            .collect();
+        assert!(!baks.is_empty(), "clear must leave a .bak-<stamp> archive");
         std::env::remove_var("KAI_USAGE_LEDGER_PATH");
         let _ = std::fs::remove_file(&p);
+        for e in baks {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
