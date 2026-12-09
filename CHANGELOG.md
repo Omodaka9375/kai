@@ -11,8 +11,8 @@ All notable changes to the KAI terminal emulator project are documented in this 
 - MemoChain: the context dropdown's Saved row now says `0 · cache passthrough` when the cache-aware passthrough is active instead of showing nothing - a silent zero read as "MemoChain is off" while the toggle was actually honored (the fold deliberately stands down because the provider cache already covers the hot window at cache-read price).
 - Code mode: the diet prompt no longer instructs the model to use pruned tools - the kept Shell section told /code sessions to use the native `sleep` tool and `watch_create`/`watch_list`/`watch_kill`, none of which exist in the reduced set. Waiting guidance is now mode-safe (`bash_logs` `wait_secs`), the Watches section moves into the diet's cut range, and on allowlist/registry drift the whole run fails open coherently (prompt, toolset, MCP block, X notice and journal flag switch to the full set together) instead of shipping a diet prompt over the full toolset.
 - Model picker: rows carry a provider badge (LOCAL / OR / Z.AI / ...) - three registry entries share the label "GLM 5.3 Flash" (OpenRouter, Z.ai cloud, local custom endpoint) and identically-labeled rows made it easy to pick cloud while believing the request runs local.
-- Tooling: MemoChain efficiency analysis script (`scripts/analysis-memochain.mjs`) reads the usage ledger, memochain capsules, session journals and persisted transcripts to trace where folds happen and what they save.
-
+- Tooling: MemoChain efficiency analysis script
+- 
 ---
 
 
