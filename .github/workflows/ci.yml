@@ -53,7 +53,15 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
 
   rust:
-    runs-on: ubuntu-22.04
+    # Matrix (2026-12-09): amd64 + aarch64. The arm64 leg guards the Linux
+    # ARM release (Omarchy/Asahi on M1); hosted arm runners are free for
+    # public repos. check/clippy/test all compile every cfg(target_os)
+    # path, so an aarch64-only break surfaces here, not in release.yml.
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
 
@@ -95,7 +103,10 @@ jobs:
             -Dsession-managers=[]
           sudo ninja -C /tmp/pw-build install
           sudo ldconfig
-          echo "PKG_CONFIG_PATH=/usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig" >> "$GITHUB_ENV"
+          # Arch-generic triplet: aarch64-linux-gnu on the arm runner,
+          # x86_64-linux-gnu on amd64 (the rust job spans both).
+          TRIPLET="$(gcc -dumpmachine)"
+          echo "PKG_CONFIG_PATH=/usr/local/lib/$TRIPLET/pkgconfig:/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:

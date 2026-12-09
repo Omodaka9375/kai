@@ -118,6 +118,17 @@ jobs:
           - platform: ubuntu-22.04
             args: ""
             rust-target: ""
+          # Linux aarch64 (2026-12-09): Omarchy on M1 Macs is Asahi/Arch
+          # ARM - the x86_64 AppImage cannot run there at all, which is why
+          # the released AppImage "didn't work". GitHub's arm64 hosted runners
+          # are free for public repos (GA 2025-08). Same Ubuntu 22.04 image
+          # as the x86 arm: identical apt set (all deps exist for arm64 in
+          # universe), identical PipeWire-from-source step (pkg-config path
+          # below is arch-generic). tauri-action emits a linux-aarch64 key
+          # into latest.json, so the in-app updater also works on ARM.
+          - platform: ubuntu-22.04-arm
+            args: ""
+            rust-target: ""
           - platform: windows-latest
             args: ""
             rust-target: ""
@@ -127,7 +138,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Linux build dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -153,7 +164,7 @@ jobs:
       # floor; sonames unchanged so the binary also runs against distro
       # PipeWire. See ci.yml for the full rationale.
       - name: Install PipeWire 1.2 headers (libspa 0.10 requirement)
-        if: matrix.platform == 'ubuntu-22.04'
+        if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get install -y meson
           git clone --depth 1 --branch 1.2.7 \
@@ -162,7 +173,10 @@ jobs:
             -Dsession-managers=[]
           sudo ninja -C /tmp/pw-build install
           sudo ldconfig
-          echo "PKG_CONFIG_PATH=/usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig" >> "$GITHUB_ENV"
+          # Arch-generic triplet (aarch64-linux-gnu on the arm runner,
+          # x86_64-linux-gnu on amd64) - the matrix spans both.
+          TRIPLET="$(gcc -dumpmachine)"
+          echo "PKG_CONFIG_PATH=/usr/local/lib/$TRIPLET/pkgconfig:/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@v6
         with:
@@ -341,6 +355,13 @@ jobs:
             }
             if (!json.platforms?.["windows-x86_64-msi"]?.url) {
               core.setFailed("latest.json is missing the windows-x86_64-msi key - MSI-installed users probe it first and would be stranded on a dead key.");
+              return;
+            }
+            // Linux ARM (2026-12-09): the aarch64 matrix arm must land in
+            // latest.json or Omarchy/Asahi users get no updates (and the
+            // release shipped no ARM binary at all - the original bug).
+            if (!json.platforms?.["linux-aarch64"]?.url) {
+              core.setFailed("latest.json is missing the linux-aarch64 key - the ubuntu-22.04-arm build failed or uploaded nothing; Linux ARM users would be stranded.");
               return;
             }
             const notes = (json.notes || '').trim();
