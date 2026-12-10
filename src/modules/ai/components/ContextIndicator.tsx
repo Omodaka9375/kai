@@ -32,11 +32,22 @@ import { usePreferencesStore } from "@/modules/settings/preferences";
  *  Kept verbatim otherwise: same estimate cadence (recompute on message
  *  count change + 1s tick), same max(lastInput, estimate) pressure rule,
  *  same hover card rows. */
+/** Stable empty snapshot: the no-active-session case must not return a
+ *  fresh [] per getSnapshot call (zustand v5 feeds the selector straight
+ *  into useSyncExternalStore, which demands a cached value). */
+const EMPTY_MESSAGES: UIMessage[] = [];
+
 export function ContextIndicator() {
   const sessionId = useChatStore((s) => s.activeSessionId);
-  const messages = useChatStore((s) =>
-    s.activeSessionId ? getOrCreateChat(s.activeSessionId).messages : [],
-  ) as UIMessage[];
+  // Chat resolution OUTSIDE the selector (2026-12-10 review fix):
+  // getOrCreateChat mutates the LRU map and can construct a Chat or fire a
+  // history load - side effects that must never run inside a snapshot
+  // getter. Mirrors the established pattern (AgentRunBridge, AiMiniWindow,
+  // grid cells): memoize per sessionId. Freshness rides the 1s estimate
+  // tick below, the same cadence the old header copy had via useChat's
+  // 50ms throttle - the ring is informational, 1s latency is invisible.
+  const chat = useMemo(() => (sessionId ? getOrCreateChat(sessionId) : null), [sessionId]);
+  const messages = chat ? (chat.messages as UIMessage[]) : EMPTY_MESSAGES;
   const modelId = useChatStore((s) => s.selectedModelId);
   const tokens = useChatStore((s) => s.agentMeta.tokens);
   const lastInput = useChatStore((s) => s.agentMeta.lastInputTokens);

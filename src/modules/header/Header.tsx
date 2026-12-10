@@ -37,7 +37,6 @@ import SidebarLeftIcon from "@hugeicons/core-free-icons/SidebarLeftIcon";
 import DashboardSquare01Icon from "@hugeicons/core-free-icons/DashboardSquare01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import { GRID_CHAT_MAX } from "@/modules/ai/store/projectChatGrid";
-import type { ProjectSwitcherItem } from "@/modules/workspace";
 import { useProjectRailItems } from "@/app/projectsMenu";
 import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import Upload04Icon from "@hugeicons/core-free-icons/Upload04Icon";
@@ -245,19 +244,16 @@ function HiddenProjectsBadge() {
   const shape = usePreferencesStore((s) => s.gridLayoutShape);
   const shapeMeta = GRID_LAYOUT_SHAPES.find((s) => s.id === shape);
   const capacity = shapeMeta ? Math.min(shapeMeta.capacity, GRID_CHAT_MAX) : GRID_CHAT_MAX;
-  // Must match the grid's own derivation (cells = items.slice(0, capacity)
-  // under the persisted gridOrder + natural order for the rest). The grid
-  // sorts visible ids by gridOrder; hidden = everything after position
-  // `capacity` in that same effective order.
-  const hidden = useMemo(() => {
-    const order = usePreferencesStore.getState().gridOrder ?? [];
-    const eff = [
-      ...order.filter((id) => items.some((i) => i.id === id)),
-      ...items.filter((i) => !order.includes(i.id)).map((i) => i.id),
-    ];
-    const byId = new Map(items.map((i) => [i.id, i]));
-    return eff.slice(capacity).map((id) => byId.get(id)).filter((i): i is ProjectSwitcherItem => !!i);
-  }, [items, capacity]);
+  // Must mirror the grid's own visibility derivation EXACTLY (2026-12-10
+  // review fix): ProjectChatGrid slices its cells from the RAIL order
+  // (items.slice(0, capacity), ProjectChatGrid.tsx) and applies the
+  // persisted gridOrder only as the cards' CSS display order. Deriving the
+  // hidden set from a gridOrder-first permutation instead made one ordinary
+  // grid drag shift a hidden project into gridOrder's leading window - the
+  // chip then omitted a project with no card (unreachable) and/or listed one
+  // that had a card. Visibility depends on rail position alone, so:
+  // hidden = everything after position `capacity` in the rail order.
+  const hidden = useMemo(() => items.slice(capacity), [items, capacity]);
   if (hidden.length === 0) return null;
   const n = hidden.length;
   return (

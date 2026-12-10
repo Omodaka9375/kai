@@ -20,7 +20,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::audit::{one_line, scrub};
@@ -196,8 +196,9 @@ pub fn usage_ledger_clear() {
         return;
     };
     let stamp = {
-        // Local-time stamp (chrono-free): seconds since epoch -> date via
-        // days-from-civil, matching the audit trail's approach.
+        // UTC stamp (chrono-free): seconds since epoch -> date via
+        // days-from-civil, matching the audit trail's approach. (The stamp
+        // only disambiguates archives; UTC vs local is a naming nit.)
         let secs = now_ms() / 1000;
         let days = secs.div_euclid(86_400);
         let rem = secs.rem_euclid(86_400);
@@ -234,6 +235,42 @@ pub fn usage_ledger_clear() {
             // deletion so the clear still resets the view.
             let _ = std::fs::remove_file(&p);
         }
+    }
+    prune_old_archives(&path);
+}
+
+/// RETENTION (2026-12-10 review hardening): every clear leaves up to two
+/// `.bak-<stamp>` siblings, and nothing else ever removed them - an
+/// unbounded drip of archives in ~/.kai. Keep only the newest
+/// `LEDGER_BAK_KEEP` archives of THIS ledger (file stem prefix + `.bak-`
+/// marker; the stamp suffix sorts lexicographically, oldest first) and drop
+/// the rest. Best-effort: a locked archive just survives one more clear.
+const LEDGER_BAK_KEEP: usize = 20;
+
+fn prune_old_archives(path: &Path) {
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut baks: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            (n.starts_with(stem) && n.contains(".bak-")).then_some(n)
+        })
+        .collect();
+    if baks.len() <= LEDGER_BAK_KEEP {
+        return;
+    }
+    baks.sort();
+    let excess = baks.len() - LEDGER_BAK_KEEP;
+    for name in baks.into_iter().take(excess) {
+        let _ = std::fs::remove_file(dir.join(name));
     }
 }
 
@@ -330,6 +367,53 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         for e in baks {
             let _ = std::fs::remove_file(e.path());
+        }
+    }
+
+    #[test]
+    fn clear_prunes_archives_beyond_retention_cap() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let p = temp_path("retain");
+        let _ = std::fs::remove_file(&p);
+        std::env::set_var("KAI_USAGE_LEDGER_PATH", &p);
+        // Seed 25 old archives next to the ledger (same stem, `.bak-` marker,
+        // zero-padded stamps so lexicographic == chronological).
+        let dir = p.parent().unwrap();
+        let mut seeded: Vec<PathBuf> = Vec::new();
+        for i in 0..25 {
+            let f = dir.join(format!("{}.bak-20260101-{:04}", p.file_name().unwrap().to_string_lossy(), i));
+            std::fs::write(&f, b"[]").unwrap();
+            seeded.push(f);
+        }
+        // One live row so the clear actually archives something.
+        std::fs::write(&p, b"{\"modelId\":\"m-a\"}\n").unwrap();
+        usage_ledger_clear();
+        let mut remaining: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                (n.starts_with(&*p.file_stem().unwrap().to_string_lossy()) && n.contains(".bak-"))
+                    .then_some(n)
+            })
+            .collect();
+        remaining.sort();
+        assert_eq!(
+            remaining.len(),
+            LEDGER_BAK_KEEP,
+            "retention must cap archives at {LEDGER_BAK_KEEP}"
+        );
+        // The newest seed survives; the oldest was dropped.
+        assert!(remaining.iter().any(|n| n.ends_with("-0024")));
+        assert!(!remaining.iter().any(|n| n.ends_with("-0000")));
+        std::env::remove_var("KAI_USAGE_LEDGER_PATH");
+        let _ = std::fs::remove_file(&p);
+        for i in 0..25 {
+            let _ = std::fs::remove_file(dir.join(format!(
+                "{}.bak-20260101-{:04}",
+                p.file_name().unwrap().to_string_lossy(),
+                i
+            )));
         }
     }
 }
