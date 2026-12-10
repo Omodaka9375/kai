@@ -2102,6 +2102,74 @@ export function takeReplyProvision(sessionId: string): string | null {
   return groupId;
 }
 
+/**
+ * FIRST-POST LATCH (2026-12-10 "the first message never reached the group"):
+ * armed by create_group for the CREATING session right after the group is
+ * made. The agent's NEXT assistant message - the natural "first message" it
+ * writes after the tool result - is the group's first transcript entry.
+ * Until now nothing routed it there: the mirror gate requires a run
+ * PROVOKED by a group DELIVERY, which a create-from-1:1-chat run never is,
+ * so the greeting stayed in the project chat and the invited members never
+ * saw it (they stayed quiet - nobody had asked them anything).
+ *
+ * `preArmIds` are the assistant ids that existed when the latch was armed:
+ * the mirrored candidate is the FIRST assistant message produced AFTER the
+ * create_group call - never the pre-tool narration, never an older turn.
+ * Consumed only on a successful mirror (the throttle race must not burn
+ * it); the bridge clears it on the next busy transition / error settle if
+ * the run never produced postable text, so a later local reply can never
+ * leak into the transcript. Deliberately NOT the reply provision: no
+ * "did not reply" system note belongs to a group nobody delivered into.
+ */
+export type GroupFirstPostArm = { groupId: string; preArmIds: Set<string> };
+const firstPostArmed = new Map<string, GroupFirstPostArm>();
+export function armGroupFirstPost(sessionId: string, arm: GroupFirstPostArm): void {
+  firstPostArmed.set(sessionId, arm);
+}
+export function peekGroupFirstPost(sessionId: string): GroupFirstPostArm | null {
+  return firstPostArmed.get(sessionId) ?? null;
+}
+export function takeGroupFirstPost(sessionId: string): void {
+  firstPostArmed.delete(sessionId);
+}
+
+/** Resolve the FIRST-POST mirror for a session whose create_group run just
+ *  settled: the first post-arm text-bearing assistant message in the
+ *  transcript. Pure with respect to the latch - the bridge consumes it only
+ *  when it appends, so a stale messages array (the same useChat throttle
+ *  race the reply provision survives) returns null WITHOUT burning the
+ *  latch, and the late flush re-runs the resolve with fresh messages. */
+export function resolveGroupFirstPost(
+  sessionId: string,
+  messages: readonly UIMessage[],
+  arm: GroupFirstPostArm,
+): { groupId: string; projectId: string; text: string; assistantId: string } | null {
+  const group = groups.get(arm.groupId);
+  if (!group || group.endedAt !== null) return null;
+  const participant = group.participants.find((p) => p.sessionId === sessionId);
+  if (!participant) return null;
+  const candidate = messages.find(
+    (m) =>
+      m.role === "assistant" &&
+      !arm.preArmIds.has(m.id) &&
+      !approvalContinuationPending((m.parts ?? []) as unknown[]),
+  );
+  if (!candidate) return null;
+  const text = unfence(
+    (candidate.parts ?? [])
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join("\n"),
+  ).trim();
+  if (!text) return null;
+  return {
+    groupId: arm.groupId,
+    projectId: participant.projectId,
+    text,
+    assistantId: candidate.id,
+  };
+}
+
 /** Session became idle — called by the status observer. */
 export function noteSessionIdle(sessionId: string): void {
   flushQueuedForSession(sessionId);
@@ -2802,6 +2870,7 @@ export function __resetGroupChatsForTest(): void {
   personaFenceStates.clear();
   pendingReplies.clear();
   awaitingReply.clear();
+  firstPostArmed.clear();
   for (const c of personaAborters.values()) c.abort();
   personaAborters.clear();
   personaQueues.clear();

@@ -48,13 +48,17 @@ vi.mock("./chatStore", async (importOriginal) => {
 import {
   __resetGroupChatsForTest,
   appendGroupMessage,
+  armGroupFirstPost,
   createGroupChat,
   endGroupChat,
   getGroup,
   armReplyProvision,
+  peekGroupFirstPost,
   peekReplyProvision,
+  resolveGroupFirstPost,
   resolveMirrorReply,
   sendGroupMessage,
+  takeGroupFirstPost,
   takeReplyProvision,
   type GroupChat,
 } from "./groupChatStore";
@@ -340,5 +344,69 @@ describe("mirrored text is free of fence markers (2026-11-01)", () => {
     expect(m).not.toBeNull();
     expect(m!.text).toBe("B: hello");
     expect(m!.text).not.toMatch(/\[start |\[end /);
+  });
+});
+describe("create_group FIRST-POST latch (2026-12-10)", () => {
+  it("mirrors the FIRST post-arm assistant message - never the pre-create narration", async () => {
+    const g = await makeGroup();
+    const preArmIds = new Set(["asst-old"]);
+    armGroupFirstPost("sess-a", { groupId: g.id, preArmIds });
+    const messages = [
+      msg("asst-old", "assistant", "Let me set that group up."),
+      msg("asst-new", "assistant", "Hello @B - kickoff."),
+    ];
+    const fp = resolveGroupFirstPost("sess-a", messages, {
+      groupId: g.id,
+      preArmIds,
+    });
+    expect(fp).not.toBeNull();
+    expect(fp!.assistantId).toBe("asst-new");
+    expect(fp!.text).toContain("Hello @B");
+    // The inviter participant (sess-a) resolves to its project.
+    expect(fp!.projectId).toBe("proj-a");
+    expect(fp!.groupId).toBe(g.id);
+  });
+
+  it("returns null while every assistant message predates the arm (stale pass keeps the latch)", async () => {
+    const g = await makeGroup();
+    const preArmIds = new Set(["asst-old"]);
+    armGroupFirstPost("sess-a", { groupId: g.id, preArmIds });
+    const messages = [msg("asst-old", "assistant", "old narration")];
+    expect(
+      resolveGroupFirstPost("sess-a", messages, { groupId: g.id, preArmIds }),
+    ).toBeNull();
+    // The latch is still armed for the real settle.
+    expect(peekGroupFirstPost("sess-a")).not.toBeNull();
+  });
+
+  it("never mirrors for an ended group or a non-participant session", async () => {
+    const g = await makeGroup();
+    armGroupFirstPost("sess-b", {
+      groupId: g.id,
+      preArmIds: new Set(["x"]),
+    });
+    await endGroupChat(g.id);
+    expect(
+      resolveGroupFirstPost("sess-b", [msg("m1", "assistant", "hi")], {
+        groupId: g.id,
+        preArmIds: new Set(["x"]),
+      }),
+    ).toBeNull();
+    // Non-participant session: nothing to attribute.
+    const g2 = await makeGroup();
+    expect(
+      resolveGroupFirstPost("sess-nobody", [msg("m1", "assistant", "hi")], {
+        groupId: g2.id,
+        preArmIds: new Set(["x"]),
+      }),
+    ).toBeNull();
+  });
+
+  it("takeGroupFirstPost consumes the latch", async () => {
+    const g = await makeGroup();
+    armGroupFirstPost("sess-a", { groupId: g.id, preArmIds: new Set() });
+    expect(peekGroupFirstPost("sess-a")).not.toBeNull();
+    takeGroupFirstPost("sess-a");
+    expect(peekGroupFirstPost("sess-a")).toBeNull();
   });
 });

@@ -271,4 +271,37 @@ describe("create_group — behavior", () => {
     const second = await tool().create_group.execute({ members: ["p-beta"] });
     expect(second.ok).toBe(true);
   });
+
+  // FIRST-POST (2026-12-10 "the first message never reached the group"): the
+  // agent's next reply must land IN the group, not stay in the 1:1 chat.
+  it("arms the FIRST-POST latch for the creating session (coordinator default)", async () => {
+    const { peekGroupFirstPost } = await import("./groupChatStore");
+    const res = await tool().create_group.execute({ members: ["p-alpha"] });
+    expect(res.ok).toBe(true);
+    const arm = peekGroupFirstPost("s-own");
+    expect(arm).not.toBeNull();
+    expect(arm!.groupId).toBe(res.group_id);
+    // preArmIds snapshot whatever assistant messages exist at arm time.
+    expect(arm!.preArmIds).toBeInstanceOf(Set);
+  });
+
+  it("arms the FIRST-POST latch for swarm leads too", async () => {
+    const { peekGroupFirstPost } = await import("./groupChatStore");
+    const res = await tool().create_group.execute({
+      members: ["builtin:coder"],
+      swarm: true,
+    });
+    expect(res.ok).toBe(true);
+    expect(peekGroupFirstPost("s-own")?.groupId).toBe(res.group_id);
+  });
+
+  it("does NOT arm the first-post latch when the user keeps coordination", async () => {
+    const { peekGroupFirstPost } = await import("./groupChatStore");
+    const res = await tool().create_group.execute({
+      members: ["p-beta"],
+      delegate_to_self: false,
+    });
+    expect(res.ok).toBe(true);
+    expect(peekGroupFirstPost("s-own")).toBeNull();
+  });
 });

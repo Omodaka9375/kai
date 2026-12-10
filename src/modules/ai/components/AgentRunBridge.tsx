@@ -55,6 +55,9 @@ import {
   resolveMirrorReply,
   peekReplyProvision,
   takeReplyProvision,
+  peekGroupFirstPost,
+  resolveGroupFirstPost,
+  takeGroupFirstPost,
 } from "../store/groupChatStore";
 
 /**
@@ -670,6 +673,42 @@ function Bridge({
       // load-bearing for the re-runs.
       const boundary = deliveryBoundaryIdRef.current;
       const coordGroup = coordinatorGroupForSession(sessionId);
+      // FIRST-POST MIRROR (2026-12-10 "the first message never reached the
+      // group"): create_group armed this session - the reply settling NOW is
+      // the group's first message. This run was provoked by a LOCAL user
+      // message (the ask that led to the creation), so busyWasGroupRef is
+      // false and the normal mirror gate below would skip it; the latch is
+      // its own provenance. resolveGroupFirstPost picks the first assistant
+      // message produced AFTER the create_group call and is pure against the
+      // latch: a stale messages array (throttle race) resolves null without
+      // burning it, and the late flush re-runs this arm with fresh messages.
+      // If the run never produces postable text, the latch survives until
+      // the next busy transition / error settle clears it - a later local
+      // reply can never leak into the transcript.
+      const firstPost = peekGroupFirstPost(sessionId);
+      if (firstPost) {
+        const fp = resolveGroupFirstPost(
+          sessionId,
+          messagesRefForGroup.current,
+          firstPost,
+        );
+        if (fp) {
+          takeGroupFirstPost(sessionId);
+          lastMirroredIdRef.current = fp.assistantId;
+          void appendGroupMessage(fp.groupId, {
+            from: "agent",
+            projectId: fp.projectId,
+            sessionId,
+            text: fp.text,
+          });
+          // The first message may @-mention a member ("@Coder, start with
+          // the parser") - route exactly like a mirrored participant reply
+          // so the mention wakes them.
+          void deliverAgentMentions(fp.groupId, fp.projectId, fp.text).catch(
+            () => {},
+          );
+        }
+      }
       // MIRROR GATE ON RUN PROVENANCE (2026-11-04 review MUST 1): only a
       // run PROVOKED by a group delivery may mirror. busyWasGroupRef is
       // armed at busy-arm from the triggering user message
@@ -782,6 +821,8 @@ function Bridge({
       const provisionedGroupId = peekReplyProvision(sessionId)
         ? takeReplyProvision(sessionId)
         : null;
+      // FIRST-POST LATCH: an errored create run produced no first post.
+      takeGroupFirstPost(sessionId);
       // Same rule as the idle mirror: the provision names the group directly.
       const group = provisionedGroupId ? getGroup(provisionedGroupId) : null;
       if (group) {

@@ -5,6 +5,7 @@ import {
   addParticipants,
   addPersonaParticipants,
   addSwarmMembers,
+  armGroupFirstPost,
   coordinatorGroupForSession,
   createGroupChat,
   createSwarmChat,
@@ -21,6 +22,7 @@ import {
 } from "../store/groupChatStore";
 import { getProjectAgentStatus } from "../store/projectStatus";
 import { useAgentsStore } from "../store/agentsStore";
+import { getOrCreateChat } from "../store/chatStore";
 import { BUILTIN_AGENTS } from "../lib/agents";
 
 /** Display name for a project runtime: the root's basename (the panel and
@@ -28,6 +30,22 @@ import { BUILTIN_AGENTS } from "../lib/agents";
 function runtimeName(root: string): string {
   const parts = root.replace(/\\/g, "/").split("/").filter(Boolean);
   return parts[parts.length - 1] ?? root;
+}
+
+/** Snapshot the assistant ids that exist when create_group executes: the
+ *  first-post mirror must only ever pick a message produced AFTER the
+ *  create call - never the pre-tool narration ("let me set that up..."),
+ *  never an older turn. */
+function preArmAssistantIds(sessionId: string): Set<string> {
+  try {
+    return new Set(
+      getOrCreateChat(sessionId)
+        .messages.filter((m) => m.role === "assistant")
+        .map((m) => m.id),
+    );
+  } catch {
+    return new Set();
+  }
 }
 
 /**
@@ -616,6 +634,14 @@ export function buildCreateGroupTool(ctx: ToolContext) {
           const selfCoordinate = delegate_to_self !== false;
           if (selfCoordinate) {
             await delegateCoordination(g.id, ownProjectId);
+            // FIRST-POST (2026-12-10): the agent's NEXT reply IS the group's
+            // first message - the old flow left it in the 1:1 chat and the
+            // members never saw it.
+            if (sessionId)
+              armGroupFirstPost(sessionId, {
+                groupId: g.id,
+                preArmIds: preArmAssistantIds(sessionId),
+              });
           }
           window.dispatchEvent(
             new CustomEvent("Kai:open-group-chat", { detail: g.id }),
@@ -628,7 +654,7 @@ export function buildCreateGroupTool(ctx: ToolContext) {
             note:
               `Swarm created: ${live?.participants.length ?? 0} members (you as lead + persona instances with workspace access to ${own.root}) and the panel is open for the user. ` +
               (selfCoordinate
-                ? "You are the coordinator: use send_to_project to delegate tasks to the members."
+                ? "You are the coordinator: your NEXT text reply is posted to the group as the group's first message - address members with @Name to wake them (send_to_project is a PRIVATE delivery, not a group message)."
                 : "The user coordinates the swarm.") +
               (unknown.length
                 ? ` Skipped non-persona members (swarms take personas only): ${unknown.join(", ")}.`
@@ -668,6 +694,14 @@ export function buildCreateGroupTool(ctx: ToolContext) {
         const selfCoordinate = delegate_to_self !== false;
         if (selfCoordinate) {
           await delegateCoordination(g.id, ownProjectId);
+          // FIRST-POST (2026-12-10): the agent's NEXT reply IS the group's
+          // first message - the old flow left it in the 1:1 chat and the
+          // members never saw it.
+          if (sessionId)
+            armGroupFirstPost(sessionId, {
+              groupId: g.id,
+              preArmIds: preArmAssistantIds(sessionId),
+            });
         }
         // OPEN THE GROUP PANEL — same event invite_agent dispatches, so the
         // agent-created group is exactly as visible as a user-created one.
@@ -682,7 +716,7 @@ export function buildCreateGroupTool(ctx: ToolContext) {
           note:
             `Group created with ${live?.participants.length ?? 0} participants and the panel is now open for the user. ` +
             (selfCoordinate
-              ? "You are the coordinator: use send_to_project to message members and invite_agent to add more."
+              ? "You are the coordinator: your NEXT text reply is posted to the group as the group's first message - address members with @Name to wake them (send_to_project is a PRIVATE delivery, not a group message)."
               : "The user coordinates the group.") +
             (unknown.length
               ? ` Skipped unknown members: ${unknown.join(", ")}.`

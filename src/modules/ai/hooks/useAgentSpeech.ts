@@ -2,7 +2,7 @@ import { useEffect, useRef, type MutableRefObject } from "react";
 import type { UIMessage } from "@ai-sdk/react";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { pickSpeakSegments, speakText } from "../lib/voiceTts";
-import { isGroupDeliveryText } from "../store/groupChatStore";
+import { isGroupDeliveryText, takeGroupFirstPost } from "../store/groupChatStore";
 
 /**
  * useAgentSpeech — the bridge's auto-speak effect, extracted 2026-11-10
@@ -82,6 +82,11 @@ export function useAgentSpeech(args: {
     if (isBusy && !wasBusy) {
       const msgs = messagesRef.current;
       busyTailRef.current = msgs.length;
+      // FIRST-POST LATCH (2026-12-10): a NEW run starting means the
+      // create_group run settled without producing its first post - void
+      // any leftover latch now, BEFORE this run can produce text, so a
+      // later local reply can never mirror into the group transcript.
+      takeGroupFirstPost(sessionId);
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === "assistant") {
           busyLastAssistantRef.current = msgs[i];
