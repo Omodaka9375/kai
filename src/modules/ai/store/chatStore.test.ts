@@ -958,3 +958,78 @@ describe("evicted-chat reseed + empty-persist wipe guard (2026-11-23 Workspaces 
     });
   });
 });
+
+describe("session binding races (2026-12-10 switch corruption)", () => {
+  it("switchSessionForProject: a slow seed load must not clobber a newer pick", async () => {
+    const mod = await import("./chatStore");
+    const { registerProjectRuntime, getProjectActiveSession } = await import(
+      "./projectRegistry"
+    );
+    const { createProjectRuntime } = await import(
+      "@/modules/workspace/projectRuntime"
+    );
+    const store = mod.useChatStore;
+
+    const root = "D:/stale-bind";
+    const rt = await createProjectRuntime(root);
+    registerProjectRuntime(rt);
+    const s1 = "stale-bind-s1";
+    const s2 = "stale-bind-s2";
+    store.setState({
+      sessions: [
+        { id: s1, title: "S1", createdAt: 1, updatedAt: 1, workspaceRoot: root, workspaceEnv: { kind: "local" as const } },
+        { id: s2, title: "S2", createdAt: 2, updatedAt: 2, workspaceRoot: root, workspaceEnv: { kind: "local" as const } },
+      ],
+    });
+    // Give s2 a live chat so its pick binds SYNCHRONOUSLY (seed present);
+    // s1 has none, so its bind rides the async seed load.
+    mod.getOrCreateChat(s2);
+
+    mod.switchSessionForProject(rt.id, s1);
+    mod.switchSessionForProject(rt.id, s2);
+    expect(getProjectActiveSession(rt.id)).toBe(s2);
+
+    // Flush s1's seed-load chain (fake store resolves in microtasks): the
+    // old code rebound s1 here, flipping the card back to the FIRST session
+    // picked.
+    for (let i = 0; i < 25; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getProjectActiveSession(rt.id)).toBe(s2);
+  });
+
+  it("resolveBackgroundProjectSession: a foreground hydration bind wins over the late persisted bind", async () => {
+    const mod = await import("./chatStore");
+    const {
+      registerProjectRuntime,
+      getProjectActiveSession,
+      setProjectActiveSession,
+    } = await import("./projectRegistry");
+    const { createProjectRuntime } = await import(
+      "@/modules/workspace/projectRuntime"
+    );
+    const { saveSessionsListForRoot, saveActiveIdForRoot, saveMessagesForRoot } =
+      await import("../lib/sessions");
+
+    const root = "D:/stale-resolve";
+    const persistedId = "stale-resolve-persisted";
+    await saveSessionsListForRoot(root, [
+      { id: persistedId, title: "Persisted", createdAt: 1, updatedAt: 1, lastMessageCount: 1, workspaceRoot: root, workspaceEnv: { kind: "local" as const } },
+    ] as never);
+    await saveActiveIdForRoot(root, persistedId, { kind: "local" });
+    await saveMessagesForRoot(root, persistedId, [
+      { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+    ] as never);
+
+    const rt = await createProjectRuntime(root);
+    registerProjectRuntime(rt);
+    // No registry binding yet - the grid resolver fires on mount.
+
+    const resolution = mod.resolveBackgroundProjectSession(rt.id);
+    // Mid-flight, the user clicks the card and hydration binds ITS session.
+    setProjectActiveSession(rt.id, "hydration-picked");
+    await resolution;
+
+    // The stale persisted bind must NOT overwrite the hydration's pick.
+    expect(getProjectActiveSession(rt.id)).toBe("hydration-picked");
+  });
+});

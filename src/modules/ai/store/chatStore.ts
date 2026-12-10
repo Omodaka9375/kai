@@ -1177,7 +1177,18 @@ export async function resolveBackgroundProjectSession(
         loadMessagesForRoot(runtime.root, persistedActiveId, runtime.env),
       );
     }
-    setProjectActiveSession(projectId, persistedActiveId);
+    // STALE-RESOLVE GUARD (2026-12-10 "sessions pick the wrong one"): the
+    // disk read above can take hundreds of ms, and TWO things may happen in
+    // that window - the project gets foregrounded (hydrateSessions binds its
+    // own, fresher active session) or closed (runtime unregistered). A blind
+    // bind here clobbered BOTH: the card flipped back to the OLD persisted
+    // active id right after the user switched into the project. Re-check at
+    // commit time: never overwrite an existing binding, never bind a closed
+    // project.
+    if (!getProjectRuntime(projectId)) return null;
+    if (getProjectActiveSession(projectId) == null) {
+      setProjectActiveSession(projectId, persistedActiveId);
+    }
     return persistedActiveId;
   })();
   backgroundSessionResolutions.set(projectId, run);
@@ -1207,7 +1218,14 @@ export function switchSessionForProject(
   const sessions = useChatStore.getState().sessions;
   const meta = sessions.find((s) => s.id === sessionId);
   if (!meta) return;
+  // STALE-BIND GUARD (2026-12-10 "sessions pick the wrong one"): remember the
+  // binding this switch STARTED from; if the registry moved on while the
+  // seed load was in flight (user picked another session, or hydration
+  // rebound the project), the late bind must not clobber the newer pick -
+  // the card kept flipping back to the first session picked.
+  const previous = getProjectActiveSession(projectId);
   const bind = () => {
+    if (getProjectActiveSession(projectId) !== previous) return;
     setProjectActiveSession(projectId, sessionId);
   };
   if (chats.has(sessionId) || seedMessages.has(sessionId)) {
@@ -2031,8 +2049,29 @@ export const useChatStore = create<StoreState>((set, get) => ({
     }
 
     if (hydrationRuntime) setProjectActiveSession(hydrationRuntime.id, nextActiveId);
+
+    // LOST-UPDATE GUARD (2026-12-10 "sessions pick the wrong one / cropped
+    // lists"): the awaits AFTER the merge above (ghost-purge blob reads, the
+    // active session's seed load) give non-hydrate writers a window to commit
+    // `sessions` - chiefly resolveBackgroundProjectSession's meta merge when
+    // the grid resolves an unvisited card. nextSessions was built from the
+    // PRE-window in-memory list, so a plain set() here silently dropped
+    // whatever landed in that window (card session pickers lost metas and
+    // fell back to the wrong session). Re-merge with the CURRENT memory list
+    // at commit time: nextSessions stays authoritative (its order carries the
+    // fresh placeholder); anything that appeared in memory meanwhile is kept.
+    // Sessions DELETED from memory during the window are not resurrected -
+    // nothing re-adds what the current list does not contain.
+    const currentMemory = get().sessions;
+    const knownIds = new Set(nextSessions.map((s) => s.id));
+    const landedDuringWindow = currentMemory.filter((s) => !knownIds.has(s.id));
+    const finalSessions =
+      landedDuringWindow.length > 0
+        ? [...landedDuringWindow, ...nextSessions]
+        : nextSessions;
+
     set({
-      sessions: nextSessions,
+      sessions: finalSessions,
       activeSessionId: nextActiveId,
       agentMeta: nextActiveId ? getSessionAgentMeta(nextActiveId) : IDLE_META,
       // TRUST GATE: the presentation field also honors the gate so the
