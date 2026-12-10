@@ -111,7 +111,10 @@ export function ContextIndicator() {
       ) : (
         <ContextTrigger className="kai-no-hover-bg h-6 gap-1.5 px-2 text-[10.5px] hover:bg-transparent dark:hover:bg-transparent" />
       )}
-      <ContextContent className="w-56 text-[11px]">
+      {/* SIDE="top" (2026-12-10): the indicator sits in the BOTTOM status
+          bar now; Radix's default side="bottom" would open the hover card
+          downward, off-screen. Open upward into the app. */}
+      <ContextContent side="top" className="w-56 text-[11px]">
         {!proxyManaged ? <ContextContentHeader /> : null}
         <ContextContentBody className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-muted-foreground">
