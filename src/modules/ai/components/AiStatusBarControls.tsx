@@ -7,6 +7,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback } from "react";
 import { useChatStore } from "../store/chatStore";
 import { ModelDropdown } from "./ModelPicker";
+import { ContextIndicator } from "./ContextIndicator";
 
 export function AiOpenButton({ onOpen }: { onOpen: () => void }) {
   return (
@@ -53,6 +54,11 @@ export function AiStatusBarControls({
           {outputTps} tok/s
         </span>
       ) : null}
+      {/* CONTEXT CIRCLE BESIDE THE MODEL PICKER (2026-12-10 ask): moved
+          from the AI window header so the model's context pressure sits
+          with the model control in the bottom bar. Same component, same
+          hover card; MemoChain-managed sessions show the brain badge. */}
+      <ContextIndicator />
       <ModelDropdown />
 
       <span className="mx-1 h-8 w-px bg-border" aria-hidden />
