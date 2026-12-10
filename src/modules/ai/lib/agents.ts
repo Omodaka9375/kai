@@ -125,12 +125,21 @@ export const BUILTIN_AGENTS: readonly Agent[] = [
 /** Sentinel activeId — selecting this means no agent persona is applied. */
 export const NONE_AGENT_ID = "__none__";
 
+/** Built-in Assistant persona - the DEFAULT active persona for projects
+ *  that never picked one (2026-12-10 ask): new projects start under
+ *  Assistant unless the user changes the default in Settings → Agents. */
+export const DEFAULT_AGENT_ID = "builtin:general";
+
 const STORE_PATH = "kai-agents.json";
 const KEY_CUSTOM = "customAgents";
 /** Legacy global key — kept as the fallback when a project has no entry. */
 const KEY_ACTIVE = "activeAgentId";
 /** Per-project map: workspace root → active agent id (mirrors projectModelIds). */
 const KEY_ACTIVE_MAP = "activeAgentIds";
+/** Explicit user-chosen default for projects with no own entry (2026-12-10).
+ *  Seeded to the Assistant persona; distinct from the legacy global mirror
+ *  so a persona picked in ONE project can never become the default. */
+const KEY_DEFAULT = "defaultAgentId";
 
 const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
 
@@ -139,6 +148,8 @@ export type LoadedAgents = {
   activeId: string;
   /** Per-project selections; legacy global key is the fallback. */
   activeAgentIds: Record<string, string>;
+  /** Explicit default for projects with no own entry (Assistant-seeded). */
+  defaultAgentId: string;
 };
 
 export async function loadAgents(): Promise<LoadedAgents> {
@@ -147,16 +158,27 @@ export async function loadAgents(): Promise<LoadedAgents> {
   let custom: Agent[] | undefined;
   let activeId: string | undefined;
   let activeAgentIds: Record<string, string> | undefined;
+  let defaultAgentId: string | undefined;
   for (const [k, v] of entries) {
     if (k === KEY_CUSTOM) custom = v as Agent[];
     else if (k === KEY_ACTIVE) activeId = v as string;
     else if (k === KEY_ACTIVE_MAP) activeAgentIds = v as Record<string, string>;
+    else if (k === KEY_DEFAULT) defaultAgentId = v as string;
   }
   return {
     custom: custom ?? [],
     activeId: activeId ?? NONE_AGENT_ID,
     activeAgentIds: activeAgentIds ?? {},
+    defaultAgentId: defaultAgentId ?? DEFAULT_AGENT_ID,
   };
+}
+
+/** Save the user-chosen default persona for projects with no own entry.
+ *  Independent of the legacy global mirror: picking a persona in one
+ *  project never changes this. */
+export async function saveDefaultAgentId(id: string): Promise<void> {
+  await store.set(KEY_DEFAULT, id);
+  await store.save();
 }
 
 export async function saveCustomAgents(custom: Agent[]): Promise<void> {

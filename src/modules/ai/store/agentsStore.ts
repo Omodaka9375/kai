@@ -2,12 +2,14 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import {
   BUILTIN_AGENTS,
+  DEFAULT_AGENT_ID,
   loadAgents,
   newAgentId,
   NONE_AGENT_ID,
   saveActiveAgentId,
   saveActiveAgentIdFor,
   saveCustomAgents,
+  saveDefaultAgentId,
   type Agent,
 } from "../lib/agents";
 import { setProjectModel, getActiveProjectRuntime, useChatStore } from "./chatStore";
@@ -19,14 +21,18 @@ type AgentsState = {
   hydrated: boolean;
   customAgents: Agent[];
   activeId: string;
+  /** User-chosen DEFAULT for projects with no own entry (Assistant-seeded). */
+  defaultAgentId: string;
   /** Current workspace root (normalized, forward-slash) for per-project selection. */
   root: string | null;
   /** All agents, builtin first. */
   all: () => Agent[];
   hydrate: () => Promise<void>;
-  /** Track the open project; applies its saved agent (legacy global as fallback). */
+  /** Track the open project; applies its saved agent (default as fallback). */
   setRoot: (root: string | null) => void;
   setActiveId: (id: string) => void;
+  /** Set the default persona for projects with no own entry (Settings → Agents). */
+  setDefaultAgentId: (id: string) => void;
   upsert: (agent: Agent) => void;
   remove: (id: string) => void;
 };
@@ -41,21 +47,23 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
   hydrated: false,
   customAgents: [],
   activeId: NONE_AGENT_ID,
+  defaultAgentId: DEFAULT_AGENT_ID,
   root: null,
   all: () => [...BUILTIN_AGENTS, ...get().customAgents],
   hydrate: async () => {
     if (initialized) return;
     initialized = true;
     try {
-      const { custom, activeId, activeAgentIds } = await loadAgents();
+      const { custom, activeId, activeAgentIds, defaultAgentId } = await loadAgents();
       // Apply the current project's saved agent on hydrate (root may already
       // be set). Rootless windows (Settings) keep the legacy global; a
-      // project with no own entry hydrates to NONE (see setRoot).
+      // project with no own entry hydrates to the DEFAULT persona.
       const root = get().root;
       const perProject = root ? activeAgentIds[root] : undefined;
       set({
         customAgents: custom,
-        activeId: perProject ?? (root ? NONE_AGENT_ID : activeId),
+        activeId: perProject ?? (root ? defaultAgentId : activeId),
+        defaultAgentId,
         hydrated: true,
       });
     } catch (err) {
@@ -73,12 +81,13 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
       const fresh = await loadAgents();
       // Remote change (e.g. another window): prefer this window's per-project
       // entry. Rootless windows take the legacy global; a project with no
-      // own entry takes NONE (see setRoot - never another project's pick).
+      // own entry takes the DEFAULT persona (never another project's pick).
       const r = get().root;
       const saved = r ? fresh.activeAgentIds[r] : undefined;
       set({
         customAgents: fresh.custom,
-        activeId: saved ?? (r ? NONE_AGENT_ID : fresh.activeId),
+        activeId: saved ?? (r ? fresh.defaultAgentId : fresh.activeId),
+        defaultAgentId: fresh.defaultAgentId,
       });
     });
   },
@@ -86,16 +95,20 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
     if (get().root === root) return;
     set({ root });
     // Re-apply the new project's saved agent. A project with NO entry of
-    // its own starts with NO persona (2026-12-10 fix): the legacy global
+    // its own starts at the DEFAULT persona (2026-12-10): the legacy global
     // key is the most-recent-pick mirror, and falling back to it made a
     // persona created/activated in ONE project the default for every NEW
     // project. The global now serves only rootless windows (Settings
-    // display); projects read their own entry or NONE.
-    void loadAgents().then(({ activeAgentIds }) => {
+    // display); projects read their own entry or the explicit default.
+    void loadAgents().then(({ activeAgentIds, defaultAgentId }) => {
       if (get().root !== root) return; // switched again while loading
       const saved = root ? activeAgentIds[root] : undefined;
-      set({ activeId: saved ?? NONE_AGENT_ID });
+      set({ activeId: saved ?? defaultAgentId, defaultAgentId });
     });
+  },
+  setDefaultAgentId: (id) => {
+    set({ defaultAgentId: id });
+    void saveDefaultAgentId(id).then(broadcast);
   },
   setActiveId: (id) => {
     const sessionId = useChatStore.getState().activeSessionId;

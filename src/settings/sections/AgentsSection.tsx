@@ -1,5 +1,11 @@
 import { Button } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Dialog,
   DialogContent,
   DialogFooter,
@@ -23,6 +29,7 @@ import { SettingRow } from "../components/SettingRow";
 import { setCustomInstructions, setReplyStyle, setSubagentMaxSteps } from "@/modules/settings/store";
 import Add01Icon from "@hugeicons/core-free-icons/Add01Icon";
 import AiBrain02Icon from "@hugeicons/core-free-icons/AiBrain02Icon";
+import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import Edit02Icon from "@hugeicons/core-free-icons/Edit02Icon";
@@ -49,6 +56,8 @@ export function AgentsSection() {
   const customAgents = useAgentsStore((s) => s.customAgents);
   const activeAgentId = useAgentsStore((s) => s.activeId);
   const setActiveAgentId = useAgentsStore((s) => s.setActiveId);
+  const defaultAgentId = useAgentsStore((s) => s.defaultAgentId);
+  const setDefaultAgentId = useAgentsStore((s) => s.setDefaultAgentId);
   const upsertAgent = useAgentsStore((s) => s.upsert);
   const removeAgent = useAgentsStore((s) => s.remove);
   const hydrateAgents = useAgentsStore((s) => s.hydrate);
@@ -78,6 +87,40 @@ export function AgentsSection() {
       <ReplyStyleBlock value={replyStyle} />
 
       <SubagentStepsBlock value={subagentMaxSteps} />
+
+      {/* DEFAULT PERSONA (2026-12-10): the persona NEW projects start under
+          when they never picked one of their own. Seeded to Assistant; a
+          per-project pick always wins and never changes this default. */}
+      <SettingRow
+        title="Default persona"
+        description="Applies to projects that never picked a persona of their own. Per-project picks always win."
+      >
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 px-2 text-[11px]"
+            >
+              <span>
+                {allAgents.find((a) => a.id === defaultAgentId)?.name ?? "Assistant"}
+              </span>
+              <HugeiconsIcon icon={ArrowDown01Icon} size={12} strokeWidth={2} className="opacity-70" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-h-72 min-w-40 overflow-y-auto">
+            {allAgents.map((a) => (
+              <DropdownMenuItem
+                key={a.id}
+                onSelect={() => setDefaultAgentId(a.id)}
+                className={cn("text-[12px]", a.id === defaultAgentId && "bg-accent/50")}
+              >
+                {a.name}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SettingRow>
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
