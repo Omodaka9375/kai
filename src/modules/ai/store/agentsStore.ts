@@ -48,12 +48,14 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
     initialized = true;
     try {
       const { custom, activeId, activeAgentIds } = await loadAgents();
-      // Apply the current project's saved agent on hydrate (root may already be set).
+      // Apply the current project's saved agent on hydrate (root may already
+      // be set). Rootless windows (Settings) keep the legacy global; a
+      // project with no own entry hydrates to NONE (see setRoot).
       const root = get().root;
       const perProject = root ? activeAgentIds[root] : undefined;
       set({
         customAgents: custom,
-        activeId: perProject ?? activeId,
+        activeId: perProject ?? (root ? NONE_AGENT_ID : activeId),
         hydrated: true,
       });
     } catch (err) {
@@ -70,23 +72,29 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
     void listen(CHANGED_EVENT, async () => {
       const fresh = await loadAgents();
       // Remote change (e.g. another window): prefer this window's per-project
-      // entry, then the legacy global the other window just wrote.
+      // entry. Rootless windows take the legacy global; a project with no
+      // own entry takes NONE (see setRoot - never another project's pick).
       const r = get().root;
       const saved = r ? fresh.activeAgentIds[r] : undefined;
       set({
         customAgents: fresh.custom,
-        activeId: saved ?? fresh.activeId,
+        activeId: saved ?? (r ? NONE_AGENT_ID : fresh.activeId),
       });
     });
   },
   setRoot: (root) => {
     if (get().root === root) return;
     set({ root });
-    // Re-apply the new project's saved agent; legacy global as fallback.
-    void loadAgents().then(({ activeAgentIds, activeId }) => {
+    // Re-apply the new project's saved agent. A project with NO entry of
+    // its own starts with NO persona (2026-12-10 fix): the legacy global
+    // key is the most-recent-pick mirror, and falling back to it made a
+    // persona created/activated in ONE project the default for every NEW
+    // project. The global now serves only rootless windows (Settings
+    // display); projects read their own entry or NONE.
+    void loadAgents().then(({ activeAgentIds }) => {
       if (get().root !== root) return; // switched again while loading
       const saved = root ? activeAgentIds[root] : undefined;
-      set({ activeId: saved ?? activeId });
+      set({ activeId: saved ?? NONE_AGENT_ID });
     });
   },
   setActiveId: (id) => {
