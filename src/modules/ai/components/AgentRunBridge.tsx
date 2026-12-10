@@ -235,6 +235,15 @@ function Bridge({
   // are long-lived and keyed by id, useChat simply reconnects to the existing
   // subscription — no state is lost.
   const chat = useMemo(() => getOrCreateChat(sessionId), [sessionId]);
+  // BACKGROUND-PROJECT THROTTLE (2026-12-10 "menu clicks take seconds with
+  // 3-4 projects running"): every retained workspace mounts its own bridge,
+  // so N parallel streams each re-rendered at 20fps - the per-chunk
+  // structuredClone + effect cascade of four hidden windows starved the
+  // main thread enough to make even menu clicks lag. A hidden window's UI
+  // needs no 20fps: 500ms still guarantees the trailing edge (the final
+  // state always lands), keeps persist/mirror/digest settle detection
+  // prompt, and drops the background render load ~10x. The foreground
+  // window keeps 50ms.
   const { status, messages } = useChat<UIMessage>({
     chat,
     // Cap message-notification re-renders at ~20fps. During thinking bursts
@@ -244,7 +253,7 @@ function Bridge({
     // "Maximum update depth exceeded" (#185) mid-stream. 50ms is
     // imperceptible (text parts already batch at 12fps) and the trailing
     // edge guarantees the final state lands.
-    experimental_throttle: 50,
+    experimental_throttle: isActive ? 50 : 500,
   });
   // Group mirror reads the settled messages — keep the ref current every
   // render (cheap; the effect only dereferences it on idle transitions).

@@ -42,4 +42,32 @@ describe("media-aware context estimate", () => {
     const chars = JSON.stringify(part.input).length + JSON.stringify(part.output).length;
     expect(estimateContextTokens(messages)).toBe(Math.ceil(chars / 4));
   });
+
+  // TAIL CACHE (2026-12-10 menu-lag fix): the last message used to be
+  // re-stringified on EVERY call; CardContextRing re-estimates on a 1s tick
+  // per open project. The cached tail must still track streaming flushes
+  // (new object) and in-place part growth (lastPart identity / text length).
+  it("caches the settled tail but recomputes on a streaming flush or in-place growth", () => {
+    const tail = {
+      id: "m1",
+      role: "assistant",
+      parts: [{ type: "text", text: "hello" }],
+    } as unknown as UIMessage;
+    const messages = [tail];
+    const settled = estimateContextTokens(messages);
+    // Same tail object, unchanged: served from the cache, same value.
+    expect(estimateContextTokens(messages)).toBe(settled);
+
+    // Streaming flush: the SDK replaces the tail with a fresh object.
+    const flushed = { ...tail, parts: [{ type: "text", text: "hello world" }] } as unknown as UIMessage;
+    expect(estimateContextTokens([flushed])).toBeGreaterThan(settled);
+
+    // Hypothetical in-place growth: same tail object, same last part
+    // identity is impossible to fake cheaply, so grow the text via a new
+    // part object appended to the SAME message - the lastPart identity
+    // check must force a recompute, never a stale count.
+    const inPlace = tail as unknown as { parts: Array<{ type: string; text: string }> };
+    inPlace.parts = [{ type: "text", text: "hello".repeat(100) }];
+    expect(estimateContextTokens(messages)).toBeGreaterThan(settled);
+  });
 });

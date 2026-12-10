@@ -38,13 +38,45 @@ function singleMessageChars(message: UIMessage, cacheable: boolean): number {
   return chars;
 }
 
+/** Streaming-tail memo (2026-12-10 menu-lag fix): the LAST message used to
+ *  be re-walked - including JSON.stringify of its tool input/output - on
+ *  EVERY call. CardContextRing re-estimates on a 1s tick PER OPEN PROJECT,
+ *  so 3-4 idle projects re-stringified their (often huge) last tool result
+ *  every second, a constant background churn that made menu clicks lag.
+ *  The tail is safe to cache: the SDK replaces it with a fresh
+ *  structuredClone per flush and never mutates a message in place, so
+ *  object identity is a valid key. Defended anyway via the last part's
+ *  identity and text length, so a hypothetical in-place append could never
+ *  serve a stale count. */
+const tailCharsCache = new WeakMap<
+  object,
+  { lastPart: unknown; lastTextLen: number; chars: number }
+>();
+
+function tailMessageChars(message: UIMessage): number {
+  const parts = message.parts ?? [];
+  const lastPart = parts[parts.length - 1] as { text?: string } | undefined;
+  const lastTextLen =
+    typeof lastPart?.text === "string" ? lastPart.text.length : -1;
+  const hit = tailCharsCache.get(message);
+  if (hit && hit.lastPart === lastPart && hit.lastTextLen === lastTextLen) {
+    return hit.chars;
+  }
+  const chars = singleMessageChars(message, false);
+  tailCharsCache.set(message, { lastPart, lastTextLen, chars });
+  return chars;
+}
+
 /** Rough model-input estimate. Preview bytes are not sent as tool-result text:
  *  count their model summary instead of letting media fill the indicator. */
 export function estimateContextTokens(messages: UIMessage[]): number {
   let chars = 0;
   const lastIdx = messages.length - 1;
   for (let i = 0; i <= lastIdx; i++) {
-    chars += singleMessageChars(messages[i]!, i < lastIdx);
+    chars +=
+      i < lastIdx
+        ? singleMessageChars(messages[i]!, true)
+        : tailMessageChars(messages[i]!);
   }
   return Math.ceil(chars / 4);
 }
