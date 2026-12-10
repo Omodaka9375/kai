@@ -35,6 +35,10 @@ import Settings01Icon from "@hugeicons/core-free-icons/Settings01Icon";
 import Shield01Icon from "@hugeicons/core-free-icons/Shield01Icon";
 import SidebarLeftIcon from "@hugeicons/core-free-icons/SidebarLeftIcon";
 import DashboardSquare01Icon from "@hugeicons/core-free-icons/DashboardSquare01Icon";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import { GRID_CHAT_MAX } from "@/modules/ai/store/projectChatGrid";
+import type { ProjectSwitcherItem } from "@/modules/workspace";
+import { useProjectRailItems } from "@/app/projectsMenu";
 import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import Upload04Icon from "@hugeicons/core-free-icons/Upload04Icon";
 import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
@@ -47,6 +51,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { setGridLayoutShape, type GridLayoutShape } from "@/modules/settings/store";
+import { useProjectChatGridStore } from "@/modules/ai/store/projectChatGrid";
 import {
   GRID_LAYOUT_SHAPES,
   type GridLayoutShape as GridShape,
@@ -224,6 +229,93 @@ function GridShapePicker() {
         })}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** +N chip beside the Workspaces toggle listing projects that exceed the
+ *  grid shape's capacity (2026-12-10 ask: replace the in-grid notice row).
+ *  Renders ONLY while the grid is open and there IS an overflow. Switching
+ *  from the dropdown mirrors the card-click contract: switchProject (the
+ *  menu's plain switch keeps AppShell's stale-flash-free path for NON-card
+ *  switches) then close the grid. Close uses projectsMenu.closeProject -
+ *  the rail's X path including AppShell's confirmation. */
+function HiddenProjectsBadge() {
+  const items = useProjectRailItems();
+  const projectsMenu = useProjectsMenu();
+  const shape = usePreferencesStore((s) => s.gridLayoutShape);
+  const shapeMeta = GRID_LAYOUT_SHAPES.find((s) => s.id === shape);
+  const capacity = shapeMeta ? Math.min(shapeMeta.capacity, GRID_CHAT_MAX) : GRID_CHAT_MAX;
+  // Must match the grid's own derivation (cells = items.slice(0, capacity)
+  // under the persisted gridOrder + natural order for the rest). The grid
+  // sorts visible ids by gridOrder; hidden = everything after position
+  // `capacity` in that same effective order.
+  const hidden = useMemo(() => {
+    const order = usePreferencesStore.getState().gridOrder ?? [];
+    const eff = [
+      ...order.filter((id) => items.some((i) => i.id === id)),
+      ...items.filter((i) => !order.includes(i.id)).map((i) => i.id),
+    ];
+    const byId = new Map(items.map((i) => [i.id, i]));
+    return eff.slice(capacity).map((id) => byId.get(id)).filter((i): i is ProjectSwitcherItem => !!i);
+  }, [items, capacity]);
+  if (hidden.length === 0) return null;
+  const n = hidden.length;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title={`${n} more open project${n === 1 ? "" : "s"} without a card — click to switch or close`}
+          className="flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-accent/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          +{n}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="bottom" className="max-h-72 w-56 overflow-y-auto p-1">
+        <DropdownMenuLabel className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+          No card — {n} project{n === 1 ? "" : "s"}
+        </DropdownMenuLabel>
+        {hidden.map((p) => (
+          <DropdownMenuItem
+            key={p.id}
+            className="group flex items-center gap-1.5 rounded px-2 py-1.5 text-xs"
+          >
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              onClick={() => {
+                projectsMenu?.switchProject(p.id);
+                useProjectChatGridStore.getState().setOpen(false);
+              }}
+              title="Switch to this project"
+            >
+              <span className="truncate">{p.name}</span>
+              {p.status === "running" ? (
+                <span className="shrink-0 size-1.5 rounded-full bg-emerald-500" title="Agent running" />
+              ) : p.status === "awaiting" ? (
+                <span className="shrink-0 size-1.5 rounded-full bg-amber-500" title="Needs your input" />
+              ) : null}
+            </button>
+            <button
+              type="button"
+              aria-label={`Close ${p.name}`}
+              title="Close project (confirmation applies)"
+              className="shrink-0 rounded p-0.5 text-muted-foreground/50 opacity-0 transition-opacity hover:bg-foreground/10 hover:text-foreground group-hover:opacity-100"
+              onClick={(e) => {
+                e.stopPropagation();
+                projectsMenu?.closeProject(p.id);
+              }}
+            >
+              <HugeiconsIcon icon={Cancel01Icon} size={11} strokeWidth={1.75} />
+            </button>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator className="my-1" />
+        <div className="px-2 pb-0.5 pt-0.5 text-[10px] leading-relaxed text-muted-foreground/70">
+          Close a card to make room, or pick a larger grid layout.
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -416,6 +508,14 @@ export function Header({
             THIS is the only reachable menu path there: mount it only then.
             Order stays sidebar toggle -> [menu] -> Workspaces toggle. */}
         {chatGridOpen && fileMenuSlot}
+        {/* HIDDEN-PROJECTS BADGE (2026-12-10): open projects beyond the
+            grid shape's capacity used to take a whole notice ROW inside the
+            grid. The count now lives on the Workspaces toggle as a +N chip;
+            its dropdown lists every hidden project - click a name to switch
+            into it (closing the grid like a card click), X to close it via
+            the same projectsMenu.closeProject path the rail's X takes
+            (AppShell's confirmation included). Zero grid real estate. */}
+        {chatGridOpen && <HiddenProjectsBadge />}
         <Button
           onClick={onToggleChatGrid}
           title={chatGridOpen ? "Close Workspaces (Esc)" : "Workspaces — all project chats"}

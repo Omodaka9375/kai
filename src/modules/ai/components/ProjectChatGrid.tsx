@@ -747,23 +747,10 @@ export function ProjectChatGrid({ items }: { items: ProjectSwitcherItem[] }) {
           onDragEndCell={handleDragEnd}
         />
       ))}
-      {/* CAP NOTICE (2026-11-26): open projects beyond the 24-cell cap
-          render NO card. The notice names the overflow instead of leaving
-          silent holes, and its close button uses the same projectsMenu path
-          as the rail's X (AppShell's confirmation dialog included) — the
-          grid never refuses a close mid-stream, it just asks. */}
-      {items.length > cells.length ? (
-        <div
-          style={{ order: cells.length }}
-          className="flex items-center justify-center gap-2 px-3 text-center text-[11px] text-muted-foreground"
-        >
-          <span>
-            {items.length - cells.length} more project
-            {items.length - cells.length === 1 ? "" : "s"} without a card —
-            close one to make room for the next.
-          </span>
-        </div>
-      ) : null}
+      {/* CAP NOTICE MOVED TO THE HEADER (2026-12-10): the overflow used to
+          take a full grid row. HiddenProjectsBadge in the header now owns
+          the +N chip and a switch/close dropdown for the hidden projects —
+          zero grid real estate. */}
     </motion.div>
   );
 }
