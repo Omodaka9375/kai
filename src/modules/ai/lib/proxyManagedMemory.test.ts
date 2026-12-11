@@ -20,7 +20,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  *   3. transport.ts maybeSummarize returns the messages untouched,
  *   4. chatStore.ts /compact refuses (both active-session and
  *      by-id paths) with an explanatory message,
- *   5. both context-ring footers (AiMiniWindow, ProjectChatGrid) expose the
+ *   5. both context-ring footers (ContextIndicator, ProjectChatGrid) expose the
  *      per-session switch and explain when MemoChain owns context memory.
  */
 
@@ -143,8 +143,12 @@ describe("memoChain sessions disable local context handling (source pins)", () =
   });
 
   it("both context-ring footers expose a per-session MemoChain switch and explanation", () => {
+    // The context ring moved from the AI window header to the status bar
+    // (41e6cf2): AiMiniWindow's inline copy was extracted verbatim into
+    // ContextIndicator.tsx, which AiStatusBarControls mounts beside the
+    // model picker. The ProjectChatGrid copy is unchanged.
     for (const p of [
-      "modules/ai/components/AiMiniWindow.tsx",
+      "modules/ai/components/ContextIndicator.tsx",
       "modules/ai/components/ProjectChatGrid.tsx",
     ]) {
       const src = read(p);
