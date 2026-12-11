@@ -6,14 +6,13 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ## [3.6.9]
 
-- Workspaces: fixed the "new session invisible until first save" bug - creating a session only updated the foreground store fields and never bound the project registry, so the grid card kept showing the previous chat (and its lazy resolver bound the stale persisted session from disk) until the new session got its first message. `newSession` and `deleteSession`'s replacement placeholder now bind the registry like a switch does; the session stays memory-only until real content (a4e49f8).
-- MemoChain: cache-discount-aware fold threshold for cloud models - a model whose cacheRead price is >= 80% of its input price (OpenRouter z-ai/glm-5.3: 0.069 vs 0.07 = 99%) got no protection from the 85% overflow guard, so a 1M window sat at ~300k hot tokens re-prefilling at full price for days. Such models now fold at the recall-tuned absolute 80k cap (small windows keep the 60% proportion), cheap or unknown caches fail safe to the old guard, and the context dropdown's Hot row mirrors the policy the fold actually enforces (960a62e).
-- Cost tracker: "Clear history" archives instead of destroying - the button used to delete usage-ledger.jsonl and its rotation outright, silently destroying the only frozen per-request price-snapshot history (the early-December Gemini-4-Neon cost analysis died exactly this way). Clear now renames both files to dated `.bak-<YYYYMMDD-HHMMSS>` siblings (falling back to deletion only if a rename fails on a locked file) and prunes archives beyond the newest 20 (ae9502c, d9879ee).
-- Personas: fixed the agent-created persona leak - a persona created or picked in ONE project became the default for every NEW project (the per-project mirror fell back to the legacy global key in setRoot/hydrate/cross-window sync). A project with no own entry now resolves its own pick, then the explicit default (08d1efc).
-- Personas: default persona for new projects, settable in Settings -> Agents - new projects start under the Assistant persona by default via an explicit persisted `defaultAgentId` (seeded, independent of the per-project mirror), and per-project picks always win (fd822c0).
-- UI: the context-usage circle moved from the AI window header to the bottom status bar beside the model picker (same hover card: MemoChain rows, tool savings, session/cost/cache split, per-session MemoChain switch), and its hover card opens upward from the bottom bar instead of clipping off-screen (41e6cf2, 62b2e81).
-- Workspaces: the hidden-projects "+N" chip replaces the in-grid notice row - open projects beyond the grid shape's capacity no longer consume a whole grid row; the chip beside the Workspaces toggle lists them (click to switch, hover X to close via the rail's confirmation path) with status dots mirroring the rail. The chip derives its hidden set from the grid's exact rail-order capacity slice, so a card drag can never desync the two lists (dfca2c6, d9879ee).
-- Review: the status-bar ContextIndicator resolves its Chat outside the zustand selector (memoized per session, stable empty snapshot when no session is active) - the previous selector was impure (LRU mutation and possible chat construction inside a snapshot getter) and returned a fresh `[]` per getSnapshot call with no active session, tripping React's cached-snapshot guard during the pre-hydration window (d9879ee).
+- Workspaces: creating a session only updated the foreground store fields and never bound the project registry.
+- MemoChain: cache-discount-aware fold threshold for cloud models.
+- Cost tracker: "Clear history" archives instead of destroying.
+- Personas: fixed the default agent-created persona in new sessions.
+- UI: the context-usage circle moved from the AI window header to the bottom status bar beside the model picker.
+- Workspaces: the hidden-projects "+N" chip replaces the in-grid notice row.
+- Review: the status-bar ContextIndicator resolves its Chat outside the zustand selector.
 
 ---
 
