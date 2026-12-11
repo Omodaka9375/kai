@@ -123,7 +123,18 @@ fn on_close_requested_inner<R: Runtime>(
     api: &tauri::CloseRequestApi,
 ) {
     if label != "main" {
-        return; // settings panels and aux windows close for real
+        // SETTINGS PANELS (2026-12-11): hide instead of closing for real.
+        // Destroying the window killed its WebView2 renderer, and every
+        // reopen paid the full cold spawn again — the multi-second lag
+        // on every settings-panel open. Hidden + reused, reopen is an
+        // instant show (the lib.rs open path shows a ready hidden panel).
+        if label.starts_with("settings-") {
+            api.prevent_close();
+            if let Some(win) = app.get_webview_window(label) {
+                let _ = win.hide();
+            }
+        }
+        return; // other aux windows close for real
     }
     api.prevent_close();
     if let Some(win) = app.get_webview_window("main") {

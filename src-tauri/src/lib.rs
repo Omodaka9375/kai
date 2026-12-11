@@ -366,6 +366,24 @@ fn settings_panel_height(key: &str) -> f64 {
 /// serializes concurrent invokes without blocking the async runtime.
 static OPEN_SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 
+/// Settings-window load-readiness (2026-12-11 "opening any settings panel
+/// lags in seconds"): the frontend pings `settings_window_ready` with its
+/// label once React mounted + the tab rendered. A window that exists but
+/// never pinged is either still loading or a husk from a half-failed build;
+/// one that pinged and then went invisible was HIDDEN (user closed it), so
+/// reopening is an instant show + focus — no WebView2 renderer respawn (the
+/// cold renderer spawn was the multi-second lag on every panel open).
+static SETTINGS_READY: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+#[tauri::command]
+async fn settings_window_ready(label: String) -> Result<(), String> {
+    log::debug!("settings window '{label}' reported ready");
+    let mut ready = mutex_lock(&SETTINGS_READY);
+    ready.insert(label);
+    Ok(())
+}
+
 #[tauri::command]
 async fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
     let key = settings_panel_key(tab.as_deref());
@@ -384,18 +402,29 @@ async fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Res
     // poisoned lock - a panicking open must not brick future ones.
     let _open_guard = mutex_lock(&OPEN_SETTINGS_LOCK);
     if let Some(window) = app.get_webview_window(&label) {
-        // SELF-HEAL: if a previous settings-window creation failed partway
-        // (e.g. the WebView2 environment mismatch bug this command once had),
-        // a hidden husk window can linger — every later click would just
-        // focus an invisible window and the dialog never appears. If the
-        // window is hidden, recreate it cleanly instead of focusing the husk.
+        // REOPEN FAST PATH (2026-12-11): a settings window now HIDES on close
+        // instead of dying — its WebView2 renderer stays warm. If this window
+        // previously reported ready and is hidden, show + focus it: no
+        // renderer respawn, no multi-second lag.
+        let ready = mutex_lock(&SETTINGS_READY).contains(&label);
         let visible = window.is_visible().unwrap_or(true);
         if visible {
-            // Each window is fixed to its single panel — nothing to retarget.
             let _ = window.set_focus();
             return Ok(());
         }
+        if ready {
+            let _ = window.show();
+            let _ = window.set_focus();
+            return Ok(());
+        }
+        // SELF-HEAL: never-ready hidden window = a husk from a half-failed
+        // build — recreate it cleanly instead of focusing an invisible husk.
+        // (Also covers the still-loading race: a second click during load
+        // finds a hidden window that has not pinged yet; destroying and
+        // rebuilding is correct there too — the new build re-arms the ping.)
         let _ = window.destroy();
+        let mut ready = mutex_lock(&SETTINGS_READY);
+        ready.remove(&label);
     }
 
     let instance_id = app.state::<InstanceId>().0.clone();
@@ -883,12 +912,26 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
         // The tray's "Quit KAI" exits via app.exit, which bypasses
         // this handler — the only true exit for the main window.
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                crate::modules::tray::on_window_close_requested(
-                    window.app_handle(),
-                    window,
-                    api,
-                );
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    crate::modules::tray::on_window_close_requested(
+                        window.app_handle(),
+                        window,
+                        api,
+                    );
+                }
+                // Settings panels HIDE on close now (warm reopen); a
+                // Destroyed event means the window really died — drop its
+                // ready flag so a later open rebuilds instead of showing a
+                // corpse.
+                tauri::WindowEvent::Destroyed => {
+                    let label = window.label();
+                    if label.starts_with("settings-") {
+                        let mut ready = mutex_lock(&SETTINGS_READY);
+                        ready.remove(label);
+                    }
+                }
+                _ => {}
             }
         })
         .manage(shell::ShellState::default())
@@ -1014,6 +1057,7 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
             get_launch_dir,
             kai_home_dir,
             open_settings_window,
+            settings_window_ready,
             modules::updater::update_install,
             pick_project_folder,
             new_project_folder,

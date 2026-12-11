@@ -39,9 +39,18 @@ mod tests {
 
     #[test]
     fn close_backstop_only_guards_the_main_window() {
-        // Settings windows close for real — a hidden settings husk is the
-        // self-heal case open_settings_window already fights.
         let src = include_str!("tray.rs");
         assert!(src.contains(r#"if label != "main" { "#) || src.contains(r#"if label != "main""#));
+    }
+
+    // SETTINGS PANELS HIDE ON CLOSE (2026-12-11): destroying the panel on
+    // close forced a full cold WebView2 respawn on every reopen - the
+    // multi-second settings-open lag. Now close = hide, and the open path
+    // shows a ready hidden panel instantly.
+    #[test]
+    fn settings_panels_hide_on_close() {
+        let src = include_str!("tray.rs");
+        assert!(src.contains(r#"label.starts_with("settings-")"#));
+        assert!(src.contains("api.prevent_close()"));
     }
 }

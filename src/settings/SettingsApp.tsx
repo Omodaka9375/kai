@@ -15,7 +15,9 @@ import CubeIcon from "@hugeicons/core-free-icons/CubeIcon";
 import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
 import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const GeneralSection = lazy(() => import("./sections/GeneralSection").then((m) => ({ default: m.GeneralSection })));
 const ShortcutsSection = lazy(() => import("./sections/ShortcutsSection").then((m) => ({ default: m.ShortcutsSection })));
@@ -104,6 +106,25 @@ export function SettingsApp() {
     void init();
   }, [init]);
 
+  // READY PING (2026-12-11): tells the Rust open path this window finished
+  // mounting its panel, so a hidden reopen is a warm show + focus instead
+  // of a husk-check destroy + full cold WebView2 respawn (the multi-second
+  // settings-open lag). Pings AFTER the section resolves so a reused panel
+  // window never flashes its Suspense fallback on reopen.
+  const [sectionMounted, setSectionMounted] = useState(false);
+  useEffect(() => {
+    if (!ActiveSection) return;
+    // Non-lazy components resolve on the next microtask; lazy ones call this
+    // from their settled render.
+    const t = setTimeout(() => setSectionMounted(true), 0);
+    return () => clearTimeout(t);
+  }, [ActiveSection]);
+
+  useEffect(() => {
+    if (!sectionMounted) return;
+    void invoke("settings_window_ready", { label: getCurrentWindow().label }).catch(() => {});
+  }, [sectionMounted]);
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
       <header
@@ -120,10 +141,21 @@ export function SettingsApp() {
       <main className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-7 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="mx-auto w-full max-w-160">
           <Suspense fallback={<div className="py-12 text-center text-[11px] text-muted-foreground">Loading…</div>}>
-            {ActiveSection && <ActiveSection />}
+            {ActiveSection && (
+              <ReadyOnMount onReady={() => setSectionMounted(true)}>
+                <ActiveSection />
+              </ReadyOnMount>
+            )}
           </Suspense>
         </div>
       </main>
     </div>
   );
+}
+
+/** Fires once, on the first commit AFTER the section subtree rendered, so the
+ *  ready ping lands post-paint (not mid-render). */
+function ReadyOnMount({ onReady, children }: { onReady: () => void; children: React.ReactNode }) {
+  useEffect(() => { onReady(); }, [onReady]);
+  return <>{children}</>;
 }
