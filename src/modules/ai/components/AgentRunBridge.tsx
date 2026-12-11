@@ -235,24 +235,16 @@ function Bridge({
   // are long-lived and keyed by id, useChat simply reconnects to the existing
   // subscription — no state is lost.
   const chat = useMemo(() => getOrCreateChat(sessionId), [sessionId]);
-  // BACKGROUND-PROJECT THROTTLE (2026-12-10 "menu clicks take seconds with
-  // 3-4 projects running"): every retained workspace mounts its own bridge,
-  // so N parallel streams each re-rendered at 20fps - the per-chunk
-  // structuredClone + effect cascade of four hidden windows starved the
-  // main thread enough to make even menu clicks lag. A hidden window's UI
-  // needs no 20fps: 500ms still guarantees the trailing edge (the final
-  // state always lands), keeps persist/mirror/digest settle detection
-  // prompt, and drops the background render load ~10x. The foreground
-  // window keeps 50ms.
   const { status, messages } = useChat<UIMessage>({
     chat,
-    // Cap message-notification re-renders at ~20fps. During thinking bursts
-    // the SDK fires replaceMessage (with a structuredClone of the whole
-    // message) per chunk; unthrottled, several setStates land inside one
-    // commit window, chain as re-entrant sync flushes, and React throws
-    // "Maximum update depth exceeded" (#185) mid-stream. 50ms is
-    // imperceptible (text parts already batch at 12fps) and the trailing
-    // edge guarantees the final state lands.
+    // Cap message-notification re-renders. During thinking bursts the SDK
+    // fires replaceMessage (a structuredClone of the whole message) per
+    // chunk; unthrottled, several setStates land inside one commit window
+    // and chain as re-entrant sync flushes (React #185 mid-stream). The
+    // trailing edge guarantees the final state lands.
+    // BACKGROUND BRIDGES (2026-12-10 menu-lag fix): every retained workspace
+    // mounts its own bridge, so N parallel 20fps streams starved the main
+    // thread with 3-4 projects running. Hidden windows need no 20fps.
     experimental_throttle: isActive ? 50 : 500,
   });
   // Group mirror reads the settled messages — keep the ref current every

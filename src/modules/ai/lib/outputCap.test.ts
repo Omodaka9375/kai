@@ -112,8 +112,10 @@ describe("savingsLedger - honesty rules", () => {
 
   it("ToolSavingsRow renders outside the MemoChain gate in both context dropdowns", async () => {
     const { readFileSync } = await import("node:fs");
+    // The mini window's context ring moved out of AiMiniWindow into
+    // ContextIndicator.tsx (41e6cf2); the savings row went with it.
     for (const rel of [
-      "../components/AiMiniWindow.tsx",
+      "../components/ContextIndicator.tsx",
       "../components/ProjectChatGrid.tsx",
     ]) {
       const src = readFileSync(new URL(rel, import.meta.url), "utf8");

@@ -491,9 +491,10 @@ describe("mid-run watch fires: passive immediately, deferred wake on TRUE settle
     const consumeAt = src.indexOf("takePendingWatchWake(sessionId)");
     expect(gateAt).toBeGreaterThan(-1);
     expect(consumeAt).toBeGreaterThan(gateAt);
-    // Same idle block: the block spans the group-mirror logic (~8k chars), so
-    // the bound only proves "not in some distant unrelated effect".
-    expect(consumeAt - gateAt).toBeLessThan(9000);
+    // Same idle block: the block spans the group-mirror logic (first-post
+    // mirror + mirror gate + relay grew it past 9k), so the bound only
+    // proves "not in some distant unrelated effect".
+    expect(consumeAt - gateAt).toBeLessThan(10000);
     // Exactly one consume site - take is atomic (read+clear), so a second
     // effect re-run in the same settle window cannot double-send.
     expect(src.split("takePendingWatchWake(").length - 1).toBe(1);
