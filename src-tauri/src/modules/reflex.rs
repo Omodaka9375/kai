@@ -685,6 +685,8 @@ Rules:\n\
 - Pick a tool ONLY when the message clearly and unambiguously requests it.\n\
 - Copy argument values from the message verbatim; never invent values.\n\
 - If no tool matches, return an empty function_calls array.\n\
+- `confidence` is a sibling TOP-LEVEL key of the JSON object; NEVER put it inside function_calls.\n\
+- function_calls contains AT MOST ONE tool call. Every `name` must be copied verbatim from the schema above.\n\
 - confidence is a number 0.0-1.0: how certain you are the call is exactly what the user asked.\n\n\
 Respond ONLY with a JSON object of the shape \
 {{\"function_calls\": [{{\"name\": \"<tool>\", \"arguments\": {{...}}}}], \"confidence\": <number>}}."
@@ -694,7 +696,13 @@ Respond ONLY with a JSON object of the shape \
 /// Coerce the model's content into the legacy engine reply shape consumed by
 /// `localReflex.ts` (`{function_calls, confidence}`), never failing: any
 /// unparseable output becomes a zero-confidence fall-through.
-fn normalize_reflex_reply(v: &serde_json::Value) -> serde_json::Value {
+///
+/// Live-tested hardening (2026-12-15): the model sometimes stuffs a fake
+/// `{"name": "confidence", "arguments": {"value": 1.0}}` entry into
+/// function_calls, and may invent argument shapes. Drop any call whose name
+/// is not one of the schema tools (the executor would otherwise try to
+/// invoke a tool literally named "confidence").
+fn normalize_reflex_reply(v: &serde_json::Value, allowed: &[String]) -> serde_json::Value {
     let mut calls: Vec<serde_json::Value> = Vec::new();
     if let Some(arr) = v.get("function_calls").and_then(|c| c.as_array()) {
         for c in arr {
@@ -702,6 +710,11 @@ fn normalize_reflex_reply(v: &serde_json::Value) -> serde_json::Value {
                 continue;
             };
             if name.is_empty() {
+                continue;
+            }
+            // Guard against invented/pseudo tool names ("confidence"):
+            // only calls whose name matches a schema tool survive.
+            if !allowed.is_empty() && !allowed.iter().any(|a| a == name) {
                 continue;
             }
             let arguments = match c.get("arguments") {
@@ -712,6 +725,9 @@ fn normalize_reflex_reply(v: &serde_json::Value) -> serde_json::Value {
                 _ => serde_json::Value::Object(Default::default()),
             };
             calls.push(serde_json::json!({ "name": name, "arguments": arguments }));
+            // One short command = one call. Extra entries (observed: a
+            // spurious `stop_radio` with empty args) are model noise.
+            break;
         }
     }
     let confidence = v.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0);
@@ -792,7 +808,23 @@ pub async fn reflex_classify(
         .trim();
     let parsed = serde_json::from_str::<serde_json::Value>(cleaned)
         .unwrap_or(serde_json::json!({ "function_calls": [], "confidence": 0 }));
-    Ok(normalize_reflex_reply(&parsed))
+    let allowed = schema_tool_names(&tools_json);
+    Ok(normalize_reflex_reply(&parsed, &allowed))
+}
+
+/// Parse the tool names out of the tools schema so normalize can drop
+/// invented/pseudo names. Fail-open: empty list disables the guard.
+fn schema_tool_names(tools_json: &str) -> Vec<String> {
+    serde_json::from_str::<serde_json::Value>(tools_json)
+        .ok()
+        .and_then(|v| {
+            v.as_array().map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("name").and_then(|n| n.as_str()).map(String::from))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
 }
 
 /// Remove the downloaded engine + weights (Settings -> Local Reflex).
@@ -960,6 +992,36 @@ pub fn reflex_shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_drops_pseudo_and_unknown_tool_names() {
+        // Live-observed failure shape (2026-12-15): the model stuffed a fake
+        // {"name": "confidence"} entry into function_calls.
+        let raw = serde_json::json!({
+            "function_calls": [
+                { "name": "set_color_mode", "arguments": { "mode": "dark" } },
+                { "name": "confidence", "arguments": { "value": 1.0 } }
+            ],
+            "confidence": 1.0
+        });
+        let allowed = vec![
+            "set_color_mode".to_string(),
+            "play_radio".to_string(),
+        ];
+        let out = normalize_reflex_reply(&raw, &allowed);
+        let calls = out.get("function_calls").unwrap().as_array().unwrap();
+        assert_eq!(calls.len(), 1, "pseudo call must be dropped: {out}");
+        assert_eq!(calls[0].get("name").unwrap(), "set_color_mode");
+        // Unknown names are dropped too (fail-open: empty allowed disables).
+        let out2 = normalize_reflex_reply(&raw, &[]);
+        // AT MOST ONE: extra entries are model noise, truncated to the first.
+        assert_eq!(out2.get("function_calls").unwrap().as_array().unwrap().len(), 1);
+        // schema_tool_names parses the real schema.
+        let names = schema_tool_names(
+            r#"[{"name":"set_color_mode"},{"name":"reminder_list"}]"#,
+        );
+        assert_eq!(names, vec!["set_color_mode", "reminder_list"]);
+    }
 
     fn write_gzip(path: &Path, payload: &[u8]) {
         let mut out = flate2::write::GzEncoder::new(
