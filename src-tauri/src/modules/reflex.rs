@@ -759,11 +759,7 @@ pub async fn reflex_classify(
             { "role": "user", "content": prompt }
         ],
         "temperature": 0.0,
-        // 320 was too tight once the schema grew (set_input_text): a longer
-        // reasoning trace + JSON answer truncated mid-`function_calls`, which
-        // normalize turns into a zero-confidence fall-through. 768 leaves
-        // headroom; the schema itself is the prompt side (~4k tokens, ctx 8k).
-        "max_tokens": 768,
+        "max_tokens": 320,
         // M2-specific: minimal thinking for the latency-critical fast path.
         "chat_template_kwargs": { "reasoning_effort": "low" },
         // Grammar-constrained JSON so the reply is always parseable.
