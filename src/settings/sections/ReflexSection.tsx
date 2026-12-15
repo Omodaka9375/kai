@@ -125,13 +125,13 @@ export function ReflexSection() {
 
   const running = status?.running ?? false;
   const installed = status?.installed ?? false;
-  const modelName = status?.modelName ?? "kai-reflex-v1";
+  const modelName = status?.modelName ?? "minico-m2-1.7b";
 
   return (
     <div className="flex flex-col gap-4">
       <SectionHeader
         title="Local Reflex"
-        description="A compact on-device model (24 MB) handles short desktop commands — theme switches, radio, reminders, voice, and personas — with zero cloud tokens. Everything else goes to your configured AI provider as usual."
+        description="A compact on-device model (1.1 GB download, runs locally) handles short desktop commands — theme switches, radio, reminders, voice, and personas — with zero cloud tokens. Everything else goes to your configured AI provider as usual."
       />
 
       {error ? (
@@ -177,19 +177,19 @@ export function ReflexSection() {
             </Button>
           ) : (
             <Button size="sm" disabled={busy !== ""} onClick={onSetup}>
-              {busy === "setup" ? "Installing…" : "Install v1"}
+              {busy === "setup" ? "Installing…" : "Install Minico M2"}
             </Button>
           )}
         </div>
         <div className="mt-2 flex flex-col gap-0.5 text-[11px] leading-relaxed text-muted-foreground">
           <span className="font-mono">
             {installed
-              ? `${modelName} (${status?.modelDepth ?? 12}L) · v${status?.version ?? "1.0.0"}`
-              : `${modelName} (12L) · ~24 MB one-time download`}
+              ? `${modelName} (1.7B) · v${status?.version ?? "1.0.0"}`
+              : `${modelName} (1.7B) · ~1.1 GB one-time download`}
           </span>
           <span>
             {!installed
-              ? "Install kai-reflex-v1 to run short desktop commands locally with zero cloud latency."
+              ? "Install Minico M2 to run short desktop commands locally with zero cloud latency."
               : running
                 ? "The local engine is running; eligible commands resolve on-device."
                 : "Installed on disk — starts automatically on demand when you send a command."}
