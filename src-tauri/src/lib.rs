@@ -196,6 +196,24 @@ fn gc_stale_logs_and_crashes(log_dir: &std::path::Path) {
         if pid == current || pid_alive(pid) {
             continue;
         }
+        // CRASH SNAPSHOTS ARE THE ONLY FORENSICS WE HAVE (2026-12-15 report:
+        // "KAI crashed, restarted, no errors in logs"): a panic=abort process
+        // leaves crash-<pid>-<ts>.log as the sole record, and this GC deleted
+        // it seconds later at the next boot because the PID was dead. Keep
+        // recent crash files regardless of PID; only age them out.
+        if name.starts_with("crash-") {
+            let modified = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            let age = std::time::SystemTime::now()
+                .duration_since(modified)
+                .map(|d| d.as_secs())
+                .unwrap_or(u64::MAX);
+            if age < 14 * 24 * 3600 {
+                continue;
+            }
+        }
         let _ = std::fs::remove_file(entry.path());
     }
 }
