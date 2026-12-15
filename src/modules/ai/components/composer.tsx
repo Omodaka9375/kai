@@ -654,7 +654,8 @@ export function AiComposerProvider({ children }: ProviderProps) {
     if (commandSource.startsWith("/") || commandSource.startsWith("#")) {
       const outcome = await tryRunSlashCommand(commandSource);
       if (outcome.kind === "handled") {
-        setSessionValue("");
+        // #rewrite returns the new input text: apply instead of clearing.
+        setSessionValue(outcome.inputText ?? "");
         setFiles([]);
         setPickedSnippets([]);
         setPickedCommands([]);

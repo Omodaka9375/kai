@@ -2236,9 +2236,11 @@ const CellInput = memo(function CellInput({
         if (files.length === 0 && (trimmed.startsWith("/") || trimmed.startsWith("#"))) {
           const outcome = await tryRunSlashCommand(trimmed, { sessionId });
           if (outcome.kind === "handled") {
-            setText("");
-            draftRef.current = "";
-            setSessionPreferences(sessionId, { draft: undefined });
+            // #rewrite returns the new input text: apply instead of clearing.
+            const next = outcome.inputText ?? "";
+            setText(next);
+            draftRef.current = next;
+            setSessionPreferences(sessionId, { draft: next || undefined });
             if (outcome.toast) showCmdToast(outcome.toast);
             return;
           }

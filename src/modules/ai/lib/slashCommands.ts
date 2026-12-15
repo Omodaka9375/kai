@@ -14,7 +14,12 @@ import { usePlanStore } from "../store/planStore";
  * - `"none"`: not a slash command; let the composer behave as usual.
  */
 export type SlashOutcome =
-  | { kind: "handled"; toast?: string }
+  // inputText: a command that rewrites the INPUT FIELD (e.g. #rewrite)
+  // returns the new text here; BOTH composers (main + project card grid)
+  // apply it directly instead of clearing the field. This is why the
+  // composer-set-text event is NOT used for #rewrite: the project grid
+  // card owns its own local draft state that no webview event reaches.
+  | { kind: "handled"; toast?: string; inputText?: string }
   | { kind: "send-prompt"; prompt: string; commandName?: string }
   | { kind: "none" };
 
@@ -105,6 +110,12 @@ export const SLASH_COMMANDS: Record<string, SlashCommandMeta> = {
     label: "Toggle MemoChain durable memory for this session",
     icon: AiBrain01Icon,
   },
+  rewrite: {
+    name: "rewrite",
+    invocation: "#rewrite",
+    label: "Rewrite the input field text in place (never sends a message)",
+    icon: AiBrain01Icon,
+  },
 };
 
 export const Kai_CMD_RE =
@@ -152,6 +163,37 @@ export async function tryRunSlashCommand(
         kind: "send-prompt",
         prompt: INIT_PROMPT,
         commandName: "init",
+      };
+    }
+    case "rewrite": {
+      // In-place INPUT FIELD rewrite (2026-12-15). Never sends a chat
+      // message: the tail is either "<instruction> | <text>",
+      // "<instruction>: <text>", or the bare replacement text itself.
+      // A headless one-shot model call applies the instruction; the
+      // result comes back as inputText and each composer surface
+      // applies it to ITS OWN field (main composer + project grid card).
+      const { runInputRewrite, parseRewriteInvocation } = await import(
+        "./inputRewrite"
+      );
+      const parsed = parseRewriteInvocation(tail);
+      if ("verbatim" in parsed) {
+        if (!parsed.verbatim) {
+          return { kind: "handled", toast: "Nothing to rewrite" };
+        }
+        return {
+          kind: "handled",
+          inputText: parsed.verbatim,
+          toast: "Input field updated — not submitted",
+        };
+      }
+      const result = await runInputRewrite(parsed.instruction, parsed.text);
+      if (!result.ok) {
+        return { kind: "handled", toast: `Rewrite failed: ${result.error}` };
+      }
+      return {
+        kind: "handled",
+        inputText: result.text,
+        toast: "Input field updated — not submitted",
       };
     }
     case "compact": {
