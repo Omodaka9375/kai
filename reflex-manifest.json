@@ -1,0 +1,36 @@
+{
+  "version": "2026.12.15-m2",
+  "model": "minico-m2-1.7b",
+  "depth": 0,
+  "weights_url": "https://huggingface.co/Mincofficial/Minico-M2-1.7B-GGUF/resolve/main/Minico-M2-1.7B-Q4_K_M.gguf",
+  "weights_sha256": "af08c459099d2cd27863e2f4596967e513a4142d95341e44329b300513a37546",
+  "weights_bytes": 1099628576,
+  "tools_url": null,
+  "engines": {
+    "windows-x86_64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-win-cpu-x64.zip",
+      "sha256": "8faafd3b3c02daf102bfcfba21714a6299b1d71511fea34f28cf6c262e90dead",
+      "bytes": 27307322
+    },
+    "windows-arm64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-win-cpu-arm64.zip",
+      "sha256": "9894bfa902cc1a5b773735b380eb80f76643c98ef4760b6200a26233ef5cc12d",
+      "bytes": 15245992
+    },
+    "macos-arm64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-macos-arm64.tar.gz",
+      "sha256": "6c4d5ed3789979c6fc1849fea865f81e1bb3cc076eda7c2dfeb5b8a00e27f769",
+      "bytes": 17586324
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-ubuntu-x64.tar.gz",
+      "sha256": "d7de277f65d7238fd8751d9e784e20a87e6db1b2c89204f0d042378ad310c805",
+      "bytes": 24341592
+    },
+    "linux-arm64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-ubuntu-arm64.tar.gz",
+      "sha256": "4b7fc8c3cc08d5d9afbdc7036ad7e79e1dce1c2cfd4e0717d083b8bc7ca5a882",
+      "bytes": 19809353
+    }
+  }
+}

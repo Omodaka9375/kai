@@ -358,9 +358,25 @@ async fn setup_inner(
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Prefer the live release manifest (enables updates without an app
     // rebuild), falling back to the built-in manifest if not yet published.
-    let manifest = fetch_manifest(Duration::from_secs(15))
-        .await
-        .unwrap_or_else(|_| ReflexManifest::builtin());
+    // A fetched manifest whose URLs fail the trust check (e.g. a stale
+    // cactus-era manifest still attached to the latest release) must NOT
+    // hard-fail setup — fall back to the built-in Minico M2 pins.
+    let manifest = match fetch_manifest(Duration::from_secs(15)).await {
+        Ok(m) => match m.resolve_engine() {
+            Ok((engine_url, _, _))
+                if validate_manifest_url(&m.weights_url).is_ok()
+                    && validate_manifest_url(&engine_url).is_ok()
+                    && m.tools_url
+                        .as_ref()
+                        .map(|u| validate_manifest_url(u).is_ok())
+                        .unwrap_or(true) =>
+            {
+                m
+            }
+            _ => ReflexManifest::builtin(),
+        },
+        _ => ReflexManifest::builtin(),
+    };
     let (engine_url, engine_sha256, engine_bytes) = manifest.resolve_engine()?;
 
     validate_manifest_url(&manifest.weights_url)?;
