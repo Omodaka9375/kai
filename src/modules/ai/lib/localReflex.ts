@@ -71,6 +71,8 @@ export const REFLEX_ALLOWED_NARROW_TOOLS = new Set([
   "list_skills",
   "list_personas",
   "list_sessions",
+  // Input-field rewrite (2026-12-15): verbatim-only, explicit-ask-only.
+  "set_input_text",
 ]);
 
 /** Canonical KAI tools the executor will run (post-mapping). */
@@ -94,6 +96,9 @@ export const REFLEX_ALLOWED_CANONICAL_TOOLS = new Set([
   "list_skills",
   "list_personas",
   "list_sessions",
+  // Maps from narrow set_input_text - the agent tool (approval-free, never
+  // submits) is the executor for in-place input rewrites.
+  "composer_set_text",
 ]);
 
 /** Numeric bounds mirrored from the runtime narrow_tools schema. A Needle
@@ -380,6 +385,15 @@ export function mapNarrowCalls(
         const persona = normPersona(args.persona);
         if (!persona) return null;
         out.push({ name: "set_persona", arguments: { persona } });
+        break;
+      }
+      case "set_input_text": {
+        flushSettings();
+        const text = String(args.text ?? "").trim();
+        // Non-empty text is required; verbatim grounding is enforced in
+        // callGroundedInPrompt (which has the prompt) via INPUT_TEXT_VERBATIM.
+        if (!text) return null;
+        out.push({ name: "composer_set_text", arguments: { text } });
         break;
       }
       case "open_preview": {
@@ -739,6 +753,21 @@ export function callGroundedInPrompt(prompt: string, call: CanonicalCall): boole
     )
   ) {
     return false;
+  }
+  // composer_set_text hijack floor (2026-12-15): this tool rewrites what the
+  // user is ABOUT TO SEND, so it runs only on an explicit rewrite request.
+  // Two floors: (1) rewrite vocabulary must appear in the prompt, and (2)
+  // the text itself must appear VERBATIM in the prompt - a paraphrase or
+  // invented text is a hard refuse (it would be the model putting words in
+  // the user's mouth, not the user's own draft).
+  if (call.name === "composer_set_text") {
+    const asked =
+      ["rewrite", "replace", "put this", "set input", "input field", "in place"].some((t) =>
+        raw.includes(t),
+      );
+    if (!asked) return false;
+    const text = String((call.arguments as { text?: unknown }).text ?? "");
+    if (!text || !prompt.includes(text)) return false;
   }
   if (call.name === "settings_update") {
     for (const key of Object.keys(call.arguments)) {

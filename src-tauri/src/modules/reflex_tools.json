@@ -470,8 +470,22 @@
       "required": []
     }
   },
-  {
-    "name": "list_sessions",
+    {
+      "name": "set_input_text",
+      "description": "Replace the text in the user's AI input field IN PLACE without submitting it. Use ONLY when the user explicitly asks to rewrite/replace/put text into the input box (e.g. 'rewrite my input: <text>' or 'put X in the input field'). The text argument MUST be copied VERBATIM from the user's message - never paraphrase, never invent.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The complete replacement text for the input field, copied verbatim from the user's message."
+          }
+        },
+        "required": ["text"]
+      }
+    },
+    {
+      "name": "list_sessions",
     "description": "List this project chat sessions with title and last-updated time (which chats/sessions exist).",
     "parameters": {
       "type": "object",

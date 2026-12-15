@@ -524,4 +524,41 @@ describe("decideReflex", () => {
       expect(d.action === "execute", p).toBe(true);
     }
   });
+
+  it("set_input_text: executes only on explicit ask with verbatim text, refuses paraphrase and hijacks", () => {
+    // Happy path: explicit rewrite vocabulary + text copied verbatim.
+    const ok = decideReflex("rewrite my input: Deploy notes go here", {
+      calls: [
+        { name: "set_input_text", arguments: { text: "Deploy notes go here" } },
+      ],
+      confidence: 0.95,
+    });
+    expect(ok.action === "execute", JSON.stringify(ok)).toBe(true);
+    if (ok.action === "execute") {
+      expect(ok.calls[0].name).toBe("composer_set_text");
+      expect((ok.calls[0].arguments as { text: string }).text).toBe("Deploy notes go here");
+    }
+
+    // Paraphrased/invented text = hard refuse (words in the user's mouth).
+    const para = decideReflex("rewrite my input: Deploy notes go here", {
+      calls: [
+        { name: "set_input_text", arguments: { text: "sorry I have no notes" } },
+      ],
+      confidence: 0.95,
+    });
+    expect(para.action === "fallthrough").toBe(true);
+
+    // No explicit rewrite vocabulary = hijack refuse even with verbatim text.
+    const hijack = decideReflex("Deploy notes go here and then some more words", {
+      calls: [
+        { name: "set_input_text", arguments: { text: "Deploy notes go here" } },
+      ],
+      confidence: 0.99,
+    });
+    expect(hijack.action === "fallthrough").toBe(true);
+
+    // Empty text never maps.
+    const empty = mapNarrowCalls([{ name: "set_input_text", arguments: { text: "  " } }]);
+    expect(empty).toBeNull();
+  });
 });
