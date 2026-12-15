@@ -10,27 +10,13 @@
   },
   {
     "name": "set_ui_theme",
-    "description": "Change KAI app color palette theme (Tokyo Night, Nord, Catppuccin, Dracula, Rose Pine, Emerald, Amber, Kanagawa, Gruvbox, Solarized, One Dark, or default).",
+    "description": "Change KAI app color palette theme. The palette argument is free-form: pass the user's palette name verbatim, including typos (e.g. grovebox); typos and aliases are resolved safely on the host side.",
     "parameters": {
       "type": "object",
       "properties": {
         "palette": {
           "type": "string",
-          "enum": [
-            "default",
-            "tokyo-night",
-            "nord",
-            "catppuccin",
-            "dracula",
-            "rose-pine",
-            "emerald",
-            "amber",
-            "kanagawa",
-            "gruvbox",
-            "solarized",
-            "one-dark"
-          ],
-          "description": "app color palette id"
+          "description": "palette name as the user typed it"
         }
       },
       "required": [

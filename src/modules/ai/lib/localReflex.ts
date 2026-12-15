@@ -259,7 +259,15 @@ export function mapNarrowCalls(
         break;
       case "set_ui_theme":
         if (args.palette == null) return null;
-        merged = { ...(merged ?? {}), uiThemeId: String(args.palette).toLowerCase() };
+        // Alias/typo-tolerant palette resolution (2026-12-15 live finding:
+        // "change theme to kai" - the M2 classifier refused the enum and
+        // fell through to cloud; "grovebox" was inferred as "gruvbox" but
+        // then the grounding check rejected the ungrounded value).
+        {
+          const p = resolveThemeAlias(String(args.palette));
+          if (!p) return null; // unresolvable palette: fall to cloud, never guess
+          merged = { ...(merged ?? {}), uiThemeId: p };
+        }
         break;
       case "set_color_mode":
         if (args.mode == null) return null;
@@ -714,6 +722,77 @@ function normalizeForGrounding(s: string): string {
   return s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+/**
+ * The valid uiThemeId set, mirrored from settings_update's enum so the
+ * reflex can resolve palette typos/aliases locally instead of refusing
+ * (and leaking the turn to the cloud agent).
+ */
+const THEME_IDS = [
+  "default",
+  "tokyo-night",
+  "nord",
+  "catppuccin",
+  "dracula",
+  "rose-pine",
+  "emerald",
+  "amber",
+  "kanagawa",
+  "gruvbox",
+  "solarized",
+  "one-dark",
+] as const;
+
+/** Known non-numeric aliases users may type. */
+const THEME_ALIASES: Record<string, string> = {
+  kai: "default",
+  stock: "default",
+  plain: "default",
+  light: "default",
+  grovebox: "gruvbox", // >1 edit from gruvbox; observed live typo
+};
+
+/** Resolve a spoken/typed palette name to a valid uiThemeId, or null
+ *  when it cannot be resolved safely. Tolerance: exact, then alias
+ *  table, then single-edit (Levenshtein <= 1) against every id. */
+export function resolveThemeAlias(raw: string): string | null {
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  if ((THEME_IDS as readonly string[]).includes(s)) return s;
+  const alias = THEME_ALIASES[s];
+  if (alias) return alias;
+  const norm = normalizeForGrounding(s);
+  // Typo tolerance: allow ONE insertion/deletion/substitution. Spaces
+  // and dashes are already stripped by normalization, so "rose-pine"
+  // matches "rosepine", "grovebox" matches "gruvbox".
+  for (const id of THEME_IDS) {
+    const nid = normalizeForGrounding(id);
+    if (Math.abs(nid.length - norm.length) > 1) continue;
+    // simple bounded edit distance
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < nid.length && j < norm.length && edits <= 1) {
+      if (nid[i] === norm[j]) {
+        i++;
+        j++;
+      } else if (nid.length > norm.length) {
+        i++; // deletion from id
+        edits++;
+      } else if (nid.length < norm.length) {
+        j++; // insertion
+        edits++;
+      } else {
+        i++;
+        j++;
+        edits++; // substitution
+      }
+    }
+    edits += (nid.length - i) + (norm.length - j); // trailing gap
+    if (edits <= 1) return id;
+  }
+  return null;
+}
+
 /** True when every key/value of the call is traceable to the prompt text. */
 export function callGroundedInPrompt(prompt: string, call: CanonicalCall): boolean {
   const raw = prompt.toLowerCase();
@@ -770,6 +849,16 @@ export function callGroundedInPrompt(prompt: string, call: CanonicalCall): boole
       PERSONA_NONE_TRIGGERS.some((t) => raw.includes(t))
     ) {
       continue;
+    }
+    // Theme slot exemption: the palette value is alias/typo RESOLVED, so
+    // it can differ from the prompt's literal text ("grovebox" -> the
+    // gruvbox id; "kai" -> default). Grounded when any single word of the
+    // prompt independently resolves to the SAME id via resolveThemeAlias.
+    if (call.name === "settings_update" && key === "uiThemeId") {
+      const wordResolved = raw
+        .split(/\s+/)
+        .some((w) => resolveThemeAlias(w) === v);
+      if (wordResolved) continue;
     }
     return false;
   }

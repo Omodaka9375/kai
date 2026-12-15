@@ -8,6 +8,7 @@ import {
   REFLEX_ALLOWED_NARROW_TOOLS,
   REFLEX_MAX_PROMPT_CHARS,
   REFLEX_CONFIDENCE_GATE,
+  resolveThemeAlias,
   type NarrowCall,
 } from "./localReflex";
 
@@ -523,5 +524,34 @@ describe("decideReflex", () => {
       });
       expect(d.action === "execute", p).toBe(true);
     }
+  });
+});
+
+describe("resolveThemeAlias", () => {
+  it("passes valid ids through", () => {
+    expect(resolveThemeAlias("gruvbox")).toBe("gruvbox");
+    expect(resolveThemeAlias("Tokyo-Night")).toBe("tokyo-night");
+  });
+
+  it("resolves aliases", () => {
+    expect(resolveThemeAlias("kai")).toBe("default");
+  });
+
+  it("resolves 1-edit typos", () => {
+    expect(resolveThemeAlias("grovebox")).toBe("gruvbox");
+    expect(resolveThemeAlias("draculaa")).toBe("dracula");
+  });
+
+  it("returns null for unresolvable names", () => {
+    expect(resolveThemeAlias("space-cadet-2000")).toBeNull();
+  });
+
+  it("mapped set_ui_theme call with a typo'd palette grounds via resolver", () => {
+    const call = {
+      name: "settings_update",
+      arguments: { uiThemeId: "gruvbox" },
+    };
+    expect(callGroundedInPrompt("change theme to grovebox", call)).toBe(true);
+    expect(callGroundedInPrompt("change theme to kai", call)).toBe(false); // gruvbox not derivable from "kai"
   });
 });
