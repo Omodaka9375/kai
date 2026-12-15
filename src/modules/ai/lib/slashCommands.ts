@@ -172,10 +172,53 @@ export async function tryRunSlashCommand(
       // A headless one-shot model call applies the instruction; the
       // result comes back as inputText and each composer surface
       // applies it to ITS OWN field (main composer + project grid card).
+      // A "#handle" in the instruction position expands to that skill's
+      // BODY (e.g. "#rewrite #formal : <text>" uses the #formal skill
+      // content as the how-to instruction).
       const { runInputRewrite, parseRewriteInvocation } = await import(
         "./inputRewrite"
       );
-      const parsed = parseRewriteInvocation(tail);
+      let effectiveTail = tail;
+      // #rewrite #handle ... -> expand the FIRST #handle into its body.
+      const handleMatch = tail.match(/^\s*#([a-z0-9][a-z0-9-]*)\b/i);
+      if (handleMatch) {
+        const { useSkillsStore } = await import("../store/skillsStore");
+        const handle = handleMatch[1].toLowerCase();
+        const skill = useSkillsStore
+          .getState()
+          .globalSkills.find((s) => s.handle?.toLowerCase() === handle);
+        if (skill) {
+          // Strip the "#handle" token; the rest is "<separator> <text>".
+          effectiveTail = tail.slice(handleMatch[0].length).trim();
+          const rest = parseRewriteInvocation(effectiveTail);
+          if ("verbatim" in rest) {
+            // "#rewrite #handle <text>" — skill body is the instruction,
+            // the remainder (after an optional : or |) is the text.
+            const split = effectiveTail.split(/\s*[|:]\s*/);
+            const text = split.length > 1 ? split.slice(1).join(" ") : effectiveTail;
+            const result = await runInputRewrite(skill.content, text);
+            if (!result.ok) {
+              return { kind: "handled", toast: `Rewrite failed: ${result.error}` };
+            }
+            return {
+              kind: "handled",
+              inputText: result.text,
+              toast: "Input field updated — not submitted",
+            };
+          }
+          const result = await runInputRewrite(skill.content, rest.text);
+          if (!result.ok) {
+            return { kind: "handled", toast: `Rewrite failed: ${result.error}` };
+          }
+          return {
+            kind: "handled",
+            inputText: result.text,
+            toast: "Input field updated — not submitted",
+          };
+        }
+        // Unknown handle: fall through, treat the raw tail as before.
+      }
+      const parsed = parseRewriteInvocation(effectiveTail);
       if ("verbatim" in parsed) {
         if (!parsed.verbatim) {
           return { kind: "handled", toast: "Nothing to rewrite" };
