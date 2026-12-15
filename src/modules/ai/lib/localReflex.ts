@@ -18,14 +18,22 @@
  *    must be rejected, not executed.
  *  - open_preview accepts only http/https localhost URLs (mirrors the real
  *    tool's own guard).
- *  - The engine client is fail-open: any error/timeout/unreachable state
- *    returns null and the prompt goes to the cloud LLM as before. A failed
- *    probe is cached for 60 s so an absent engine costs nothing per message.
- *
- * Engine: `cactus --model kai-reflex-v1-12L.cact --tools narrow_tools.json
- * --serve` (managed by Rust in `src-tauri/src/modules/reflex.rs`, invoked
- * via `native.reflexClassify`). Disable via localStorage["kai.localReflex"] = "off".
  */
+
+import { UI_THEMES } from "@/modules/theme/palettes";
+
+/**
+ * The valid uiThemeId set, derived from the SAME UI_THEMES table the
+ * settings picker renders (id + label), so the resolver can never drift
+ * from what the user actually sees. Labels are matched as aliases.
+ */
+const THEME_ALIASES_FROM_LABELS: Record<string, string> = {};
+for (const t of UI_THEMES) {
+  const key = t.label.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  if (key && !THEME_ALIASES_FROM_LABELS[key]) THEME_ALIASES_FROM_LABELS[key] = t.id;
+}
+/** The "Kai" label IS the default palette - the app's own name. */
+THEME_ALIASES_FROM_LABELS["kai"] = "default";
 
 /** Confidence gate: below this the prompt falls through to the cloud LLM.
  *  Calibrated by bench.py on the frozen suite: 12L at 0.75 = 0 coding
@@ -723,28 +731,16 @@ function normalizeForGrounding(s: string): string {
 }
 
 /**
- * The valid uiThemeId set, mirrored from settings_update's enum so the
- * reflex can resolve palette typos/aliases locally instead of refusing
- * (and leaking the turn to the cloud agent).
+ * The valid uiThemeId set + label aliases, derived from UI_THEMES (the
+ * single source of truth the settings picker renders). The reflex can
+ * resolve palette names exactly as users see them ("Kai", "Tokyo Night")
+ * instead of refusing and leaking the turn to the cloud agent.
  */
-const THEME_IDS = [
-  "default",
-  "tokyo-night",
-  "nord",
-  "catppuccin",
-  "dracula",
-  "rose-pine",
-  "emerald",
-  "amber",
-  "kanagawa",
-  "gruvbox",
-  "solarized",
-  "one-dark",
-] as const;
+const THEME_IDS = UI_THEMES.map((t) => t.id);
+const THEME_IDS_SET = new Set(THEME_IDS);
 
 /** Known non-numeric aliases users may type. */
 const THEME_ALIASES: Record<string, string> = {
-  kai: "default",
   stock: "default",
   plain: "default",
   light: "default",
@@ -752,15 +748,21 @@ const THEME_ALIASES: Record<string, string> = {
 };
 
 /** Resolve a spoken/typed palette name to a valid uiThemeId, or null
- *  when it cannot be resolved safely. Tolerance: exact, then alias
- *  table, then single-edit (Levenshtein <= 1) against every id. */
+ *  when it cannot be resolved safely. Tolerance: exact id, then
+ *  label/alias table, then single-edit (Levenshtein <= 1) against every id. */
 export function resolveThemeAlias(raw: string): string | null {
   const s = raw.trim().toLowerCase();
   if (!s) return null;
-  if ((THEME_IDS as readonly string[]).includes(s)) return s;
-  const alias = THEME_ALIASES[s];
-  if (alias) return alias;
+  if (THEME_IDS_SET.has(s)) return s;
+  // Normalized lookup: label aliases + hand aliases, punctuation-insensitive
+  // ("tokyo night" == "tokyo-night" == "tokyonight").
   const norm = normalizeForGrounding(s);
+  const alias =
+    THEME_ALIASES[norm] ?? THEME_ALIASES_FROM_LABELS[norm];
+  if (alias) return alias;
+  for (const t of UI_THEMES) {
+    if (normalizeForGrounding(t.label) === norm) return t.id;
+  }
   // Typo tolerance: allow ONE insertion/deletion/substitution. Spaces
   // and dashes are already stripped by normalization, so "rose-pine"
   // matches "rosepine", "grovebox" matches "gruvbox".

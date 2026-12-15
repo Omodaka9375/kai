@@ -10,7 +10,7 @@
   },
   {
     "name": "set_ui_theme",
-    "description": "Change KAI app color palette theme. The palette argument is free-form: pass the user's palette name verbatim, including typos (e.g. grovebox); typos and aliases are resolved safely on the host side.",
+    "description": "Change KAI app color palette theme. The palette argument is free-form: pass the user's palette name verbatim (e.g. Kai, Tokyo Night, Nord, Catppuccin, Dracula, Rose Pine, Emerald, Amber, Kanagawa, Gruvbox, Solarized, One Dark), including typos - names and typos are resolved safely on the host side.",
     "parameters": {
       "type": "object",
       "properties": {
