@@ -304,4 +304,34 @@ describe("create_group — behavior", () => {
     expect(res.ok).toBe(true);
     expect(peekGroupFirstPost("s-own")).toBeNull();
   });
+
+  // 2026-12-15 "swarm first message stays in the 1:1 chat": the lead's run
+  // may settle on a TOOL-ONLY first assistant message (no text part) - e.g.
+  // swarm_member_diff - with the greeting in a LATER message. resolve must
+  // skip the textless candidate, not dead-end the whole resolve.
+  it("resolveGroupFirstPost skips textless tool-only messages and mirrors the first text-bearing one", async () => {
+    const { peekGroupFirstPost, resolveGroupFirstPost } = await import("./groupChatStore");
+    const res = await tool().create_group.execute({
+      members: ["builtin:coder"],
+      swarm: true,
+    });
+    expect(res.ok).toBe(true);
+    const arm = peekGroupFirstPost("s-own")!;
+    const messages = [
+      {
+        id: "m-tool",
+        role: "assistant",
+        parts: [{ type: "tool", toolName: "swarm_member_diff" }],
+      },
+      {
+        id: "m-hello",
+        role: "assistant",
+        parts: [{ type: "text", text: "Welcome team, I am your lead." }],
+      },
+    ] as unknown as never[];
+    const resolved = resolveGroupFirstPost("s-own", messages, arm);
+    expect(resolved).not.toBeNull();
+    expect(resolved!.assistantId).toBe("m-hello");
+    expect(resolved!.text).toContain("lead");
+  });
 });

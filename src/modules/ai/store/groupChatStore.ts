@@ -2148,11 +2148,25 @@ export function resolveGroupFirstPost(
   if (!group || group.endedAt !== null) return null;
   const participant = group.participants.find((p) => p.sessionId === sessionId);
   if (!participant) return null;
+  // 2026-12-15 fix: the find predicate previously matched the first
+  // post-arm assistant message even when it carried NO text (e.g. the
+  // lead opening with a tool-only step - swarm_member_diff / send_to_project
+  // - before writing its greeting). The `if (!text) return null` then
+  // dead-ended the resolve FOREVER: the greeting in a LATER message was
+  // never scanned, and the busy-void (useAgentSpeech) burned the latch so
+  // the first message stayed in the 1:1 chat. Skip non-text-bearing
+  // candidates inside the predicate instead.
   const candidate = messages.find(
     (m) =>
       m.role === "assistant" &&
       !arm.preArmIds.has(m.id) &&
-      !approvalContinuationPending((m.parts ?? []) as unknown[]),
+      !approvalContinuationPending((m.parts ?? []) as unknown[]) &&
+      unfence(
+        (m.parts ?? [])
+          .filter((p): p is { type: "text"; text: string } => p.type === "text")
+          .map((p) => p.text)
+          .join("\n"),
+      ).trim().length > 0,
   );
   if (!candidate) return null;
   const text = unfence(
