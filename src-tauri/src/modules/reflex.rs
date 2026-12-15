@@ -318,7 +318,23 @@ pub async fn reflex_status(app: tauri::AppHandle) -> Result<ReflexStatus, String
     let disk_manifest = read_manifest_disk(&dir);
     let disk_version = disk_manifest.as_ref().map(|m| m.version.clone());
     // Short timeout on passive status refresh so offline launches stay snappy.
-    let latest = fetch_manifest(Duration::from_secs(3)).await.ok();
+    // Only a TRUSTED live manifest may drive the update banner: the latest
+    // release still carries the stale cactus-era manifest, which previously
+    // surfaced a bogus "newer version 2026.11.23-r5" with a dead Update
+    // button. A fetched manifest whose engine/weights/tools URLs fail the
+    // trust check is treated as unreachable (None => no update advertised).
+    let latest = fetch_manifest(Duration::from_secs(3))
+        .await
+        .ok()
+        .filter(|m| {
+            matches!(m.resolve_engine(), Ok((ref engine_url, _, _))
+                if validate_manifest_url(&m.weights_url).is_ok()
+                    && validate_manifest_url(engine_url).is_ok()
+                    && m.tools_url
+                        .as_ref()
+                        .map(|u| validate_manifest_url(u).is_ok())
+                        .unwrap_or(true))
+        });
     let running = installed && probe_health().await;
     Ok(ReflexStatus {
         installed,
