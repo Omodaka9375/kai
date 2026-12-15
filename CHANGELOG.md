@@ -4,6 +4,16 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.0.0]
+
+- Reflex: local fast-path classifier swapped to Minico M2 1.7B via llama.cpp, with per-platform engine extraction, trusted-manifest update checks, and hardened reply normalization (live-tested).
+- Input rewrite: `#rewrite` is a native command — rewrites the input field in place, never enters chat; `#rewrite #skill : <text>` uses a skill body as the instruction. Cloud agent can rewrite the field via `composer_set_text`.
+- Reflex prompt: *(local)* reflex summaries are trusted by the cloud model instead of re-run.
+- Tests: MemoChain/savings source pins follow the context indicator move.
+- macOS: pinned traffic-light position; diagnostics: crash snapshots kept 14 days.
+
+---
+
 ## [3.6.9]
 
 - Workspaces: creating a session only updated the foreground store fields and never bound the project registry.
