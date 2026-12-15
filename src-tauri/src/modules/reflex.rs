@@ -446,13 +446,24 @@ async fn setup_inner(
     Ok(())
 }
 
-/// Extract the `llama-server(.exe)` binary from a downloaded engine zip
-/// safely (matching basename only, rejecting path traversal, writing via
-/// `.part`).
+/// Extract `llama-server(.exe)` AND its sibling shared libraries from a
+/// downloaded engine archive. The llama.cpp release builds are NOT
+/// self-contained on any platform: Linux links against sibling `libggml*.so`
+/// with `RUNPATH: $ORIGIN` (verified on the b13304 ubuntu-x64 archive), macOS
+/// ships sibling `libggml*.dylib`, and the Windows CPU zip carries a dozen
+/// `ggml*.dll`/`llama*.dll` files. Every shared lib must land in the SAME
+/// directory as the binary or the spawn fails with a loader error.
+fn is_engine_shared_lib(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains(".so") || lower.ends_with(".dylib") || lower.ends_with(".dll")
+}
+
 fn extract_engine_from_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let file = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("invalid engine zip: {e}"))?;
     let wanted = engine_filename();
+    let dir = dest.parent().unwrap_or_else(|| Path::new("."));
+    let mut found_binary = false;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         if entry.is_dir() {
@@ -461,14 +472,16 @@ fn extract_engine_from_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
         let Some(safe_path) = entry.enclosed_name() else {
             continue;
         };
-        let is_match = safe_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case(wanted));
-        if !is_match {
+        let Some(name) = safe_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let is_binary = name.eq_ignore_ascii_case(wanted);
+        let is_lib = !is_binary && is_engine_shared_lib(name);
+        if !is_binary && !is_lib {
             continue;
         }
-        let part = dest.with_extension("part");
+        let out_path = if is_binary { dest.to_path_buf() } else { dir.join(name) };
+        let part = out_path.with_extension("part");
         let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
         if let Err(e) = std::io::copy(&mut entry, &mut out) {
             drop(out);
@@ -477,34 +490,75 @@ fn extract_engine_from_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
         }
         out.flush().ok();
         drop(out);
-        replace_file(&part, dest)?;
-        return Ok(());
+        replace_file(&part, &out_path)?;
+        if is_binary {
+            found_binary = true;
+        }
     }
-    Err(format!("engine archive did not contain {wanted}"))
+    if !found_binary {
+        return Err(format!("engine archive did not contain {wanted}"));
+    }
+    Ok(())
 }
 
 /// Same contract as `extract_engine_from_zip` for the `.tar.gz` archives
-/// llama.cpp publishes for macOS/Linux.
+/// llama.cpp publishes for macOS/Linux. Versioned libs ride as symlinks
+/// (`libggml.so -> libggml.so.1 -> libggml.so.1.2.0`); they are materialized
+/// as REAL symlinks on Unix so the loader's soname chain resolves.
 fn extract_engine_from_tar_gz(archive_path: &Path, dest: &Path) -> Result<(), String> {
     let file = std::fs::File::open(archive_path).map_err(|e| e.to_string())?;
     let gz = flate2::read::GzDecoder::new(file);
     let mut archive = tar::Archive::new(gz);
     let wanted = engine_filename();
+    let dir = dest.parent().unwrap_or_else(|| Path::new("."));
+    let mut found_binary = false;
     let entries = archive.entries().map_err(|e| e.to_string())?;
     for entry in entries {
         let mut entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path().map_err(|e| e.to_string())?.to_path_buf();
-        if entry.header().entry_type().is_dir() {
+        let etype = entry.header().entry_type();
+        if etype.is_dir() {
             continue;
         }
-        let is_match = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case(wanted));
-        if !is_match {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let is_binary = name.eq_ignore_ascii_case(wanted);
+        let is_lib = !is_binary && is_engine_shared_lib(name);
+        if !is_binary && !is_lib {
             continue;
         }
-        let part = dest.with_extension("part");
+        let out_path = if is_binary { dest.to_path_buf() } else { dir.join(name) };
+        if etype.is_symlink() {
+            let target = entry
+                .link_name()
+                .ok()
+                .flatten()
+                .map(|t| t.as_ref().to_path_buf())
+                .unwrap_or_default();
+            if target.as_os_str().is_empty() || std::path::Path::new(&target).is_absolute() {
+                // No target or an absolute one outside the archive layout:
+                // refuse rather than write a dangling/escaping link.
+                return Err(format!("unsafe symlink entry in engine archive: {name}"));
+            }
+            if out_path.exists() || out_path.is_symlink() {
+                let _ = std::fs::remove_file(&out_path);
+            }
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&target, &out_path)
+                    .map_err(|e| format!("symlink {name} -> {}: {e}", target.display()))?;
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(format!("symlink entry {name} unsupported on this platform"));
+            }
+            #[cfg(unix)]
+            {
+                continue;
+            }
+        }
+        let part = out_path.with_extension("part");
         let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
         if let Err(e) = std::io::copy(&mut entry, &mut out) {
             drop(out);
@@ -513,10 +567,15 @@ fn extract_engine_from_tar_gz(archive_path: &Path, dest: &Path) -> Result<(), St
         }
         out.flush().ok();
         drop(out);
-        replace_file(&part, dest)?;
-        return Ok(());
+        replace_file(&part, &out_path)?;
+        if is_binary {
+            found_binary = true;
+        }
     }
-    Err(format!("engine archive did not contain {wanted}"))
+    if !found_binary {
+        return Err(format!("engine archive did not contain {wanted}"));
+    }
+    Ok(())
 }
 
 fn replace_file(src: &Path, dest: &Path) -> Result<(), String> {
@@ -725,6 +784,18 @@ pub fn reflex_remove(app: tauri::AppHandle) -> Result<(), String> {
             std::fs::remove_file(p).map_err(|e| e.to_string())?;
         }
     }
+    // Sweep the shared libraries extracted next to llama-server (Linux
+    // builds link against sibling libggml*/libllama* with RUNPATH $ORIGIN)
+    // plus any leftover .part downloads.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if is_engine_shared_lib(name) || name.ends_with(".part") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
     Ok(())
 }
 
@@ -852,4 +923,171 @@ pub async fn reflex_ensure_running(app: tauri::AppHandle) -> Result<ReflexStatus
 #[allow(dead_code)]
 pub fn reflex_shutdown() {
     stop_engine_sync();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_gzip(path: &Path, payload: &[u8]) {
+        let mut out = flate2::write::GzEncoder::new(
+            std::fs::File::create(path).unwrap(),
+            flate2::Compression::default(),
+        );
+        out.write_all(payload).unwrap();
+        out.finish().unwrap();
+    }
+
+    /// Building a tar with a symlink requires the unix header path; use the
+    /// tar crate builder so both platforms construct the same archive.
+    fn build_tar_with_symlink(dir: &Path, binary_body: &[u8], lib_body: &[u8]) -> PathBuf {
+        let tar_path = dir.join("engine.tar");
+        let file = std::fs::File::create(&tar_path).unwrap();
+        let mut builder = tar::Builder::new(file);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(lib_body.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "pkg/libggml.so.1.2.0", lib_body)
+            .unwrap();
+        // Symlink: libggml.so -> libggml.so.1.2.0 (relative target, like the
+        // real llama.cpp archive).
+        let mut link_header = tar::Header::new_gnu();
+        link_header.set_entry_type(tar::EntryType::Symlink);
+        link_header.set_size(0);
+        link_header.set_mode(0o777);
+        link_header
+            .set_link_name("libggml.so.1.2.0")
+            .unwrap();
+        link_header.set_cksum();
+        builder
+            .append_data(&mut link_header, "pkg/libggml.so", std::io::empty())
+            .unwrap();
+        let mut bin_header = tar::Header::new_gnu();
+        bin_header.set_size(binary_body.len() as u64);
+        bin_header.set_mode(0o755);
+        bin_header.set_cksum();
+        builder
+            .append_data(&mut bin_header, "pkg/llama-server", binary_body)
+            .unwrap();
+        builder.finish().unwrap();
+        let gz_path = dir.join("engine.tar.gz");
+        let raw = std::fs::read(&tar_path).unwrap();
+        write_gzip(&gz_path, &raw);
+        tar_path
+    }
+
+    #[test]
+    fn shared_lib_classifier_matches_all_platform_libs() {
+        assert!(is_engine_shared_lib("libggml.so"));
+        assert!(is_engine_shared_lib("libggml.so.1"));
+        assert!(is_engine_shared_lib("libggml-base.so.1.2.0"));
+        assert!(is_engine_shared_lib("libllama.dylib"));
+        assert!(is_engine_shared_lib("ggml-base.dll"));
+        assert!(is_engine_shared_lib("llama-common.dll"));
+        assert!(!is_engine_shared_lib("llama-server"));
+        assert!(!is_engine_shared_lib("llama-server.exe"));
+        assert!(!is_engine_shared_lib("narrow_tools.json"));
+    }
+
+    #[test]
+    fn tar_gz_extractor_pulls_binary_libs_and_materializes_symlinks() {
+        let dir = std::env::temp_dir().join(format!("kai-reflex-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let binary_body = b"#!/bin/sh\nfake llama-server\n";
+        let lib_body = b"fake ggml lib bytes";
+        build_tar_with_symlink(&dir, binary_body, lib_body);
+
+        let archive = dir.join("engine.tar.gz");
+        let dest = dir.join("llama-server");
+        // On Windows the tar.gz path refuses symlink archives (the Windows
+        // engine ships as a zip, so this combination never occurs in prod).
+        #[cfg(not(unix))]
+        {
+            let err = extract_engine_from_tar_gz(&archive, &dest)
+                .expect_err("non-unix must refuse symlink archives");
+            assert!(err.contains("unsupported"), "unexpected error: {err}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        #[cfg(unix)]
+        {
+            extract_engine_from_tar_gz(&archive, &dest).expect("extraction should succeed");
+
+            assert!(dest.exists(), "binary must be extracted");
+            assert_eq!(std::fs::read(&dest).unwrap(), binary_body);
+            let lib = dir.join("libggml.so.1.2.0");
+            assert!(lib.exists(), "versioned lib must be extracted");
+            assert_eq!(std::fs::read(&lib).unwrap(), lib_body);
+
+            // The soname symlink must resolve to the versioned file.
+            let link = dir.join("libggml.so");
+            assert!(link.is_symlink(), "libggml.so must be a symlink");
+            assert_eq!(
+                std::fs::read_link(&link).unwrap().to_str().unwrap(),
+                "libggml.so.1.2.0"
+            );
+            assert!(std::fs::read(&link).is_ok(), "symlink must resolve");
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn tar_gz_extractor_missing_binary_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("kai-reflex-nobin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Archive containing only a lib, no llama-server.
+        let tar_path = dir.join("engine.tar");
+        let file = std::fs::File::create(&tar_path).unwrap();
+        let mut builder = tar::Builder::new(file);
+        let mut header = tar::Header::new_gnu();
+        let lib_body = b"lib bytes";
+        header.set_size(lib_body.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "pkg/libggml.so.1.2.0", &lib_body[..])
+            .unwrap();
+        builder.finish().unwrap();
+        let gz_path = dir.join("engine.tar.gz");
+        write_gzip(&gz_path, &std::fs::read(&tar_path).unwrap());
+
+        let dest = dir.join("llama-server");
+        let err = extract_engine_from_tar_gz(&gz_path, &dest).expect_err("must fail");
+        assert!(err.contains("did not contain"), "unexpected error: {err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_extractor_pulls_binary_and_dlls() {
+        let dir = std::env::temp_dir().join(format!("kai-reflex-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let zip_path = dir.join("engine.zip");
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts: zip::write::FileOptions<'_, ()> = Default::default();
+        zip.start_file(engine_filename(), opts).unwrap();
+        zip.write_all(b"fake exe").unwrap();
+        zip.start_file("ggml-base.dll", opts).unwrap();
+        zip.write_all(b"fake dll").unwrap();
+        zip.start_file("README.txt", opts).unwrap();
+        zip.write_all(b"ignored").unwrap();
+        zip.finish().unwrap();
+
+        let dest = dir.join(engine_filename());
+        extract_engine_from_zip(&zip_path, &dest).expect("extraction should succeed");
+        assert!(dest.exists());
+        assert!(dir.join("ggml-base.dll").exists(), "sibling DLL must be extracted");
+        assert!(!dir.join("README.txt").exists(), "non-engine files must be skipped");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
