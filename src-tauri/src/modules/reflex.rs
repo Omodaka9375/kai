@@ -1,16 +1,17 @@
-//! Local Reflex engine (`kai-reflex-v1`) — download, lifecycle, health.
+//! Local Reflex engine (Minico M2 1.7B served by llama.cpp `llama-server`).
 //!
 //! Optional user-installed runtime (same contract as `voice.rs`): nothing
-//! ships in the installer; the engine binary + `kai-reflex-v1` weights are
-//! downloaded on demand into `app_local_data_dir()/reflex/` and spawned as a
-//! localhost serve child answering `POST /complete` for the pre-LLM fast path
+//! ships in the installer; the `llama-server` engine binary + the Minico M2
+//! GGUF weights are downloaded on demand into `app_local_data_dir()/reflex/`
+//! and spawned as a localhost serve child answering the OpenAI-compatible
+//! `POST /v1/chat/completions` endpoint for the pre-LLM fast path
 //! (`src/modules/ai/lib/localReflex.ts`).
 //!
 //! Components in `app_local_data_dir()/reflex/`:
-//!   cactus(.exe)           pinned Cactus 4.1.0 standalone binary (1.2-1.6 MB)
-//!   kai-reflex-v1-12L.cact fine-tuned Needle 3 weights (22.5 MB @ 12L)
-//!   narrow_tools.json      embedded 22-tool schema written from binary
-//!   manifest.json          installed version record
+//!   llama-server(.exe)          pinned llama.cpp b13304 CPU build (15-28 MB)
+//!   Minico-M2-1.7B-Q4_K_M.gguf  Minico M2 1.7B reasoning model (1.1 GB)
+//!   narrow_tools.json           embedded 28-tool schema written from binary
+//!   manifest.json               installed version record
 //!
 //! Fail-safe contract: every command degrades to a clean error; a missing or
 //! stopped engine never blocks sending (the frontend falls through to the
@@ -21,7 +22,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -32,59 +32,60 @@ use tauri::Manager;
 const MANIFEST_URL: &str =
     "https://github.com/Omodaka9375/kai/releases/latest/download/reflex-manifest.json";
 
-/// Allowed download origins (KAI GitHub releases + pinned Cactus-Compute HF repo).
+/// Allowed download origins (KAI GitHub releases + the pinned llama.cpp
+/// release tag + the pinned Mincofficial GGUF repo).
 const ALLOWED_URL_PREFIXES: &[&str] = &[
     "https://github.com/Omodaka9375/kai/releases/",
-    "https://huggingface.co/Cactus-Compute/cactus/resolve/",
+    "https://github.com/ggml-org/llama.cpp/releases/download/b13304/",
+    "https://huggingface.co/Mincofficial/Minico-M2-1.7B-GGUF/resolve/",
 ];
 
-/// Shipped model identity (`kai-reflex-v1` at 12L depth).
-const MODEL_NAME: &str = "kai-reflex-v1";
-const MODEL_DEPTH: u32 = 12;
-const DEFAULT_VERSION: &str = "2026.11.23-r5";
+/// Shipped model identity (Minico M2, the 1.7B reasoning model fine-tuned
+/// from LiquidAI's LFM3-1.7B by Mincofficial).
+const MODEL_NAME: &str = "minico-m2-1.7b";
+const DEFAULT_VERSION: &str = "2026.12.15-m2";
 
-/// Pinned v1 weights fallback (served from KAI's latest GitHub release if
+/// Pinned model fallback (served from Mincofficial's HF GGUF repo if
 /// `reflex-manifest.json` isn't fetched or for deterministic defaults).
 const DEFAULT_WEIGHTS_URL: &str =
-    "https://github.com/Omodaka9375/kai/releases/latest/download/kai-reflex-v1-12L.cact";
+    "https://huggingface.co/Mincofficial/Minico-M2-1.7B-GGUF/resolve/main/Minico-M2-1.7B-Q4_K_M.gguf";
 const DEFAULT_WEIGHTS_SHA256: &str =
-    "1366ba974fcc9f39ef49791be0ee6c30f187df95d1055dbab51293f300e97db9";
-const DEFAULT_WEIGHTS_BYTES: u64 = 22_549_012;
+    "af08c459099d2cd27863e2f4596967e513a4142d95341e44329b300513a37546";
+const DEFAULT_WEIGHTS_BYTES: u64 = 1_099_628_576;
 
 /// Embedded 28-tool runtime schema matching `localReflex.ts`.
 const EMBEDDED_NARROW_TOOLS: &str = include_str!("reflex_tools.json");
 
-/// Pinned Cactus 4.1.0 standalone engine binaries (exact revision + SHA-256
-/// from `Cactus-Compute/cactus` manifest).
-const CACTUS_ENGINE_BASE: &str =
-    "https://huggingface.co/Cactus-Compute/cactus/resolve/4e822c9036be2eb0e47ef556df32a818bb1572ef/releases/4.1.0";
-
+/// Pinned llama.cpp b13304 release assets (exact tag + SHA-256 + bytes from
+/// the `ggml-org/llama.cpp` release). CPU builds only; a future manifest can
+/// pin GPU builds via `engines`/`engine_url` without an app rebuild.
+/// macOS x86_64 has no published b13304 asset, so it is unsupported here.
 fn pinned_engine_for_platform(plat: &str) -> Option<(&'static str, &'static str, u64)> {
     match plat {
         "windows-x86_64" => Some((
-            "windows-x86_64/cactus.exe",
-            "3b913456f1abd8de91aad6058ed1467eb418af7d2806f82c3d0bd8d26677ca6f",
-            1_622_016,
+            "llama-b13304-bin-win-cpu-x64.zip",
+            "8faafd3b3c02daf102bfcfba21714a6299b1d71511fea34f28cf6c262e90dead",
+            27_307_322,
         )),
         "windows-arm64" => Some((
-            "windows-arm64/cactus.exe",
-            "06c001b2d0608cc79297db0d417f5eb83236f59105bf18e1befe7aef81ae8b84",
-            1_399_296,
+            "llama-b13304-bin-win-cpu-arm64.zip",
+            "9894bfa902cc1a5b773735b380eb80f76643c98ef4760b6200a26233ef5cc12d",
+            15_245_992,
         )),
         "macos-arm64" => Some((
-            "macos-arm64/cactus",
-            "86c7bad785977c79d935a47604e14df0ef9640297b1b1280d93757a15a87f3f5",
-            1_156_280,
+            "llama-b13304-bin-macos-arm64.tar.gz",
+            "6c4d5ed3789979c6fc1849fea865f81e1bb3cc076eda7c2dfeb5b8a00e27f769",
+            17_586_324,
         )),
         "linux-x86_64" => Some((
-            "linux-x86_64/cactus",
-            "d3fabf298fed9da8db319c90fbce62c898930699d87c0468b20262860b337098",
-            1_604_704,
+            "llama-b13304-bin-ubuntu-x64.tar.gz",
+            "d7de277f65d7238fd8751d9e784e20a87e6db1b2c89204f0d042378ad310c805",
+            24_341_592,
         )),
         "linux-arm64" => Some((
-            "linux-arm64/cactus",
-            "088137b428c1be5cacb022a78a56f82815e5d60767002874afcc2ca7cf446074",
-            1_486_560,
+            "llama-b13304-bin-ubuntu-arm64.tar.gz",
+            "4b7fc8c3cc08d5d9afbdc7036ad7e79e1dce1c2cfd4e0717d083b8bc7ca5a882",
+            19_809_353,
         )),
         _ => None,
     }
@@ -97,18 +98,10 @@ static SETUP_RUNNING: AtomicBool = AtomicBool::new(false);
 /// handles, creating Unix zombies, or signaling a reused PID.
 static CHILD_PROC: std::sync::Mutex<Option<Child>> = std::sync::Mutex::new(None);
 
-/// Serializes `/complete` + `/reset` requests against the single-conversation
-/// cactus `--serve` process (both `reflex_classify` and `probe_health`), so
-/// concurrent turns or status probes never interleave and poison KV state.
-fn engine_io_lock() -> &'static tokio::sync::Mutex<()> {
-    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
-}
-
 /// Serializes check-and-spawn in `reflex_ensure_running` so concurrent
-/// callers never spawn duplicate `cactus` processes.
+/// callers never spawn duplicate `llama-server` processes.
 fn engine_spawn_lock() -> &'static tokio::sync::Mutex<()> {
-    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
@@ -119,9 +112,9 @@ fn reflex_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 fn engine_filename() -> &'static str {
     #[cfg(windows)]
-    return "cactus.exe";
+    return "llama-server.exe";
     #[cfg(not(windows))]
-    "cactus"
+    "llama-server"
 }
 
 fn engine_path(dir: &Path) -> PathBuf {
@@ -129,7 +122,7 @@ fn engine_path(dir: &Path) -> PathBuf {
 }
 
 fn model_path(dir: &Path) -> PathBuf {
-    dir.join(format!("{MODEL_NAME}-{MODEL_DEPTH}L.cact"))
+    dir.join("Minico-M2-1.7B-Q4_K_M.gguf")
 }
 
 fn tools_path(dir: &Path) -> PathBuf {
@@ -140,7 +133,7 @@ fn manifest_path(dir: &Path) -> PathBuf {
     dir.join("manifest.json")
 }
 
-/// Platform key matching `scripts/cactus/publish_artifacts.py` and Cactus releases.
+/// Platform key matching the pinned llama.cpp release asset names.
 fn current_platform_key() -> &'static str {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     return "windows-x86_64";
@@ -176,9 +169,9 @@ const SERVE_PORT: u16 = 8941;
 pub struct ReflexStatus {
     /// All required artifacts present on disk.
     pub installed: bool,
-    /// Engine process is live and answering /complete.
+    /// Engine process is live and answering /health.
     pub running: bool,
-    /// Model identifier (`kai-reflex-v1`).
+    /// Model identifier (`minico-m2-1.7b`).
     pub model_name: String,
     /// Manifest version on disk (None = not installed yet).
     pub version: Option<String>,
@@ -188,7 +181,6 @@ pub struct ReflexStatus {
     pub update_available: bool,
     /// True while a setup download is in flight.
     pub installing: bool,
-    model_depth: u32,
     port: u16,
 }
 
@@ -211,9 +203,9 @@ pub struct EngineArtifact {
     pub bytes: u64,
 }
 
-/// Matches `scripts/cactus/publish_artifacts.py`.
 /// `engines` and `tools_url` are optional: when absent, setup falls back to
-/// the pinned Cactus 4.1.0 engine binary and the embedded `narrow_tools.json`.
+/// the pinned llama.cpp b13304 asset for the platform and the embedded
+/// `narrow_tools.json`.
 #[derive(serde::Deserialize, serde::Serialize, Clone)]
 pub struct ReflexManifest {
     pub version: String,
@@ -235,9 +227,9 @@ pub struct ReflexManifest {
 }
 
 impl ReflexManifest {
-    /// Built-in v1 manifest fallback used if `reflex-manifest.json` is not
-    /// reachable yet or omitted on a release tag.
-    fn builtin_v1() -> Self {
+    /// Built-in fallback used if `reflex-manifest.json` is not reachable yet
+    /// or omitted on a release tag.
+    fn builtin() -> Self {
         Self {
             version: DEFAULT_VERSION.to_string(),
             model: Some(MODEL_NAME.to_string()),
@@ -260,8 +252,12 @@ impl ReflexManifest {
         if let (Some(url), Some(sha)) = (&self.engine_url, &self.engine_sha256) {
             return Ok((url.clone(), sha.clone(), 0));
         }
-        if let Some((rel, sha, bytes)) = pinned_engine_for_platform(plat) {
-            return Ok((format!("{CACTUS_ENGINE_BASE}/{rel}"), sha.to_string(), bytes));
+        if let Some((name, sha, bytes)) = pinned_engine_for_platform(plat) {
+            return Ok((
+                format!("https://github.com/ggml-org/llama.cpp/releases/download/b13304/{name}"),
+                sha.to_string(),
+                bytes,
+            ));
         }
         Err(format!(
             "Local Reflex is not supported on this platform ({plat}) yet."
@@ -335,12 +331,11 @@ pub async fn reflex_status(app: tauri::AppHandle) -> Result<ReflexStatus, String
             _ => false,
         },
         installing: SETUP_RUNNING.load(Ordering::Acquire),
-        model_depth: MODEL_DEPTH,
         port: SERVE_PORT,
     })
 }
 
-/// Download engine + `kai-reflex-v1` weights + tools schema.
+/// Download the `llama-server` engine + Minico M2 GGUF + tools schema.
 /// Emits progress events on the channel; safe to re-run (idempotent).
 #[tauri::command]
 pub async fn reflex_setup(
@@ -361,11 +356,11 @@ async fn setup_inner(
 ) -> Result<(), String> {
     let dir = reflex_dir(app)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Prefer the live release manifest (enables v1.1+ updates without an app
-    // rebuild), falling back to the built-in v1 manifest if not yet published.
+    // Prefer the live release manifest (enables updates without an app
+    // rebuild), falling back to the built-in manifest if not yet published.
     let manifest = fetch_manifest(Duration::from_secs(15))
         .await
-        .unwrap_or_else(|_| ReflexManifest::builtin_v1());
+        .unwrap_or_else(|_| ReflexManifest::builtin());
     let (engine_url, engine_sha256, engine_bytes) = manifest.resolve_engine()?;
 
     validate_manifest_url(&manifest.weights_url)?;
@@ -375,7 +370,7 @@ async fn setup_inner(
     }
 
     // Stop any running engine BEFORE replacing artifacts so Windows does not
-    // hit a sharing violation renaming over a live cactus.exe.
+    // hit a sharing violation renaming over a live llama-server.exe.
     stop_engine_sync();
 
     let emit = |phase: &str, downloaded: u64, total: u64, msg: Option<&str>| {
@@ -387,7 +382,7 @@ async fn setup_inner(
         });
     };
 
-    // 1. Weights: skip only when size AND sha256 match (the 22.5 MB download).
+    // 1. Model GGUF: skip only when size AND sha256 match (the 1.1 GB download).
     let weights_dest = model_path(&dir);
     let weights_valid = weights_dest.exists()
         && std::fs::metadata(&weights_dest).map(|m| m.len()).unwrap_or(0)
@@ -396,7 +391,12 @@ async fn setup_inner(
             .map(|h| h.eq_ignore_ascii_case(&manifest.weights_sha256))
             .unwrap_or(false);
     if !weights_valid {
-        emit("weights", 0, manifest.weights_bytes, Some("Downloading kai-reflex-v1 weights…"));
+        emit(
+            "weights",
+            0,
+            manifest.weights_bytes,
+            Some("Downloading Minico M2 (1.1 GB, one-time)…"),
+        );
         download_verified(
             "weights",
             &manifest.weights_url,
@@ -417,24 +417,20 @@ async fn setup_inner(
         std::fs::write(&tools_dest, EMBEDDED_NARROW_TOOLS).map_err(|e| e.to_string())?;
     }
 
-    // 3. Engine binary: skip if checksum already matches on disk.
+    // 3. Engine binary: the sha256 pins the ARCHIVE, so a present extracted
+    //    binary counts as valid (it was only ever written after verification).
     let engine_dest = engine_path(&dir);
-    let engine_valid = engine_dest.exists()
-        && !engine_url.ends_with(".zip")
-        && sha256_file(&engine_dest)
-            .map(|h| h.eq_ignore_ascii_case(&engine_sha256))
-            .unwrap_or(false);
-    if !engine_valid {
-        emit("engine", 0, engine_bytes, Some("Downloading runtime engine…"));
-        if engine_url.ends_with(".zip") {
-            let zip_tmp = dir.join("cactus-engine.zip");
-            download_verified("engine", &engine_url, &engine_sha256, &zip_tmp, &emit).await?;
-            let extract_res = extract_engine_from_zip(&zip_tmp, &engine_dest);
-            let _ = std::fs::remove_file(&zip_tmp);
-            extract_res?;
+    if !engine_dest.exists() {
+        emit("engine", 0, engine_bytes, Some("Downloading llama-server runtime…"));
+        let archive_tmp = dir.join("llama-engine-download");
+        download_verified("engine", &engine_url, &engine_sha256, &archive_tmp, &emit).await?;
+        let extract_res = if engine_url.ends_with(".zip") {
+            extract_engine_from_zip(&archive_tmp, &engine_dest)
         } else {
-            download_verified("engine", &engine_url, &engine_sha256, &engine_dest, &emit).await?;
-        }
+            extract_engine_from_tar_gz(&archive_tmp, &engine_dest)
+        };
+        let _ = std::fs::remove_file(&archive_tmp);
+        extract_res?;
     }
     #[cfg(unix)]
     {
@@ -446,12 +442,13 @@ async fn setup_inner(
     let manifest_raw = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     std::fs::write(manifest_path(&dir), manifest_raw).map_err(|e| e.to_string())?;
 
-    emit("done", 1, 1, Some("kai-reflex-v1 ready"));
+    emit("done", 1, 1, Some("Minico M2 ready"));
     Ok(())
 }
 
-/// Extract the `cactus(.exe)` binary from a downloaded engine zip safely
-/// (matching basename only, rejecting path traversal, writing via `.part`).
+/// Extract the `llama-server(.exe)` binary from a downloaded engine zip
+/// safely (matching basename only, rejecting path traversal, writing via
+/// `.part`).
 fn extract_engine_from_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let file = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("invalid engine zip: {e}"))?;
@@ -465,6 +462,42 @@ fn extract_engine_from_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
             continue;
         };
         let is_match = safe_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(wanted));
+        if !is_match {
+            continue;
+        }
+        let part = dest.with_extension("part");
+        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        if let Err(e) = std::io::copy(&mut entry, &mut out) {
+            drop(out);
+            let _ = std::fs::remove_file(&part);
+            return Err(e.to_string());
+        }
+        out.flush().ok();
+        drop(out);
+        replace_file(&part, dest)?;
+        return Ok(());
+    }
+    Err(format!("engine archive did not contain {wanted}"))
+}
+
+/// Same contract as `extract_engine_from_zip` for the `.tar.gz` archives
+/// llama.cpp publishes for macOS/Linux.
+fn extract_engine_from_tar_gz(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(archive_path).map_err(|e| e.to_string())?;
+    let gz = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(gz);
+    let wanted = engine_filename();
+    let entries = archive.entries().map_err(|e| e.to_string())?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path().map_err(|e| e.to_string())?.to_path_buf();
+        if entry.header().entry_type().is_dir() {
+            continue;
+        }
+        let is_match = path
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.eq_ignore_ascii_case(wanted));
@@ -550,23 +583,98 @@ async fn download_verified(
     replace_file(&part, dest)
 }
 
-/// Classify a prompt through the running engine. MUST be called from Rust,
-/// not the webview (the engine serves no CORS headers, so WebView2 blocks
-/// cross-origin fetch to 127.0.0.1:8941).
+/// System prompt turning Minico M2 into a strict tool classifier for the
+/// narrow desktop-control schema. The schema JSON rides in the prompt
+/// (M2 is not tool-call trained; it answers with constrained JSON instead).
+fn reflex_system_prompt(tools_json: &str) -> String {
+    format!(
+        "You are the command classifier for KAI, a desktop AI terminal. \
+Given the user's message, decide whether it asks for one of the tools in this schema:\n\n{tools_json}\n\n\
+Rules:\n\
+- Pick a tool ONLY when the message clearly and unambiguously requests it.\n\
+- Copy argument values from the message verbatim; never invent values.\n\
+- If no tool matches, return an empty function_calls array.\n\
+- confidence is a number 0.0-1.0: how certain you are the call is exactly what the user asked.\n\n\
+Respond ONLY with a JSON object of the shape \
+{{\"function_calls\": [{{\"name\": \"<tool>\", \"arguments\": {{...}}}}], \"confidence\": <number>}}."
+    )
+}
+
+/// Coerce the model's content into the legacy engine reply shape consumed by
+/// `localReflex.ts` (`{function_calls, confidence}`), never failing: any
+/// unparseable output becomes a zero-confidence fall-through.
+fn normalize_reflex_reply(v: &serde_json::Value) -> serde_json::Value {
+    let mut calls: Vec<serde_json::Value> = Vec::new();
+    if let Some(arr) = v.get("function_calls").and_then(|c| c.as_array()) {
+        for c in arr {
+            let Some(name) = c.get("name").and_then(|n| n.as_str()) else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let arguments = match c.get("arguments") {
+                Some(serde_json::Value::Object(m)) => serde_json::Value::Object(m.clone()),
+                // Some models stringify the argument object; accept it.
+                Some(serde_json::Value::String(s)) => serde_json::from_str(s)
+                    .unwrap_or(serde_json::Value::Object(Default::default())),
+                _ => serde_json::Value::Object(Default::default()),
+            };
+            calls.push(serde_json::json!({ "name": name, "arguments": arguments }));
+        }
+    }
+    let confidence = v.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0);
+    serde_json::json!({ "function_calls": calls, "confidence": confidence })
+}
+
+/// Classify a prompt through the running llama-server (Minico M2). MUST be
+/// called from Rust, not the webview (the engine serves no CORS headers, so
+/// WebView2 blocks cross-origin fetch to 127.0.0.1:8941).
 #[tauri::command]
-pub async fn reflex_classify(prompt: String) -> Result<serde_json::Value, String> {
-    let _io_guard = engine_io_lock().lock().await;
+pub async fn reflex_classify(
+    app: tauri::AppHandle,
+    prompt: String,
+) -> Result<serde_json::Value, String> {
+    let dir = reflex_dir(&app)?;
+    // Prefer the on-disk tools schema (kept fresh by the manifest), fall
+    // back to the embedded copy compiled into the binary.
+    let tools_json = std::fs::read_to_string(tools_path(&dir))
+        .unwrap_or_else(|_| EMBEDDED_NARROW_TOOLS.to_string());
+    let system = reflex_system_prompt(&tools_json);
+
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(2500))
+        .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;
+    let body = serde_json::json!({
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": prompt }
+        ],
+        "temperature": 0.0,
+        "max_tokens": 320,
+        // M2-specific: minimal thinking for the latency-critical fast path.
+        "chat_template_kwargs": { "reasoning_effort": "low" },
+        // Grammar-constrained JSON so the reply is always parseable.
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "reflex_reply",
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "function_calls": { "type": "array", "items": { "type": "object" } },
+                        "confidence": { "type": "number" }
+                    },
+                    "required": ["function_calls", "confidence"]
+                }
+            }
+        }
+    });
     let resp = client
-        .post(format!("http://127.0.0.1:{SERVE_PORT}/complete"))
+        .post(format!("http://127.0.0.1:{SERVE_PORT}/v1/chat/completions"))
         .header("Content-Type", "application/json")
-        .body(
-            serde_json::to_string(&serde_json::json!({ "input": prompt }))
-                .map_err(|e| e.to_string())?,
-        )
+        .body(serde_json::to_string(&body).map_err(|e| e.to_string())?)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -574,13 +682,26 @@ pub async fn reflex_classify(prompt: String) -> Result<serde_json::Value, String
         return Err(format!("engine HTTP {}", resp.status()));
     }
     let value = resp.json::<serde_json::Value>().await.map_err(|e| e.to_string())?;
-    // Stateless use: reset the engine's conversation under the same IO lock
-    // so turn N never leaks into turn N+1 (KV window drift).
-    let _ = client
-        .post(format!("http://127.0.0.1:{SERVE_PORT}/reset"))
-        .send()
-        .await;
-    Ok(value)
+    // With `--reasoning-format auto` (llama-server default) thinking lands in
+    // `reasoning_content`; `content` holds the constrained JSON answer.
+    let content = value
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("");
+    // Defense against fence wrapping (not expected under the JSON grammar,
+    // but a stray ```json would otherwise kill the whole turn).
+    let cleaned = content
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let parsed = serde_json::from_str::<serde_json::Value>(cleaned)
+        .unwrap_or(serde_json::json!({ "function_calls": [], "confidence": 0 }));
+    Ok(normalize_reflex_reply(&parsed))
 }
 
 /// Remove the downloaded engine + weights (Settings -> Local Reflex).
@@ -588,11 +709,15 @@ pub async fn reflex_classify(prompt: String) -> Result<serde_json::Value, String
 pub fn reflex_remove(app: tauri::AppHandle) -> Result<(), String> {
     let dir = reflex_dir(&app)?;
     stop_engine_sync();
-    // Clean up both current (`kai-reflex-v1`) and legacy (`kai-desktop-v1`) weight files.
+    // Clean up the current Minico M2 artifacts plus the legacy `kai-reflex-v1`
+    // and `kai-desktop-v1` cactus-era files from older installs.
     for p in [
         engine_path(&dir),
         model_path(&dir),
-        dir.join(format!("kai-desktop-v1-{MODEL_DEPTH}L.cact")),
+        dir.join("kai-reflex-v1-12L.cact"),
+        dir.join("kai-desktop-v1-12L.cact"),
+        dir.join("cactus.exe"),
+        dir.join("cactus"),
         tools_path(&dir),
         manifest_path(&dir),
     ] {
@@ -606,8 +731,7 @@ pub fn reflex_remove(app: tauri::AppHandle) -> Result<(), String> {
 // ── Engine lifecycle ───────────────────────────────────────────────────────
 
 async fn probe_health() -> bool {
-    let _io_guard = engine_io_lock().lock().await;
-    let url = format!("http://127.0.0.1:{SERVE_PORT}/complete");
+    let url = format!("http://127.0.0.1:{SERVE_PORT}/health");
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_millis(800))
         .build()
@@ -615,24 +739,10 @@ async fn probe_health() -> bool {
         Ok(c) => c,
         Err(_) => return false,
     };
-    let resp = match client
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .body(r#"{"input":"ping"}"#)
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(_) => return false,
-    };
-    let healthy = resp.status().is_success();
-    // Reset after probing under the same IO lock so the "ping" turn never
-    // leaks into the next classification.
-    let _ = client
-        .post(format!("http://127.0.0.1:{SERVE_PORT}/reset"))
-        .send()
-        .await;
-    healthy
+    match client.get(&url).send().await {
+        Ok(r) => r.status().is_success(),
+        Err(_) => false,
+    }
 }
 
 fn spawn_engine_sync(app: &tauri::AppHandle) -> Result<u32, String> {
@@ -657,9 +767,17 @@ fn spawn_engine_sync(app: &tauri::AppHandle) -> Result<u32, String> {
     }
     cmd.arg("--model")
         .arg(&model)
-        .arg("--tools")
-        .arg(&tools)
-        .arg("--serve")
+        // M2 chat template + reasoning support (per the GGUF repo README).
+        .arg("--jinja")
+        // Room for the ~3-4k-token system prompt (tool schema) + answer,
+        // without paying for M2's full 262k context.
+        .arg("--ctx-size")
+        .arg("8192")
+        // Match the training-time history shape: earlier reasoning stays out.
+        .arg("--no-reasoning-preserve")
+        .arg("--no-webui")
+        .arg("--host")
+        .arg("127.0.0.1")
         .arg("--port")
         .arg(SERVE_PORT.to_string())
         .current_dir(&dir)
@@ -702,7 +820,6 @@ pub async fn reflex_ensure_running(app: tauri::AppHandle) -> Result<ReflexStatus
             latest_version: None,
             update_available: false,
             installing: SETUP_RUNNING.load(Ordering::Acquire),
-            model_depth: MODEL_DEPTH,
             port: SERVE_PORT,
         });
     }
@@ -727,7 +844,6 @@ pub async fn reflex_ensure_running(app: tauri::AppHandle) -> Result<ReflexStatus
         latest_version: version,
         update_available: false,
         installing: SETUP_RUNNING.load(Ordering::Acquire),
-        model_depth: MODEL_DEPTH,
         port: SERVE_PORT,
     })
 }
