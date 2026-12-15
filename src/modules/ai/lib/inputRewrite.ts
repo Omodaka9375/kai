@@ -80,13 +80,20 @@ export function parseRewriteInvocation(
     const text = t.slice(pipe + 1).trim();
     if (instruction && text) return { instruction, text };
   }
-  // "make this formal: <text>" — colon form. Only when the left side is
-  // short (an instruction, not a sentence containing a colon).
+  // "make this formal: <text>" — colon form. Only when the colon is
+  // followed by whitespace AND the left side is a short instruction —
+  // otherwise a time ("10:30") or ratio inside bare replacement text
+  // would be misparsed as an instruction split. 8 words is a heuristic
+  // cut between "an instruction" and "prose containing a colon".
   const colon = t.indexOf(":");
-  if (colon > 0 && colon <= 60) {
+  if (
+    colon > 0 &&
+    colon <= 60 &&
+    /\s/.test(t[colon + 1] ?? "")
+  ) {
     const instruction = t.slice(0, colon).trim();
     const text = t.slice(colon + 1).trim();
-    if (instruction && text && instruction.split(/\s+/).length <= 12) {
+    if (instruction && text && instruction.split(/\s+/).length <= 8) {
       return { instruction, text };
     }
   }

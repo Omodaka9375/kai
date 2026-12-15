@@ -11,15 +11,20 @@ describe("parseRewriteInvocation", () => {
     });
   });
 
-  it("splits instruction: text at a colon with a short left side", () => {
+  it("splits short instruction: text at a colon followed by space", () => {
     const r = parseRewriteInvocation("make this formal: Deploy notes");
     expect(r).toEqual({ instruction: "make this formal", text: "Deploy notes" });
   });
 
-  it("treats a long colon-containing text as verbatim replacement", () => {
-    const long =
-      "This is a full paragraph of replacement text that happens to contain: a colon deep inside it so it must not be treated as an instruction";
-    expect(parseRewriteInvocation(long)).toEqual({ verbatim: long });
+  it("a time inside bare replacement text is NOT an instruction split", () => {
+    const bare = "Deploy at 10:30 tomorrow";
+    expect(parseRewriteInvocation(bare)).toEqual({ verbatim: bare });
+  });
+
+  it("long prose with a colon is verbatim, not an instruction", () => {
+    const bare =
+      "Deploy the thing now everyone please also note carefully: 40 units at 10:30";
+    expect(parseRewriteInvocation(bare)).toEqual({ verbatim: bare });
   });
 
   it("bare tail is the verbatim replacement", () => {
@@ -45,6 +50,26 @@ describe("tryRunSlashCommand #rewrite", () => {
       toast: expect.any(String),
     });
     expect(rewrite).not.toHaveBeenCalled();
+    vi.doUnmock("./inputRewrite");
+  });
+
+  it("model failure RESTORES the typed command instead of clearing it", async () => {
+    vi.doMock("./inputRewrite", () => ({
+      runInputRewrite: async () => ({ ok: false, error: "no key" }),
+      parseRewriteInvocation: () => ({
+        instruction: "formal",
+        text: "deploy notes",
+      }),
+    }));
+    const outcome = await tryRunSlashCommand(
+      "#rewrite formal | deploy notes",
+    );
+    expect(outcome.kind).toBe("handled");
+    if (outcome.kind === "handled") {
+      // Field must be restored to what the user typed, not wiped.
+      expect(outcome.inputText).toBe("#rewrite formal | deploy notes");
+      expect(outcome.toast).toContain("Rewrite failed");
+    }
     vi.doUnmock("./inputRewrite");
   });
 });

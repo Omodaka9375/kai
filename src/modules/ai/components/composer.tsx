@@ -655,7 +655,9 @@ export function AiComposerProvider({ children }: ProviderProps) {
       const outcome = await tryRunSlashCommand(commandSource);
       if (outcome.kind === "handled") {
         // #rewrite returns the new input text: apply instead of clearing.
-        setSessionValue(outcome.inputText ?? "");
+        // setValue respects the active mode (group vs session draft), so a
+        // failed rewrite restores the command into the right draft too.
+        setValue(outcome.inputText ?? "");
         setFiles([]);
         setPickedSnippets([]);
         setPickedCommands([]);

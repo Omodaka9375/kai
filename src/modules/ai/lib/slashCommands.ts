@@ -178,6 +178,14 @@ export async function tryRunSlashCommand(
       const { runInputRewrite, parseRewriteInvocation } = await import(
         "./inputRewrite"
       );
+      // On any FAILURE the composer must restore what the user typed,
+      // not clear it (handled-without-inputText wipes the field on both
+      // surfaces). `trimmed` is the original full input.
+      const fail = (reason: string): SlashOutcome => ({
+        kind: "handled",
+        inputText: trimmed,
+        toast: `Rewrite failed: ${reason}`,
+      });
       let effectiveTail = tail;
       // #rewrite #handle ... -> expand the FIRST #handle into its body.
       const handleMatch = tail.match(/^\s*#([a-z0-9][a-z0-9-]*)\b/i);
@@ -190,25 +198,15 @@ export async function tryRunSlashCommand(
         if (skill) {
           // Strip the "#handle" token; the rest is "<separator> <text>".
           effectiveTail = tail.slice(handleMatch[0].length).trim();
-          const rest = parseRewriteInvocation(effectiveTail);
-          if ("verbatim" in rest) {
-            // "#rewrite #handle <text>" — skill body is the instruction,
-            // the remainder (after an optional : or |) is the text.
-            const split = effectiveTail.split(/\s*[|:]\s*/);
-            const text = split.length > 1 ? split.slice(1).join(" ") : effectiveTail;
-            const result = await runInputRewrite(skill.content, text);
-            if (!result.ok) {
-              return { kind: "handled", toast: `Rewrite failed: ${result.error}` };
-            }
-            return {
-              kind: "handled",
-              inputText: result.text,
-              toast: "Input field updated — not submitted",
-            };
+          // Strip only a LEADING separator so a time ("10:30") or a pipe
+          // inside the text survives verbatim.
+          const text = effectiveTail.replace(/^\s*[|:]\s*/, "");
+          if (!text) {
+            return { kind: "handled", toast: "Nothing to rewrite" };
           }
-          const result = await runInputRewrite(skill.content, rest.text);
+          const result = await runInputRewrite(skill.content, text);
           if (!result.ok) {
-            return { kind: "handled", toast: `Rewrite failed: ${result.error}` };
+            return fail(result.error);
           }
           return {
             kind: "handled",
@@ -231,7 +229,7 @@ export async function tryRunSlashCommand(
       }
       const result = await runInputRewrite(parsed.instruction, parsed.text);
       if (!result.ok) {
-        return { kind: "handled", toast: `Rewrite failed: ${result.error}` };
+        return fail(result.error);
       }
       return {
         kind: "handled",
