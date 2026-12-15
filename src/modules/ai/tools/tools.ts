@@ -17,6 +17,7 @@ import { buildWatchTools } from "./watch";
 import { buildScreenTools } from "./screen";
 import { buildMcpTools } from "./mcpTools";
 import { buildRadioTools } from "./radio";
+import { buildComposerTools } from "./composerTool";
 import { buildSettingsTools } from "./settings";
 import { buildVoiceTools } from "./voice";
 import { buildGroupTools, buildCreateGroupTool } from "./group";
@@ -90,6 +91,7 @@ export function buildCoreTools(ctx: import("./context").ToolContext) {
     ...buildSkillTools(ctx),
     ...buildVaultTools(ctx),
     ...buildReflexTools(ctx),
+    ...buildComposerTools(ctx),
   } as const;
 }
 

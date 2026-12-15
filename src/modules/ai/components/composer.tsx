@@ -10,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 
 /** Loose part type for steering-message payloads (text + image file parts). */
 type LoosePart = UIMessagePart<Record<string, never>, Record<string, never>>;
@@ -303,6 +304,27 @@ export function AiComposerProvider({ children }: ProviderProps) {
       if (text) setValue((v) => (v ? `${text}${v}` : text));
     }
   }, [focusSignal, pendingPrefill, consumePrefill, setValue]);
+
+  // Agent-driven in-place rewrite (composer_set_text Rust command): replace
+  // the draft text WITHOUT submitting — sending stays user-only. Appends do
+  // not exist deliberately: full replacement is the auditable contract.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<string>("composer-set-text", (event) => {
+      const next = typeof event.payload === "string" ? event.payload : "";
+      // setValue respects the active mode (group draft vs session draft).
+      setValue(next);
+      queueMicrotask(() => textareaRef.current?.focus());
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [setValue]);
 
   // Listen for explorer's "Attach to Agent" event.
   useEffect(() => {

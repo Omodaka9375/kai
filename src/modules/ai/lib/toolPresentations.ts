@@ -823,6 +823,16 @@ const REGISTRY: Record<string, ToolPresentation> = {
     fence: true,
     remoteSurface: false,
   },
+  composer_set_text: {
+    label: "Rewrote input",
+    summary: (a) => {
+      const t = str(a, "text") ?? "";
+      return t.length > 60 ? `${t.slice(0, 57)}…` : t;
+    },
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
 };
 
 /** Every registered tool name, exported for inventory/coverage gates. */
