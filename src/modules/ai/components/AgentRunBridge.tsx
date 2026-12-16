@@ -34,6 +34,7 @@ import { offerToDigest, retractDigestSettled } from "../lib/desktopDigest";
 import {
   predictAutoApproval,
   isAlwaysAllowedAuthorityTool,
+  isPowerControlCall,
   STANDING_AUTHORITY_TOOLS,
 } from "../lib/autoApprovePrediction";
 import { effectiveAuthorityGrants } from "../lib/standingAuthorityGrants";
@@ -1006,6 +1007,14 @@ function Bridge({
         // This is the enforcement half of the fix; the prompt rules only make
         // the model less eager, they can't guarantee consent.
         if (PRIVACY_APPROVAL_TOOLS.has(toolName)) continue;
+        // CONTROL-PLANE POWER ACTIONS (2026-12-16 review MUST): kai_control
+        // calls that answer another session's approval card or drive a run
+        // in another session NEVER auto-approve. Without this carve-out, an
+        // Allow-all agent approves a DIFFERENT session's carved-out card
+        // (elevated bash / screen capture / save_memory) with zero clicks -
+        // the cross-session bypass. Outranks Always-Allow grants (those
+        // cover standing-authority TOOLS, not the power-action shape).
+        if (isPowerControlCall(toolName, input)) continue;
         // ALWAYS-ALLOW GRANT (2026-11-16 fix): an explicit per-tool grant
         // (Settings revocable) responds in BOTH modes — this is the tool the
         // user clicked "Always Allow" on, so waiting again is a rubber

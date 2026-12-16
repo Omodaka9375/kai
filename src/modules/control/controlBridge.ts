@@ -525,6 +525,10 @@ const handlers: Record<string, Handler> = {
       : undefined;
     if (!groupId) throw new Error("groupId is required");
     if (!text.trim()) throw new Error("text is required");
+    // Same cap as chat.send (review NIT): group texts fan out to every
+    // member's run AND the transcript - a runaway caller must not balloon
+    // either.
+    if (text.length > 200_000) throw new Error("text too long (max 200k chars)");
     const { sendGroupMessage, getGroup } = await import(
       "@/modules/ai/store/groupChatStore"
     );
@@ -559,8 +563,13 @@ function summarizeInput(input: unknown): string {
 }
 
 /** App-level seam: project open/close/switch + tab close/activate live in
- *  AppShell's component state (not a store), so AppShell registers closures
- *  here on mount. Absent seam = those actions refuse cleanly. */
+ *  component state (not a store), so the owners register closures here.
+ *  MERGE semantics (2026-12-16 review MUST): AppShell registers the project
+ *  family ONCE ([] deps) and every ProjectWorkspace registers the tab
+ *  family on its own lifecycle - a wholesale overwrite would kill one
+ *  family whenever the other re-registers (React runs child effects first,
+ *  so the tab seam would clobber the project seam at boot and vice versa
+ *  on every tab change). */
 type AppSeam = {
   openProject?: (root: string) => Promise<string | null>;
   closeProject?: (projectId: string) => boolean;
@@ -571,7 +580,7 @@ type AppSeam = {
 };
 let appSeamRef: AppSeam | null = null;
 export function registerAppSeam(seam: AppSeam): void {
-  appSeamRef = seam;
+  appSeamRef = { ...(appSeamRef ?? {}), ...seam };
   // The tab reader rides the same seam (single registration point).
   if (seam.listTabs) tabReaderRef = seam.listTabs;
 }
@@ -687,7 +696,15 @@ function installEventFanout(): void {
       const groupCounts = new Map<string, number>();
       subscribeGroupChats(() => {
         try {
-          for (const g of getGroups()) {
+          const live = getGroups();
+          // PRUNE (2026-12-16 review NIT): ended groups are GC'd from the
+          // store; leaving their counters here leaked one entry per group
+          // ever seen, per process.
+          const liveIds = new Set(live.map((g) => g.id));
+          for (const id of groupCounts.keys()) {
+            if (!liveIds.has(id)) groupCounts.delete(id);
+          }
+          for (const g of live) {
             const before = groupCounts.get(g.id) ?? -1;
             if (g.messages.length > before) {
               groupCounts.set(g.id, g.messages.length);

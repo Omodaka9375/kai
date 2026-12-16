@@ -274,12 +274,16 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   }, [tabs, activeId]);
   const activeLeafId = activeTerminalTab?.activeLeafId ?? null;
 
-  // CONTROL PLANE tab seam (2026-12-16 P1): this workspace's tab operations
-  // ride a module-level seam so the control bridge can close/activate/list
-  // tabs without owning React state. Registered per mounted project; the
-  // LAST registration wins (only the active project's seam is consulted -
-  // the bridge's tab actions are explicitly ACTIVE-PROJECT scoped).
+  // CONTROL PLANE tab seam (2026-12-16 P1, hardened by review): only the
+  // ACTIVE project registers the tab family. All projects stay mounted
+  // (invisible), so an un-gated registration let a background project's
+  // tab change STEAL the seam and close/activate ANOTHER project's tabs.
+  // registerAppSeam MERGES (never overwrites), so when this workspace
+  // deactivates, a later active workspace's registration replaces the tab
+  // closures; the project closures from AppShell survive the merge.
+  const isActive = useWorkspaceActive();
   useEffect(() => {
+    if (!isActive) return; // background workspace must not own the tab seam
     const runtimeId = runtime?.id ?? null;
     registerAppSeam({
       listTabs: () => ({
@@ -304,8 +308,10 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
       },
     });
     // Intentionally re-registered on every relevant change: the seam reads
-    // the closure's latest state.
-  }, [runtime?.id, tabs, activeId, closeTab, setActiveId]);
+    // the closure's latest state. Deactivation intentionally leaves the
+    // (now stale) tab closures in place until another workspace activates
+    // - the alternative (clearing the seam) would break mid-switch calls.
+  }, [isActive, runtime?.id, tabs, activeId, closeTab, setActiveId]);
 
   const searchAddons = useRef<Map<number, SearchAddon>>(new Map());
   const [activeSearchAddon, setActiveSearchAddon] =

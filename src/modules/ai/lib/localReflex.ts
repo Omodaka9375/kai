@@ -856,10 +856,14 @@ export function callGroundedInPrompt(prompt: string, call: CanonicalCall): boole
     // it can differ from the prompt's literal text ("grovebox" -> the
     // gruvbox id; "kai" -> default). Grounded when any single word of the
     // prompt independently resolves to the SAME id via resolveThemeAlias.
+    // COMPARE NORMALIZED (2026-12-16 review SHOULD): resolveThemeAlias
+    // returns raw ids with hyphens ("tokyo-night"), while v is the
+    // normalized value ("tokyonight") - the raw comparison was dead code
+    // for the 3 hyphenated themes.
     if (call.name === "settings_update" && key === "uiThemeId") {
       const wordResolved = raw
         .split(/\s+/)
-        .some((w) => resolveThemeAlias(w) === v);
+        .some((w) => normalizeForGrounding(resolveThemeAlias(w) ?? "") === v);
       if (wordResolved) continue;
     }
     return false;

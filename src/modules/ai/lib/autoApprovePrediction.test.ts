@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   predictAutoApproval,
   isAlwaysAllowedAuthorityTool,
+  isPowerControlCall,
   STANDING_AUTHORITY_TOOLS,
   type AutoApprovalPrediction,
 } from "./autoApprovePrediction";
@@ -132,6 +133,44 @@ describe("predictAutoApproval (the mirror)", () => {
     expect(
       predictAutoApproval(base({ toolName: "edit", input: { path: "a.ts" } })),
     ).toBe(true);
+  });
+
+  // CONTROL-PLANE POWER ACTIONS (2026-12-16 review MUST): a kai_control
+  // call that answers another session's card or drives a run in another
+  // session NEVER auto-approves - without this, an Allow-all agent approves
+  // a DIFFERENT session's carved-out card (elevated bash, screen capture,
+  // save_memory) with zero clicks (the cross-session bypass).
+  it("kai_control power actions (approval.respond / chat.send) are never auto-approved", () => {
+    expect(
+      predictAutoApproval(
+        base({ toolName: "kai_control", input: { action: "approval.respond", args: { approvalId: "x", approved: true } } }),
+      ),
+    ).toBe(false);
+    expect(
+      predictAutoApproval(
+        base({ toolName: "kai_control", input: { action: "chat.send", args: { sessionId: "s", text: "hi" } } }),
+      ),
+    ).toBe(false);
+  });
+
+  it("kai_control READ actions stay auto-approvable (Allow still works)", () => {
+    expect(
+      predictAutoApproval(base({ toolName: "kai_control", input: { action: "project.list" } })),
+    ).toBe(true);
+    expect(
+      predictAutoApproval(base({ toolName: "kai_control", input: { action: "session.list" } })),
+    ).toBe(true);
+  });
+
+  it("isPowerControlCall: shape-scoped to kai_control with a power action only", () => {
+    expect(isPowerControlCall("kai_control", { action: "approval.respond" })).toBe(true);
+    expect(isPowerControlCall("kai_control", { action: "chat.send" })).toBe(true);
+    expect(isPowerControlCall("kai_control", { action: "project.list" })).toBe(false);
+    expect(isPowerControlCall("kai_control", {})).toBe(false);
+    expect(isPowerControlCall("kai_control", undefined)).toBe(false);
+    // A DIFFERENT tool named the same action is not a power call (the gate
+    // is shape-based on the full pair, not the action string alone).
+    expect(isPowerControlCall("bash_run", { action: "approval.respond" })).toBe(false);
   });
 
   it("every listed tool actually has an approval card (no dead guards)", () => {

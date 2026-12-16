@@ -67,6 +67,33 @@ export const STANDING_AUTHORITY_TOOLS: ReadonlySet<string> = new Set([
   "save_memory",
 ]);
 
+/**
+ * CONTROL-PLANE POWER ACTIONS (2026-12-16 review MUST): the kai_control
+ * envelope can answer OTHER sessions' approval cards (approval.respond) and
+ * start runs in ANY session (chat.send). Under Allow-all, a kai_control
+ * card is auto-approved like any other — which would let an agent approve
+ * another session's NEVER-auto-approved carve-out card (elevated bash,
+ * screen capture, save_memory...) with zero clicks. Shape-based carve-out,
+ * shared by the bridge gate and this mirror: a kai_control call whose
+ * action is a power action ALWAYS stops for a click.
+ */
+const CONTROL_POWER_ACTIONS: ReadonlySet<string> = new Set([
+  "chat.send",
+  "approval.respond",
+]);
+
+/** True when this tool call is a kai_control invocation whose action is an
+ *  agent-power action (cross-session run drive / card answer). Pure. */
+export function isPowerControlCall(
+  toolName: string,
+  input: Record<string, unknown> | undefined,
+): boolean {
+  if (toolName !== "kai_control") return false;
+  const action =
+    typeof input?.action === "string" ? input.action : undefined;
+  return action !== undefined && CONTROL_POWER_ACTIONS.has(action);
+}
+
 /** Detect a `git commit` invocation (not commit-tree) inside a bash_run
  *  command. Mirrors the bridge's isGitCommitCommand. */
 function isGitCommitCommand(command: string | undefined): boolean {
@@ -105,6 +132,14 @@ export function predictAutoApproval(
   if (args.input?.elevated === true) {
     return false;
   }
+  // CONTROL-PLANE POWER ACTIONS (2026-12-16 review MUST): a kai_control
+  // call that answers another session's approval card or drives a run in
+  // another session never auto-approves. Without this, an Allow-all agent
+  // approves a DIFFERENT session's carved-out card (elevated bash, screen
+  // capture, save_memory) with zero clicks — the cross-session bypass.
+  // Outranks Always-Allow grants: those cover standing-authority TOOLS,
+  // not the power-action shape.
+  if (isPowerControlCall(args.toolName, args.input)) return false;
   // Screen capture's approval card IS the privacy boundary.
   if (PRIVACY_APPROVAL_TOOLS.has(args.toolName)) return false;
   // Standing-authority changes (app behavior, MCP registration, skills,

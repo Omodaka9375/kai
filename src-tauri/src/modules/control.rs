@@ -200,13 +200,22 @@ async fn control_call_inner(
         "".into(),
     );
 
-    let result = rx.await;
+    // THE TIMEOUT IS ENFORCED HERE (2026-12-16 review MUST): sweep_expired
+    // alone only runs on the NEXT call - a wedged webview would otherwise
+    // leave this await pending FOREVER (nothing answers, nothing sweeps).
+    // tokio::time::timeout bounds the wait to the deadline; the post-await
+    // sweep then reaps the entry.
+    let result = tokio::time::timeout(
+        std::time::Duration::from_millis(PENDING_TIMEOUT_MS),
+        rx,
+    )
+    .await;
     // Self-healing sweep: this call's own wait expired it or it is answered;
     // either way clear the dead wood so the map stays bounded.
     sweep_expired(now_ms());
 
     match result {
-        Ok(resp) => {
+        Ok(Ok(resp)) => {
             if resp.ok {
                 Ok(resp.data)
             } else if resp.error.is_empty() {
@@ -215,9 +224,12 @@ async fn control_call_inner(
                 Err(resp.error)
             }
         }
-        // Sender dropped without answering - the webview answered twice or
-        // was torn down mid-flight. Either is a transport fault.
-        Err(_) => Err("control call dropped (webview answered twice or closed)".into()),
+        // Sender dropped without answering (webview torn down mid-flight)
+        // OR the 30s timeout elapsed (wedged webview). Both are the same
+        // contract: the call fails, never hangs.
+        Ok(Err(_)) | Err(_) => {
+            Err("control call failed: webview did not answer in time".into())
+        }
     }
 }
 
@@ -390,19 +402,20 @@ fn control_token(app: &tauri::AppHandle) -> Option<String> {
             return Some(t);
         }
     }
-    // Generate: 48 hex chars from SHA-256 over process-unique entropy
-    // (pid + wall clock + instance counter). Not a CSPRNG, but the token
-    // never leaves the machine's own user profile and the socket is
-    // loopback-only - the threat is another local user, and they cannot
-    // read this profile's files.
-    use sha2::{Digest, Sha256};
-    static GEN: AtomicU64 = AtomicU64::new(0);
-    let mut hasher = Sha256::new();
-    hasher.update(std::process::id().to_le_bytes());
-    hasher.update(now_ms().to_le_bytes());
-    hasher.update(GEN.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    let digest = hasher.finalize();
-    let token: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    // Generate: 32 bytes from the OS CSPRNG (2026-12-16 review SHOULD: the
+    // pid+clock SHA approach had ~2^35 guessable entropy - a local process
+    // that observed the first run could brute-force offline). rand's
+    // thread_rng is the OS CSPRNG on every platform KAI ships.
+    let bytes: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    // 0600 on unix (2026-12-16 review SHOULD): profile ACLs protect on
+    // Win/macOS, but a permissive umask on Linux must not expose the token
+    // to other local users - the token IS the permission boundary.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
     std::fs::write(&path, &token).ok()?;
     Some(token)
 }
@@ -432,54 +445,85 @@ pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
         // Already running: report the recorded port.
         return read_socket_port(&app).ok_or_else(|| "socket running but port unknown".into());
     }
-    let token = control_token(&app).ok_or_else(|| "control token unavailable - socket disabled".to_string())?;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("bind failed: {e}"))?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("kai-control-port"), port.to_string())
-        .map_err(|e| format!("write port file: {e}"))?;
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { continue };
-            let app = app.clone();
-            let token = token.clone();
-            // One thread per connection: control clients are sparse.
-            std::thread::spawn(move || {
-                let peer = stream
-                    .peer_addr()
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|_| "unknown".into());
-                let reader = BufReader::new(match stream.try_clone() {
-                    Ok(s) => s,
-                    Err(_) => return,
-                });
-                for line in reader.lines() {
-                    let Ok(line) = line else { break };
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    // The connection thread is a plain std thread; the
-                    // submission is async (oneshot await). Bridge into the
-                    // tokio runtime that Tauri manages.
-                    let app2 = app.clone();
-                    let token2 = token.clone();
-                    let line2 = line.clone();
-                    let peer2 = peer.clone();
-                    let response = tauri::async_runtime::block_on(async move {
-                        handle_socket_line(&app2, &token2, &line2, &peer2).await
-                    });
-                    let out = serde_json::to_string(&response).unwrap_or_else(|_| {
-                        "{\"ok\":false,\"error\":\"encode failed\"}".into()
-                    });
-                    if writeln!(stream, "{out}").is_err() {
-                        break;
-                    }
+    // ROLLBACK ON FAILURE (2026-12-16 review SHOULD): the latch must not
+    // stick when token/bind fails - a stuck latch made every retry report
+    // the stale port of a previous run while nothing listened.
+    let start = || -> Result<u16, String> {
+        let token = control_token(&app)
+            .ok_or_else(|| "control token unavailable - socket disabled".to_string())?;
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("bind failed: {e}"))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("kai-control-port"), port.to_string())
+            .map_err(|e| format!("write port file: {e}"))?;
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let app = app.clone();
+                let token = token.clone();
+                // Bounded concurrency (2026-12-16 review SHOULD): an
+                // unauthenticated local process could otherwise park
+                // unbounded threads. 16 concurrent control clients is far
+                // beyond any real use.
+                static ACTIVE: AtomicU64 = AtomicU64::new(0);
+                if ACTIVE.fetch_add(1, Ordering::SeqCst) >= 16 {
+                    ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                    continue;
                 }
-            });
+                // One thread per connection: control clients are sparse.
+                std::thread::spawn(move || {
+                    let peer = stream
+                        .peer_addr()
+                        .map(|a| a.to_string())
+                        .unwrap_or_else(|_| "unknown".into());
+                    let reader = BufReader::new(match stream.try_clone() {
+                        Ok(s) => s,
+                        Err(_) => return,
+                    });
+                    for line in reader.lines() {
+                        let Ok(line) = line else { break };
+                        // PRE-AUTH LINE CAP (2026-12-16 review SHOULD):
+                        // BufReader grows unbounded on a newline-free
+                        // flood; refuse anything over 1 MiB before parse.
+                        if line.len() > 1_000_000 {
+                            let _ = writeln!(stream, "{{\"ok\":false,\"error\":\"line too long\"}}");
+                            break;
+                        }
+                        if line.trim().is_empty() {
+                            continue;
+                        }
+                        // The connection thread is a plain std thread; the
+                        // submission is async (oneshot await). Bridge into
+                        // the tokio runtime that Tauri manages.
+                        let app2 = app.clone();
+                        let token2 = token.clone();
+                        let line2 = line.clone();
+                        let peer2 = peer.clone();
+                        let response = tauri::async_runtime::block_on(async move {
+                            handle_socket_line(&app2, &token2, &line2, &peer2).await
+                        });
+                        let out = serde_json::to_string(&response).unwrap_or_else(|_| {
+                            "{\"ok\":false,\"error\":\"encode failed\"}".into()
+                        });
+                        if writeln!(stream, "{out}").is_err() {
+                            break;
+                        }
+                    }
+                    ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        Ok(port)
+    };
+    match start() {
+        Ok(port) => Ok(port),
+        Err(e) => {
+            SOCKET_RUNNING.store(false, Ordering::SeqCst);
+            Err(e)
         }
-    });
-    Ok(port)
+    }
 }
 
 fn read_socket_port(app: &tauri::AppHandle) -> Option<u16> {

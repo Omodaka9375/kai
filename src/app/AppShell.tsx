@@ -285,11 +285,12 @@ export default function App() {
     // then triggers its own project-scoped terminal/session cleanup.
     void removeProjectFromGroups(id);
     setProjects((current) => current.filter((p) => p.id !== id));
-    setActiveId((current) => {
-      if (current !== id) return current;
-      const remaining = projects.filter((p) => p.id !== id);
-      return remaining[0]?.id ?? null;
-    });
+    // PURE UPDATER (2026-12-16 review SHOULD): the fallback is computed
+    // OUTSIDE the updater from one snapshot (reading the closure/ref inside
+    // was impure and the two close paths disagreed - first vs last remaining).
+    const remaining = projects.filter((p) => p.id !== id);
+    const fallback = remaining[0]?.id ?? null;
+    setActiveId((current) => (current === id ? fallback : current));
   }, [closeConfirm, projects]);
 
   const items = useMemo(() => projects.map((project) => {
@@ -392,11 +393,11 @@ export default function App() {
         if (!project) return false;
         void removeProjectFromGroups(projectId);
         setProjects((current) => current.filter((p) => p.id !== projectId));
-        setActiveId((current) => {
-          if (current !== projectId) return current;
-          const rest = projectsRef.current.filter((p) => p.id !== projectId);
-          return rest.length ? rest[rest.length - 1]!.id : null;
-        });
+        // PURE UPDATER + SAME fallback rule as performClose (first
+        // remaining) - the two close paths used to disagree (last vs first).
+        const rest = projectsRef.current.filter((p) => p.id !== projectId);
+        const fallback = rest[0]?.id ?? null;
+        setActiveId((current) => (current === projectId ? fallback : current));
         return true;
       },
       switchProject: (projectId: string) => {
