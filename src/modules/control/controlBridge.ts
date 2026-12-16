@@ -22,6 +22,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
+  CONTROL_ACTIONS,
+  CONTROL_AGENT_POWER_ACTIONS,
+  CONTROL_MUTATING_ACTIONS,
   type ControlRequestPayload,
   type ControlResponsePayload,
 } from "./catalog";
@@ -93,6 +96,15 @@ async function useSettingsSetters(): Promise<{
 /** The registry: action -> handler. Pinned by control.test.ts against
  *  CONTROL_ACTIONS so the two lists cannot drift apart. */
 const handlers: Record<string, Handler> = {
+  // ── META ─────────────────────────────────────────────────────────────────
+  // The live action catalog. control_capabilities (Rust) proxies this; it
+  // MUST exist or the command is dead (2026-12-16 review MUST).
+  catalog: () => ({
+    actions: CONTROL_ACTIONS,
+    mutating: CONTROL_MUTATING_ACTIONS,
+    agentPower: CONTROL_AGENT_POWER_ACTIONS,
+  }),
+
   // ── READ (P0) ──────────────────────────────────────────────────────
   "project.list": async () => {
     const { getAllProjectRuntimes, getActiveProjectRuntime } = await import(

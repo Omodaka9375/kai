@@ -408,15 +408,16 @@ fn control_token(app: &tauri::AppHandle) -> Option<String> {
     // thread_rng is the OS CSPRNG on every platform KAI ships.
     let bytes: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    // 0600 on unix (2026-12-16 review SHOULD): profile ACLs protect on
-    // Win/macOS, but a permissive umask on Linux must not expose the token
-    // to other local users - the token IS the permission boundary.
+    // ORDER (2026-12-16 review MUST): write FIRST, then chmod. The old
+    // order ran set_permissions on the not-yet-created file - a silent
+    // no-op - and fs::write created it at default umask (0644), exposing
+    // the token to every local user. The token IS the permission boundary.
+    std::fs::write(&path, &token).ok()?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
-    std::fs::write(&path, &token).ok()?;
     Some(token)
 }
 
@@ -474,19 +475,53 @@ pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
                 }
                 // One thread per connection: control clients are sparse.
                 std::thread::spawn(move || {
+                    // SLOT GUARD: every exit path (early return below OR
+                    // normal loop end) must release the ACTIVE slot. A Drop
+                    // guard guarantees it on all branches (a plain trailing
+                    // fetch_sub leaks a slot on every early return:
+                    // try_clone failure, line-too-long, broken pipe).
+                    struct SlotGuard;
+                    impl Drop for SlotGuard {
+                        fn drop(&mut self) {
+                            ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
+                    let _slot = SlotGuard;
                     let peer = stream
                         .peer_addr()
                         .map(|a| a.to_string())
                         .unwrap_or_else(|_| "unknown".into());
-                    let reader = BufReader::new(match stream.try_clone() {
+                    let read_stream = match stream.try_clone() {
                         Ok(s) => s,
                         Err(_) => return,
-                    });
-                    for line in reader.lines() {
-                        let Ok(line) = line else { break };
-                        // PRE-AUTH LINE CAP (2026-12-16 review SHOULD):
-                        // BufReader grows unbounded on a newline-free
-                        // flood; refuse anything over 1 MiB before parse.
+                    };
+                    // TRUE PRE-AUTH LINE CAP: a manual byte-budgeted line
+                    // loop. `BufReader::lines()` buffers a newline-free
+                    // flood unbounded; read_line with a remaining-byte
+                    // counter caps total input at 1 MiB.
+                    let mut reader = BufReader::new(read_stream);
+                    let mut remaining: i64 = 1024 * 1024;
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        let n = match reader.read_line(&mut line) {
+                            Ok(n) => n,
+                            Err(_) => break,
+                        };
+                        if n == 0 {
+                            break; // EOF
+                        }
+                        if (n as i64) > remaining {
+                            let _ = writeln!(
+                                stream,
+                                "{{\"ok\":false,\"error\":\"line too long\"}}"
+                            );
+                            break;
+                        }
+                        remaining -= n as i64;
+                        if line.trim().is_empty() {
+                            continue;
+                        }
                         if line.len() > 1_000_000 {
                             let _ = writeln!(stream, "{{\"ok\":false,\"error\":\"line too long\"}}");
                             break;
@@ -511,7 +546,7 @@ pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
                             break;
                         }
                     }
-                    ACTIVE.fetch_sub(1, Ordering::SeqCst);
+                    // _slot releases the ACTIVE slot on scope exit.
                 });
             }
         });

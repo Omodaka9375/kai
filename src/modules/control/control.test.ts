@@ -95,6 +95,21 @@ describe("control plane catalog ↔ registry pin", () => {
     }
   });
 
+  it("the Rust control_capabilities proxies the 'catalog' action (wired loop)", () => {
+    const rust = readFileSync(
+      join(repoRoot, "src-tauri", "src", "modules", "control.rs"),
+      "utf8",
+    );
+    // control_capabilities submits the action named "catalog" - the bridge
+    // MUST own that handler or the command is dead. Drift here is silent.
+    expect(rust).toContain('"catalog"');
+    const handlers = __controlHandlersForTest();
+    expect(handlers["catalog"]).toBeDefined();
+    const out = (handlers["catalog"] as (args: unknown) => unknown)({});
+    const result = out as { actions: readonly string[] };
+    expect(result.actions).toEqual(CONTROL_ACTIONS);
+  });
+
   it("P3 event fanout is wired in the bridge install path", () => {
     const src = readFileSync(
       join(repoRoot, "src", "modules", "control", "controlBridge.ts"),

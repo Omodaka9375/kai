@@ -130,6 +130,7 @@ export const CONTROL_ACTIONS: readonly string[] = [
   "group.list",
   "group.send",
   "group.end",
+  "catalog",
 ] as const;
 
 /** Actions that mutate app state or drive agent runs. The agent tool gates
