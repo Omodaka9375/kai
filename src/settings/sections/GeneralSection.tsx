@@ -25,6 +25,7 @@ import {
   setRestoreWindowState,
       setShowHidden,
   setRadioEnabled,
+  setNotificationsMuted,
   setShowModelThinking,
   setChatFontSize,
   CHAT_FONT_SIZES,
@@ -72,6 +73,7 @@ export function GeneralSection() {
   const vimMode = usePreferencesStore((s) => s.vimMode);
   const editorWordWrap = usePreferencesStore((s) => s.editorWordWrap);
   const showHidden = usePreferencesStore((s) => s.showHidden);
+  const notificationsMuted = usePreferencesStore((s) => s.notificationsMuted);
   const showModelThinking = usePreferencesStore((s) => s.showModelThinking);
   const chatFontSize = usePreferencesStore((s) => s.chatFontSize);
   const radioEnabled = usePreferencesStore((s) => s.radioEnabled);
@@ -237,6 +239,19 @@ export function GeneralSection() {
           <Switch
             checked={showHidden}
             onCheckedChange={(v) => void setShowHidden(v)}
+          />
+        </SettingRow>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label>Notifications</Label>
+        <SettingRow
+          title="Mute desktop notifications"
+          description="KAI only toasts while its window is hidden or minimized. Turn this on to silence those toasts entirely - the activity rail dot and chat panel still update."
+        >
+          <Switch
+            checked={notificationsMuted}
+            onCheckedChange={(v) => void setNotificationsMuted(v)}
           />
         </SettingRow>
       </div>

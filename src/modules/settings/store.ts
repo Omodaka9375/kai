@@ -124,6 +124,10 @@ export type Preferences = {
    *  Off = reasoning is hidden entirely from the UI. The toggle lives in
    *  Settings -> General -> Chat. */
   showModelThinking: boolean;
+  /** Mute desktop (toast) notifications entirely - General -> Notifications.
+   *  false (default) = current behavior (toasts only while KAI is hidden);
+   *  true = never toast, even when hidden/minimized. */
+  notificationsMuted: boolean;
   /** Persisted SomaFM station id (empty = none picked yet). */
   radioStationId: string;
   /** Custom group-chat name pool, one name per line. Empty = built-in pool. */
@@ -230,6 +234,7 @@ const KEY_UPDATER_LAST_CHECK = "updaterLastCheck";
 const KEY_CHAT_FONT_SIZE = "chatFontSize";
 const KEY_RADIO_ENABLED = "radioEnabled";
 const KEY_SHOW_MODEL_THINKING = "showModelThinking";
+const KEY_NOTIFICATIONS_MUTED = "notificationsMuted";
 const KEY_RADIO_STATION = "radioStationId";
 const KEY_GROUP_NAME_POOL = "groupNamePool";
 /** User-accepted spell-check words (AI input "Add to dictionary"). */
@@ -337,6 +342,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   chatFontSize: CHAT_FONT_SIZE_DEFAULT,
   radioEnabled: false,
   showModelThinking: true,
+  notificationsMuted: false,
   radioStationId: "",
   groupNamePool: "",
   voiceSttMode: "api",
@@ -488,6 +494,9 @@ export async function loadPreferences(): Promise<Preferences> {
     ),
     radioEnabled:
       get<boolean>(KEY_RADIO_ENABLED) ?? DEFAULT_PREFERENCES.radioEnabled,
+    notificationsMuted:
+      get<boolean>(KEY_NOTIFICATIONS_MUTED) ??
+      DEFAULT_PREFERENCES.notificationsMuted,
     showModelThinking:
       get<boolean>(KEY_SHOW_MODEL_THINKING) ??
       DEFAULT_PREFERENCES.showModelThinking,
@@ -709,6 +718,10 @@ export async function setRadioEnabled(value: boolean): Promise<void> {
 
 export async function setShowModelThinking(value: boolean): Promise<void> {
   await writePref(KEY_SHOW_MODEL_THINKING, value);
+}
+
+export async function setNotificationsMuted(value: boolean): Promise<void> {
+  await writePref(KEY_NOTIFICATIONS_MUTED, value);
 }
 
 export async function setRadioStationId(value: string): Promise<void> {
@@ -1029,6 +1042,7 @@ export async function onPreferencesChange(
     [KEY_CHAT_FONT_SIZE]: "chatFontSize",
     [KEY_RADIO_ENABLED]: "radioEnabled",
     [KEY_SHOW_MODEL_THINKING]: "showModelThinking",
+    [KEY_NOTIFICATIONS_MUTED]: "notificationsMuted",
     [KEY_RADIO_STATION]: "radioStationId",
     [KEY_GROUP_NAME_POOL]: "groupNamePool",
     [KEY_VOICE_STT_MODE]: "voiceSttMode",

@@ -130,4 +130,22 @@ describe("desktopDigest", () => {
     await drainDigest();
     expect(state.toasts).toHaveLength(1);
   });
+
+  it("notificationsMuted preference silences hidden-window toasts entirely", async () => {
+    const { usePreferencesStore } = await import("@/modules/settings/preferences");
+    state.visible = false; // hidden window - would normally toast
+    usePreferencesStore.setState({ notificationsMuted: true });
+    try {
+      offerToDigest({ project: "a", kind: "done", detail: "" });
+      offerToDigest({ project: "b", kind: "approval", detail: "" });
+      await drainDigest();
+      expect(state.toasts).toHaveLength(0);
+    } finally {
+      usePreferencesStore.setState({ notificationsMuted: false });
+    }
+    // un-muted: the same burst toasts again (preference is a live gate)
+    offerToDigest({ project: "a", kind: "done", detail: "" });
+    await drainDigest();
+    expect(state.toasts).toHaveLength(1);
+  });
 });
