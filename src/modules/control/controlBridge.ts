@@ -622,7 +622,118 @@ export async function installControlBridge(): Promise<UnlistenFn | null> {
       });
     });
   });
+  installEventFanout();
+  void startControlSocket().catch(() => {
+    // Socket is optional (a CLI client convenience); its absence must
+    // never break the webview bridge.
+  });
   return unlisten;
+}
+
+// ── P3a: event fanout (store transitions → Rust subscribers) ─────────────
+
+/** Fire-and-forget one event into the Rust fanout. Never throws: a failed
+ *  emit (no subscribers, transport wedge) is invisible here by design. */
+export function controlEventEmit(kind: string, payload: unknown): void {
+  void invoke("control_emit_event", { kind, payload }).catch(() => {});
+}
+
+/** Wire the store transitions the P3 event surface exposes. Idempotent
+ *  (guarded by the same unlisten ref family as install itself). Fires:
+ *  - agent.status: any session's run status change (thinking/streaming/
+ *    idle/error/awaiting-approval) - the "observe without polling" core.
+ *  - approval.pending: a card parks / unparks in any session.
+ *  - group.message: any message appended to any group transcript. */
+let fanoutInstalled = false;
+function installEventFanout(): void {
+  if (fanoutInstalled) return;
+  fanoutInstalled = true;
+  void (async () => {
+    try {
+      const { subscribeSessionAgentMeta, useChatStore } = await import(
+        "@/modules/ai/store/chatStore"
+      );
+      const prev = new Map<string, { status: string; approvals: boolean }>();
+      subscribeSessionAgentMeta(() => {
+        try {
+          const store = useChatStore.getState();
+          for (const s of store.sessions) {
+            const meta = agentMetaOf(s.id);
+            if (!meta) continue;
+            const approvals = meta.status === "awaiting-approval";
+            const before = prev.get(s.id);
+            prev.set(s.id, { status: meta.status, approvals });
+            if (!before || before.status !== meta.status) {
+              controlEventEmit("agent.status", {
+                sessionId: s.id,
+                status: meta.status,
+                step: meta.step ?? null,
+              });
+            }
+            if (before && before.approvals !== approvals) {
+              controlEventEmit("approval.pending", {
+                sessionId: s.id,
+                pending: approvals,
+              });
+            }
+          }
+        } catch {
+          // Fanout must never break the store subscription chain.
+        }
+      });
+      const { subscribeGroupChats, getGroups } = await import(
+        "@/modules/ai/store/groupChatStore"
+      );
+      const groupCounts = new Map<string, number>();
+      subscribeGroupChats(() => {
+        try {
+          for (const g of getGroups()) {
+            const before = groupCounts.get(g.id) ?? -1;
+            if (g.messages.length > before) {
+              groupCounts.set(g.id, g.messages.length);
+              const last = g.messages[g.messages.length - 1];
+              if (last) {
+                controlEventEmit("group.message", {
+                  groupId: g.id,
+                  from: last.from,
+                  text: (last.text ?? "").slice(0, 2000),
+                });
+              }
+            }
+          }
+        } catch {
+          // Same never-break contract.
+        }
+      });
+    } catch {
+      // Store modules unavailable (settings window): fanout stays off.
+    }
+  })();
+}
+
+/** Session meta getter bound late (chatStore import is lazy). */
+let metaGetter: ((id: string) => { status: string; step?: string | null } | null) | null = null;
+function agentMetaOf(sessionId: string): { status: string; step?: string | null } | null {
+  return metaGetter ? metaGetter(sessionId) : null;
+}
+
+// Bind the meta getter inside the fanout async block (chatStore import):
+// done via a wrapper so the sync loop above stays allocation-free.
+void (async () => {
+  try {
+    const { getSessionAgentMeta } = await import("@/modules/ai/store/chatStore");
+    metaGetter = (id) => {
+      const m = getSessionAgentMeta(id);
+      return { status: m.status, step: m.step ?? null };
+    };
+  } catch {
+    // Fanout reads nothing when chatStore is unavailable.
+  }
+})();
+
+// ── P3b: external control socket boot ────────────────────────────────────
+async function startControlSocket(): Promise<void> {
+  await invoke("control_socket_start");
 }
 
 /** Test seam: drop the listener + registry state between tests. The

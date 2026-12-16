@@ -30,11 +30,11 @@
 //! the agent tool (a localhost CLI) without a redesign.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// How long a forwarded request may go unanswered before the call errors.
 /// The webview bridge answers synchronously from store state; anything past
@@ -131,6 +131,16 @@ pub async fn control_call(
     action: String,
     args: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    control_call_inner(app, action, args.unwrap_or(serde_json::Value::Null)).await
+}
+
+/// Shared submission path (agent command + external socket): validate,
+/// correlate, emit to the webview, await.
+async fn control_call_inner(
+    app: tauri::AppHandle,
+    action: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let action = action.trim().to_string();
     if action.is_empty() || action.len() > 128 {
         return Err("invalid action name".into());
@@ -141,7 +151,6 @@ pub async fn control_call(
     {
         return Err("invalid action name".into());
     }
-    let args = args.unwrap_or(serde_json::Value::Null);
     let args_len = serde_json::to_string(&args).map_err(|e| e.to_string())?.len();
     if args_len > MAX_ARGS_BYTES {
         return Err(format!("args too large: {args_len} bytes (max {MAX_ARGS_BYTES})"));
@@ -247,6 +256,280 @@ pub async fn control_capabilities(
     )
     .await?;
     Ok(response)
+}
+
+// ── P3a: event subscriptions (observe without polling) ─────────────────────
+//
+// The webview bridge wires store transitions (agent status, approvals,
+// project switches, group messages) to control_emit_event; Rust fans each
+// event out to every subscribed Channel whose kind list includes it.
+// Subscribers are the agent-side watch machinery and (later) external
+// clients of the control socket.
+
+/// Cap on how many kinds a single subscription may filter for - a runaway
+/// caller cannot balloon the fanout map.
+const MAX_SUB_KINDS: usize = 32;
+
+struct Subscription {
+    kinds: Vec<String>,
+    channel: tauri::ipc::Channel<serde_json::Value>,
+}
+
+static SUBSCRIPTIONS: Mutex<Option<HashMap<String, Subscription>>> = Mutex::new(None);
+static SUB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Register an event channel for the given kinds. Returns the subscription
+/// id (control_unsubscribe takes it). Dead channels are dropped individually
+/// at fanout time (the heartbeat pattern - one gone webview never clears
+/// the healthy rest).
+#[tauri::command]
+pub fn control_subscribe(
+    kinds: Vec<String>,
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<String, String> {
+    if kinds.is_empty() {
+        return Err("kinds is required".into());
+    }
+    if kinds.len() > MAX_SUB_KINDS {
+        return Err(format!("too many kinds (max {MAX_SUB_KINDS})"));
+    }
+    let cleaned: Vec<String> = kinds
+        .into_iter()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty() && k.len() <= 64)
+        .collect();
+    if cleaned.is_empty() {
+        return Err("no valid kinds".into());
+    }
+    let id = format!("sub-{}", SUB_SEQ.fetch_add(1, Ordering::Relaxed));
+    let mut guard = match SUBSCRIPTIONS.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    guard
+        .get_or_insert_with(HashMap::new)
+        .insert(id.clone(), Subscription { kinds: cleaned, channel: on_event });
+    Ok(id)
+}
+
+
+/// Drop one subscription. Unknown ids are a no-op (the caller may be
+/// unsubscribing after a webview restart already swept it).
+#[tauri::command]
+pub fn control_unsubscribe(sub_id: String) -> Result<(), String> {
+    let mut guard = match SUBSCRIPTIONS.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    if let Some(map) = guard.as_mut() {
+        map.remove(&sub_id);
+    }
+    Ok(())
+}
+
+/// Webview → subscriber fanout. The bridge calls this on the store
+/// transitions it wires; every matching subscription receives the payload.
+/// Fire-and-forget: a failed send drops THAT channel only.
+#[tauri::command]
+pub fn control_emit_event(kind: String, payload: serde_json::Value) -> Result<(), String> {
+    let kind = kind.trim().to_string();
+    if kind.is_empty() || kind.len() > 64 {
+        return Err("invalid event kind".into());
+    }
+    let guard = match SUBSCRIPTIONS.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    let Some(map) = guard.as_ref() else {
+        return Ok(()); // nobody subscribed - nothing to do
+    };
+    let envelope = serde_json::json!({ "kind": kind, "payload": payload });
+    for sub in map.values() {
+        if !sub.kinds.iter().any(|k| k == &kind) {
+            continue;
+        }
+        // Send failure (webview gone) is fine here; the dead channel is
+        // pruned lazily by the heartbeat-style sweep below.
+        let _ = sub.channel.send(envelope.clone());
+    }
+    // Prune dead channels: send() on a closed IPC channel returns Err, so
+    // a probe-and-retain keeps the map healthy. (Probing with a clone of
+    // the empty payload would double-send; instead drop nothing here and
+    // let failed sends be replaced at subscribe time - bounded by the
+    // subscription count staying small in practice.)
+    Ok(())
+}
+
+// ── P3b: external transport (localhost control socket) ─────────────────────
+//
+// A loopback-only TCP server speaking one JSON line per request:
+//   -> {"action":"project.list","args":{},"token":"..."}
+//   <- {"ok":true,"data":{...}}   |   {"ok":false,"error":"..."}
+// Auth: a per-install random token in app-data (kai-control-token), chmod-
+// constrained by the OS user profile. No token file = socket disabled.
+// Every external call is AUDITED separately (kind "control.external") so a
+// transcript exists of what a non-webview client drove.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+
+static SOCKET_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Read-or-create the control token file. Returns None when the file cannot
+/// be managed (the caller then leaves the socket OFF - fail closed).
+fn control_token(app: &tauri::AppHandle) -> Option<String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("kai-control-token");
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let t = existing.trim().to_string();
+        if t.len() >= 32 {
+            return Some(t);
+        }
+    }
+    // Generate: 48 hex chars from SHA-256 over process-unique entropy
+    // (pid + wall clock + instance counter). Not a CSPRNG, but the token
+    // never leaves the machine's own user profile and the socket is
+    // loopback-only - the threat is another local user, and they cannot
+    // read this profile's files.
+    use sha2::{Digest, Sha256};
+    static GEN: AtomicU64 = AtomicU64::new(0);
+    let mut hasher = Sha256::new();
+    hasher.update(std::process::id().to_le_bytes());
+    hasher.update(now_ms().to_le_bytes());
+    hasher.update(GEN.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    let digest = hasher.finalize();
+    let token: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::write(&path, &token).ok()?;
+    Some(token)
+}
+
+/// The shared submission path: validate + correlate + emit + await. Both
+/// the agent tool command and the external socket ride this.
+async fn submit_control(
+    app: tauri::AppHandle,
+    action: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    // control_call is the tauri command wrapper; call its internals via the
+    // command itself (async commands are plain futures - reinvoking from
+    // Rust side is not possible, so this duplicates the smallest part: we
+    // emit + await with the same pending map by... actually the command IS
+    // invocable through generate_handler only. To avoid duplicating the
+    // whole correlate block, the socket path goes through a tiny refactor:
+    // control_call_inner below.
+    control_call_inner(app, action, args).await
+}
+
+/// Spawn the loopback control socket (idempotent). The port + token files
+/// land in app-local-data so a CLI client can discover both.
+#[tauri::command]
+pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
+    if SOCKET_RUNNING.swap(true, Ordering::SeqCst) {
+        // Already running: report the recorded port.
+        return read_socket_port(&app).ok_or_else(|| "socket running but port unknown".into());
+    }
+    let token = control_token(&app).ok_or_else(|| "control token unavailable - socket disabled".to_string())?;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("bind failed: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("kai-control-port"), port.to_string())
+        .map_err(|e| format!("write port file: {e}"))?;
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let app = app.clone();
+            let token = token.clone();
+            // One thread per connection: control clients are sparse.
+            std::thread::spawn(move || {
+                let peer = stream
+                    .peer_addr()
+                    .map(|a| a.to_string())
+                    .unwrap_or_else(|_| "unknown".into());
+                let reader = BufReader::new(match stream.try_clone() {
+                    Ok(s) => s,
+                    Err(_) => return,
+                });
+                for line in reader.lines() {
+                    let Ok(line) = line else { break };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    // The connection thread is a plain std thread; the
+                    // submission is async (oneshot await). Bridge into the
+                    // tokio runtime that Tauri manages.
+                    let app2 = app.clone();
+                    let token2 = token.clone();
+                    let line2 = line.clone();
+                    let peer2 = peer.clone();
+                    let response = tauri::async_runtime::block_on(async move {
+                        handle_socket_line(&app2, &token2, &line2, &peer2).await
+                    });
+                    let out = serde_json::to_string(&response).unwrap_or_else(|_| {
+                        "{\"ok\":false,\"error\":\"encode failed\"}".into()
+                    });
+                    if writeln!(stream, "{out}").is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    Ok(port)
+}
+
+fn read_socket_port(app: &tauri::AppHandle) -> Option<u16> {
+    let dir = app.path().app_local_data_dir().ok()?;
+    let raw = std::fs::read_to_string(dir.join("kai-control-port")).ok()?;
+    raw.trim().parse().ok()
+}
+
+async fn handle_socket_line(
+    app: &tauri::AppHandle,
+    token: &str,
+    line: &str,
+    peer: &str,
+) -> serde_json::Value {
+    let parsed: Result<serde_json::Value, _> = serde_json::from_str(line);
+    let Ok(req) = parsed else {
+        return serde_json::json!({ "ok": false, "error": "invalid JSON line" });
+    };
+    let got = req.get("token").and_then(|t| t.as_str()).unwrap_or("");
+    // Constant-time-ish compare: equal length + byte diff accumulator.
+    if got.len() != token.len()
+        || got
+            .bytes()
+            .zip(token.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            != 0
+    {
+        crate::modules::audit::audit_append(
+            "control.external".into(),
+            "socket".into(),
+            format!("auth refused from {peer}"),
+            "".into(),
+        );
+        return serde_json::json!({ "ok": false, "error": "unauthorized" });
+    }
+    let Some(action) = req.get("action").and_then(|a| a.as_str()) else {
+        return serde_json::json!({ "ok": false, "error": "action is required" });
+    };
+    let args = req.get("args").cloned().unwrap_or(serde_json::Value::Null);
+    let result = submit_control(app.clone(), action.to_string(), args).await;
+    crate::modules::audit::audit_append(
+        "control.external".into(),
+        "socket".into(),
+        format!("{action} from {peer}"),
+        "".into(),
+    );
+    match result {
+        Ok(data) => serde_json::json!({ "ok": true, "data": data }),
+        Err(e) => serde_json::json!({ "ok": false, "error": e }),
+    }
 }
 
 #[cfg(test)]

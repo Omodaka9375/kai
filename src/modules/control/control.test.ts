@@ -77,7 +77,7 @@ describe("control plane catalog ↔ registry pin", () => {
     expect(stray).toEqual([]);
   });
 
-  it("the Rust side registers the three control commands", () => {
+  it("the Rust side registers the control commands (P0+P3 surface)", () => {
     const lib = readFileSync(
       join(repoRoot, "src-tauri", "src", "lib.rs"),
       "utf8",
@@ -86,9 +86,44 @@ describe("control plane catalog ↔ registry pin", () => {
       "modules::control::control_call",
       "modules::control::control_respond",
       "modules::control::control_capabilities",
+      "modules::control::control_subscribe",
+      "modules::control::control_unsubscribe",
+      "modules::control::control_emit_event",
+      "modules::control::control_socket_start",
     ]) {
       expect(lib).toContain(cmd);
     }
+  });
+
+  it("P3 event fanout is wired in the bridge install path", () => {
+    const src = readFileSync(
+      join(repoRoot, "src", "modules", "control", "controlBridge.ts"),
+      "utf8",
+    );
+    // The install path must arm the fanout and the socket.
+    expect(src).toContain("installEventFanout()");
+    expect(src).toContain("startControlSocket()");
+    // The fanout covers the three store-transition families.
+    expect(src).toContain('"agent.status"');
+    expect(src).toContain('"approval.pending"');
+    expect(src).toContain('"group.message"');
+    // Events ride the Rust fanout command.
+    expect(src).toContain('invoke("control_emit_event"');
+  });
+
+  it("the external socket is loopback-only with token auth", () => {
+    const rust = readFileSync(
+      join(repoRoot, "src-tauri", "src", "modules", "control.rs"),
+      "utf8",
+    );
+    // Bind is loopback ONLY - never 0.0.0.0.
+    expect(rust).toContain('TcpListener::bind(("127.0.0.1", 0))');
+    // Token check runs before any action is dispatched.
+    expect(rust).toContain('"unauthorized"');
+    // External calls are audited under their own kind.
+    expect(rust).toContain('"control.external"');
+    // No token file = socket refuses to start (fail closed).
+    expect(rust).toContain("socket disabled");
   });
 
   it("the agent tool invokes control_call", () => {
