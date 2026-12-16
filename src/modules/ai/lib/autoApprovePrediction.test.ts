@@ -162,6 +162,31 @@ describe("predictAutoApproval (the mirror)", () => {
     ).toBe(true);
   });
 
+  // 2026-12-16 third review: group/swarm tools that drive OTHER projects'
+  // agents or grant membership/workspace are the same agent-power class as
+  // the control power actions - they must never ride an Allow-all through.
+  it("cross-project group/swarm drive tools are never auto-approved", () => {
+    for (const t of [
+      "create_group",
+      "invite_agent",
+      "send_to_project",
+      "stop_participants",
+      "swarm_member_apply",
+      "swarm_member_discard",
+    ]) {
+      expect(
+        predictAutoApproval(
+          base({ toolName: t, input: { members: ["x"], text: "hi", member: "persona:coder" } }),
+        ),
+        t,
+      ).toBe(false);
+    }
+  });
+
+  it("read-only group tools stay auto-approvable (project_status, group.list shape)", () => {
+    expect(predictAutoApproval(base({ toolName: "project_status" }))).toBe(true);
+  });
+
   it("isPowerControlCall: shape-scoped to kai_control with a power action only", () => {
     expect(isPowerControlCall("kai_control", { action: "approval.respond" })).toBe(true);
     expect(isPowerControlCall("kai_control", { action: "chat.send" })).toBe(true);

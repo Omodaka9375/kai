@@ -89,6 +89,27 @@ const CONTROL_POWER_ACTIONS: ReadonlySet<string> = new Set(
   CONTROL_AGENT_POWER_ACTIONS,
 );
 
+/**
+ * CROSS-PROJECT RUN-DRIVE + MEMBERSHIP GRANTS (2026-12-16 third review):
+ * these tools send work to, grant workspace/membership to, or mutate the
+ * state of OTHER projects' agents - the same agent-power class as the
+ * control-plane actions above, reached through different plumbing. Under
+ * Allow-all they previously auto-approved: an Allow-all agent could spin up
+ * a group, become its coordinator, drive other projects' agents and consume
+ * swarm copies with zero clicks. The approval card IS the human grant.
+ * Not part of STANDING_AUTHORITY_TOOLS: these act NOW, on other projects,
+ * not on the agent's own future permissions - and none are eligible for
+ * the Always-Allow grant list.
+ */
+const CROSS_PROJECT_DRIVE_TOOLS: ReadonlySet<string> = new Set([
+  "create_group",
+  "invite_agent",
+  "send_to_project",
+  "stop_participants",
+  "swarm_member_apply",
+  "swarm_member_discard",
+]);
+
 /** True when this tool call is a kai_control invocation whose action is an
  *  agent-power action (cross-session run drive / card answer). Pure. */
 export function isPowerControlCall(
@@ -147,6 +168,9 @@ export function predictAutoApproval(
   // Outranks Always-Allow grants: those cover standing-authority TOOLS,
   // not the power-action shape.
   if (isPowerControlCall(args.toolName, args.input)) return false;
+  // Cross-project run-drive / membership grants (group + swarm tools):
+  // never auto-approved, same agent-power class as control power actions.
+  if (CROSS_PROJECT_DRIVE_TOOLS.has(args.toolName)) return false;
   // Screen capture's approval card IS the privacy boundary.
   if (PRIVACY_APPROVAL_TOOLS.has(args.toolName)) return false;
   // Standing-authority changes (app behavior, MCP registration, skills,

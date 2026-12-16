@@ -853,8 +853,9 @@ const SEGMENT_COLORS = [
 /** UI read window: the tracker aggregates the newest N ledger rows. Sized
  *  well above ~30 days of heavy use (~750 rows/day) so the 30d range has real
  *  data behind it; 6mo/1y remain best-effort within disk retention. The Rust
- *  read cap (READ_LIMIT) sits above this, and the ledger keeps 17 rotated
- *  generations (~80k rows) so this window is never disk-starved. */
+ *  read cap (READ_LIMIT) sits above this, and the ledger keeps 16 rotated
+ *  generations plus the live file (17 files, ~80k rows) so this window is
+ *  never disk-starved. */
 const LEDGER_READ_CAP = 60_000;
 
 function CostTrackerBlock() {
@@ -872,12 +873,16 @@ function CostTrackerBlock() {
     : "";
 
   const load = () => {
-    // Cap the read above the UI aggregation window: if the ledger returned
-    // exactly the cap, older rows exist beyond it - surface that.
-    readUsageLedger(LEDGER_READ_CAP)
+    // Cap the read above the UI aggregation window. Truncation detection:
+    // ask for ONE row more than the cap - if that extra row comes back,
+    // older rows exist beyond the cap and the notice fires. (A bare
+    // `rows.length === cap` is ambiguous: exactly-at-cap could also be a
+    // ledger that just happens to hold precisely that many rows, in which
+    // case the notice would be a false alarm.)
+    readUsageLedger(LEDGER_READ_CAP + 1)
       .then((rows) => {
-        setRowCap(rows.length >= LEDGER_READ_CAP);
-        setReport(aggregateUsage(rows as UsageLedgerRow[]));
+        setRowCap(rows.length > LEDGER_READ_CAP);
+        setReport(aggregateUsage(rows.slice(0, LEDGER_READ_CAP) as UsageLedgerRow[]));
       })
       .catch((e) => setError(String(e)));
   };

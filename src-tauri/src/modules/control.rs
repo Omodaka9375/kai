@@ -192,11 +192,23 @@ async fn control_call_inner(
 
     // Audit AFTER the emit - the summary line records the action taken, and
     // audit_append is scrubbed + newline-flattened (secret-shaped args never
-    // reach disk).
+    // reach disk). The third field carries the audit-relevant TARGET ids +
+    // byte count (2026-12-16 review follow-up: a bare "action 123b" line
+    // could not answer WHICH session/project a chat.send or approval.respond
+    // drove). Target values are redacted by the scrubber if secret-shaped.
+    let audit_targets: Vec<String> = ["sessionId", "projectId", "tabId", "approvalId"]
+        .iter()
+        .filter_map(|k| args.get(k).and_then(|v| v.as_str()))
+        .map(|v| v.to_string())
+        .collect();
     crate::modules::audit::audit_append(
         "control.exec".into(),
         "control_plane".into(),
-        format!("{action} {args_len}b"),
+        if audit_targets.is_empty() {
+            format!("{action} {args_len}b")
+        } else {
+            format!("{action} {} {args_len}b", audit_targets.join(","))
+        },
         "".into(),
     );
 
@@ -432,15 +444,29 @@ fn control_token(app: &tauri::AppHandle) -> Option<String> {
     // thread_rng is the OS CSPRNG on every platform KAI ships.
     let bytes: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    // ORDER (2026-12-16 review MUST): write FIRST, then chmod. The old
-    // order ran set_permissions on the not-yet-created file - a silent
-    // no-op - and fs::write created it at default umask (0644), exposing
-    // the token to every local user. The token IS the permission boundary.
-    std::fs::write(&path, &token).ok()?;
+    // ORDER (2026-12-16 reviews): create with restrictive permissions from
+    // the FIRST byte - fs::write on a fresh path lands at default umask
+    // (often 0644), and chmod-after-write leaves a window where the token
+    // is briefly readable by every local user. The token IS the permission
+    // boundary, so: create the file 0600 directly, then write into the
+    // already-locked fd. (SetPermissions on the not-yet-created file is a
+    // silent no-op - the earlier chmod-before-write version was one too.)
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .ok()?;
+        f.write_all(token.as_bytes()).ok()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, &token).ok()?;
     }
     Some(token)
 }
@@ -718,5 +744,48 @@ mod tests {
         let resp = rx.try_recv().expect("waiter must be woken");
         assert!(!resp.ok);
         assert!(resp.error.contains("timed out"));
+    }
+
+    #[test]
+    fn audit_summary_includes_target_ids() {
+        // 2026-12-16 review follow-up: the audit line must answer WHICH
+        // session/project/tab/approval a call drove, not just its byte
+        // count. Pin the extraction logic used in control_call_inner.
+        let audit_line = |args: &serde_json::Value, args_len: usize, action: &str| {
+            let audit_targets: Vec<String> = ["sessionId", "projectId", "tabId", "approvalId"]
+                .iter()
+                .filter_map(|k| args.get(k).and_then(|v| v.as_str()))
+                .map(|v| v.to_string())
+                .collect();
+            if audit_targets.is_empty() {
+                format!("{action} {args_len}b")
+            } else {
+                format!("{action} {} {args_len}b", audit_targets.join(","))
+            }
+        };
+        // With a session target: the id lands in the line.
+        assert_eq!(
+            audit_line(&serde_json::json!({"sessionId": "s-9", "text": "hi"}), 21, "chat.send"),
+            "chat.send s-9 21b"
+        );
+        // Multiple targets: comma-joined.
+        assert_eq!(
+            audit_line(
+                &serde_json::json!({"sessionId": "s-9", "approvalId": "aitxt-1"}),
+                30,
+                "approval.respond"
+            ),
+            "approval.respond s-9,aitxt-1 30b"
+        );
+        // No targets: the plain "action Nb" shape (unchanged legacy form).
+        assert_eq!(
+            audit_line(&serde_json::json!({"key": "zoomLevel"}), 18, "settings.set"),
+            "settings.set 18b"
+        );
+        // Non-string targets (numbers/objects) are skipped, not crashed on.
+        assert_eq!(
+            audit_line(&serde_json::json!({"tabId": 7}), 9, "tab.close"),
+            "tab.close 9b"
+        );
     }
 }
