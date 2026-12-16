@@ -18,8 +18,10 @@
  * is what prevents that; keep both sides in sync when editing either.
  */
 
+import { CONTROL_AGENT_POWER_ACTIONS } from "@/modules/control/catalog";
+
 /**
- * Tools whose approval card is a PRIVACY boundary — auto-approve never
+ * Tools whose approval card is a PRIVACY boundary - auto-approve never
  * applies, even under autoApprove: "all". Mirrors the bridge's
  * PRIVACY_APPROVAL_TOOLS (see screenConsent.test.ts for the enforcement
  * pins on the bridge copy).
@@ -77,10 +79,15 @@ export const STANDING_AUTHORITY_TOOLS: ReadonlySet<string> = new Set([
  * shared by the bridge gate and this mirror: a kai_control call whose
  * action is a power action ALWAYS stops for a click.
  */
-const CONTROL_POWER_ACTIONS: ReadonlySet<string> = new Set([
-  "chat.send",
-  "approval.respond",
-]);
+// SINGLE SOURCE OF TRUTH (2026-12-16 second review): the power-action list
+// lives in the control catalog (CONTROL_AGENT_POWER_ACTIONS) - the catalog is
+// what the action set is validated against end to end, so deriving the gate
+// set from it means a new power action added there is automatically carved
+// out here too. (A private duplicate silently kept the old set when the
+// catalog grew.)
+const CONTROL_POWER_ACTIONS: ReadonlySet<string> = new Set(
+  CONTROL_AGENT_POWER_ACTIONS,
+);
 
 /** True when this tool call is a kai_control invocation whose action is an
  *  agent-power action (cross-session run drive / card answer). Pure. */

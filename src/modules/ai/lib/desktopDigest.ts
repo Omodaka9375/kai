@@ -93,6 +93,16 @@ export async function drainDigest(): Promise<void> {
   queue = [];
   // Re-arm: a LATER second run of the same (project, kind) is a new item.
   // (Within one queue the seen-map below collapses duplicates to counts.)
+  // GLOBAL MUTE first (Settings -> General -> Notifications): user asked for
+  // NO toasts, even when hidden. Checked BEFORE the window API so a muted
+  // user pays zero Tauri IPC round-trips per drain; the rail dot + panel
+  // still carry the signal.
+  try {
+    const { usePreferencesStore } = await import("@/modules/settings/preferences");
+    if (usePreferencesStore.getState().notificationsMuted) return;
+  } catch {
+    /* preferences unavailable - fall through and toast as before */
+  }
   // THE GATE - read at fire time. Window visible again = drop everything:
   // the UI shows it, a toast would be a duplicate.
   try {
@@ -104,14 +114,6 @@ export async function drainDigest(): Promise<void> {
     }
   } catch {
     return; // window API unavailable (tests/plain web) - fail quiet
-  }
-  // GLOBAL MUTE (Settings -> General -> Notifications): user asked for NO
-  // toasts, even when hidden. The rail dot + panel still carry the signal.
-  try {
-    const { usePreferencesStore } = await import("@/modules/settings/preferences");
-    if (usePreferencesStore.getState().notificationsMuted) return;
-  } catch {
-    /* preferences unavailable - fall through and toast as before */
   }
   // Collapse same (project, kind) into counted lines.
   const lines: string[] = [];

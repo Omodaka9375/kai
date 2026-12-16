@@ -13,9 +13,11 @@ agent tool `kai_control` can do is available to you here too - it is the
 same submission pipeline (the socket and the in-app tool funnel through
 one `submit_control` path in Rust).
 
-The socket starts with the app (no toggle) and only when an auth token
-exists. If the token file is missing or malformed the socket is OFF
-(fail closed).
+The socket starts with the app (no toggle). The auth token is created on
+first boot and REUSED across restarts (regenerated only if the file is
+missing or shorter than 32 chars) - deleting it does NOT disable the
+socket, KAI just generates a new one. The socket is off only when the
+data directory cannot be written at all (fail closed).
 
 ## Where the port and token live
 
@@ -24,7 +26,7 @@ Windows (PowerShell):
 ```powershell
 $dir  = "$env:APPDATA\..\Local\app.kai.terminal"   # usually %LOCALAPPDATA%\app.kai.terminal
 $port = Get-Content "$dir\kai-control-port"        # e.g. 49xxx
-$token= Get-Content "$dir\kai-control-token"       # 48-hex auth token
+$token= Get-Content "$dir\kai-control-token"       # 64-hex auth token
 ```
 
 Linux/macOS: the same two files sit in the app-local-data directory
@@ -32,8 +34,9 @@ Linux/macOS: the same two files sit in the app-local-data directory
 Support/app.kai.terminal`).
 
 Both files are small text files: the port number, then the token string.
-The token is generated fresh by KAI each run and written with 0600
-permissions (owner-only).
+The token is 64 hex chars (32 random bytes) and persists across
+restarts. On Unix it is written with 0600 permissions (owner-only); on
+Windows it relies on the %LOCALAPPDATA% profile ACLs.
 
 ## The wire protocol
 
@@ -50,7 +53,10 @@ Response (one line):
 {"ok": false, "error": "human-readable message"}
 ```
 
-Line-length limit: 1 MiB per request line. Auth failures return
+Input budget: 1 MiB TOTAL per connection across all request lines -
+the server disconnects a connection that exceeds it (long-lived
+connections that push many requests will hit this eventually). Idle
+connections are dropped after 30 seconds without input. Auth failures return
 `{"ok":false,"error":"unauthorized"}` and are audited (audit kind
 `control.external`). Requests are audited too: every socket call logs an
 audit entry (action + peer address) even on success.
@@ -62,14 +68,15 @@ PowerShell, netcat-style is awkward; the friendliest option on Windows is
 Python:
 
 ```powershell
-python - <<'PY'
-import socket, json
-port = int(open(r"$env:LOCALAPPDATA\app.kai.terminal\kai-control-port").read().strip())
-token = open(r"$env:LOCALAPPDATA\app.kai.terminal\kai-control-token").read().strip()
+@'
+import socket, json, os
+base = os.path.join(os.environ["LOCALAPPDATA"], "app.kai.terminal")
+port = int(open(os.path.join(base, "kai-control-port")).read().strip())
+token = open(os.path.join(base, "kai-control-token")).read().strip()
 s = socket.create_connection(("127.0.0.1", port))
 s.sendall((json.dumps({"action": "project.list", "args": {}, "token": token}) + "\n").encode())
 print(s.recv(65536).decode())
-PY
+'@ | python -
 ```
 
 Or keep one connection open and send several requests, one line each:
@@ -141,8 +148,9 @@ can never be re-approved.
 ## Safety rules you must follow
 
 1. The token is the ONLY auth. Never log it, echo it, or paste it into
-   prompts, files, or code committed to a repo. Read it fresh each run -
-   it changes when KAI restarts.
+   prompts, files, or code committed to a repo. The token persists
+   across KAI restarts; re-read it after a KAI REINSTALL (new install =
+   new token).
 2. Never expose the socket beyond loopback. Do not port-forward it, do
    not run a proxy on it. It binds 127.0.0.1 by design; keep it that way.
 3. `approval.respond` and `chat.send` are "agent power" actions: you can

@@ -348,27 +348,51 @@ pub fn control_emit_event(kind: String, payload: serde_json::Value) -> Result<()
     if kind.is_empty() || kind.len() > 64 {
         return Err("invalid event kind".into());
     }
-    let guard = match SUBSCRIPTIONS.lock() {
+    // Empty check + fanout under one lock acquisition: re-locking between
+    // them would open a race where the last subscriber unsubscribes and
+    // `guard.as_mut()` below finds None (benign but wasteful). is_none_or
+    // handles the map never having been created.
+    {
+        let guard = match SUBSCRIPTIONS.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if guard.as_ref().is_none_or(|m| m.is_empty()) {
+            return Ok(()); // nobody subscribed - nothing to do
+        }
+    }
+    let mut guard = match SUBSCRIPTIONS.lock() {
         Ok(g) => g,
         Err(p) => p.into_inner(),
     };
-    let Some(map) = guard.as_ref() else {
-        return Ok(()); // nobody subscribed - nothing to do
-    };
     let envelope = serde_json::json!({ "kind": kind, "payload": payload });
-    for sub in map.values() {
-        if !sub.kinds.iter().any(|k| k == &kind) {
-            continue;
+    // Fanout + prune in one pass: a send that fails (webview gone) drops
+    // THAT subscription on the spot - the failed send was the probe, so
+    // nothing is double-sent and the map cannot accumulate dead channels
+    // (the heartbeat pattern's retain-on-failure, adapted here).
+    if let Some(map) = guard.as_mut() {
+        map.retain(|_id, sub| {
+            if !sub.kinds.iter().any(|k| k == &kind) {
+                return true; // not this kind - untouched
+            }
+            sub.channel.send(envelope.clone()).is_ok()
+        });
+        // Total cap, mirroring heartbeat's per-slot bound: a runaway
+        // subscriber loop cannot balloon the map.
+        const MAX_SUBSCRIPTIONS: usize = 64;
+        while map.len() > MAX_SUBSCRIPTIONS {
+            let oldest = map
+                .keys()
+                .next()
+                .cloned();
+            match oldest {
+                Some(k) => {
+                    map.remove(&k);
+                }
+                None => break,
+            }
         }
-        // Send failure (webview gone) is fine here; the dead channel is
-        // pruned lazily by the heartbeat-style sweep below.
-        let _ = sub.channel.send(envelope.clone());
     }
-    // Prune dead channels: send() on a closed IPC channel returns Err, so
-    // a probe-and-retain keeps the map healthy. (Probing with a clone of
-    // the empty payload would double-send; instead drop nothing here and
-    // let failed sends be replaced at subscribe time - bounded by the
-    // subscription count staying small in practice.)
     Ok(())
 }
 
@@ -382,7 +406,7 @@ pub fn control_emit_event(kind: String, payload: serde_json::Value) -> Result<()
 // Every external call is AUDITED separately (kind "control.external") so a
 // transcript exists of what a non-webview client drove.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 
 static SOCKET_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -487,6 +511,9 @@ pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
                         }
                     }
                     let _slot = SlotGuard;
+                    // Per-connection auth-refusal counter (one audit entry
+                    // per connection, not per line - see handle_socket_line).
+                    let auth_refusals = AtomicU64::new(0);
                     let peer = stream
                         .peer_addr()
                         .map(|a| a.to_string())
@@ -495,23 +522,48 @@ pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
                         Ok(s) => s,
                         Err(_) => return,
                     };
-                    // TRUE PRE-AUTH LINE CAP: a manual byte-budgeted line
-                    // loop. `BufReader::lines()` buffers a newline-free
-                    // flood unbounded; read_line with a remaining-byte
-                    // counter caps total input at 1 MiB.
+                    // Idle deadline: a connection that sends nothing (or
+                    // drips bytes slowly to stretch the attack) is dropped
+                    // after 30s, so 16 idle slots cannot wedge the socket
+                    // forever and a half-sent line cannot park a thread.
+                    let _ = read_stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+                    // TRUE PRE-AUTH LINE CAP: the budget is enforced DURING
+                    // the read via Read::take, not after it. A bare
+                    // `read_line` grows the String for every byte received
+                    // before the newline - the post-hoc `n > remaining`
+                    // check fired only once the allocation had already
+                    // happened (a newline-free flood from any local
+                    // unauthenticated process could balloon memory until
+                    // the allocator aborts the process). `take` bounds what
+                    // read_line can consume to cap+1 bytes; overflow beyond
+                    // the budget is detected before it is allocated.
                     let mut reader = BufReader::new(read_stream);
                     let mut remaining: i64 = 1024 * 1024;
                     let mut line = String::new();
                     loop {
                         line.clear();
-                        let n = match reader.read_line(&mut line) {
-                            Ok(n) => n,
-                            Err(_) => break,
+                        let cap = remaining.max(0) as u64;
+                        if cap == 0 {
+                            let _ = writeln!(
+                                stream,
+                                "{{\"ok\":false,\"error\":\"line too long\"}}"
+                            );
+                            break;
+                        }
+                        // cap + 1: a line that exactly fills the budget and
+                        // ends in '\n' is still accepted; one byte more is
+                        // the overflow signal.
+                        let n = {
+                            let mut limited = (&mut reader).take(cap + 1);
+                            match limited.read_line(&mut line) {
+                                Ok(n) => n,
+                                Err(_) => break,
+                            }
                         };
                         if n == 0 {
                             break; // EOF
                         }
-                        if (n as i64) > remaining {
+                        if n as u64 > cap {
                             let _ = writeln!(
                                 stream,
                                 "{{\"ok\":false,\"error\":\"line too long\"}}"
@@ -522,13 +574,6 @@ pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
                         if line.trim().is_empty() {
                             continue;
                         }
-                        if line.len() > 1_000_000 {
-                            let _ = writeln!(stream, "{{\"ok\":false,\"error\":\"line too long\"}}");
-                            break;
-                        }
-                        if line.trim().is_empty() {
-                            continue;
-                        }
                         // The connection thread is a plain std thread; the
                         // submission is async (oneshot await). Bridge into
                         // the tokio runtime that Tauri manages.
@@ -536,8 +581,9 @@ pub fn control_socket_start(app: tauri::AppHandle) -> Result<u16, String> {
                         let token2 = token.clone();
                         let line2 = line.clone();
                         let peer2 = peer.clone();
+                        let refusals = &auth_refusals;
                         let response = tauri::async_runtime::block_on(async move {
-                            handle_socket_line(&app2, &token2, &line2, &peer2).await
+                            handle_socket_line(&app2, &token2, &line2, &peer2, refusals).await
                         });
                         let out = serde_json::to_string(&response).unwrap_or_else(|_| {
                             "{\"ok\":false,\"error\":\"encode failed\"}".into()
@@ -572,6 +618,7 @@ async fn handle_socket_line(
     token: &str,
     line: &str,
     peer: &str,
+    auth_refusals: &AtomicU64,
 ) -> serde_json::Value {
     let parsed: Result<serde_json::Value, _> = serde_json::from_str(line);
     let Ok(req) = parsed else {
@@ -586,12 +633,20 @@ async fn handle_socket_line(
             .fold(0u8, |acc, (a, b)| acc | (a ^ b))
             != 0
     {
-        crate::modules::audit::audit_append(
-            "control.external".into(),
-            "socket".into(),
-            format!("auth refused from {peer}"),
-            "".into(),
-        );
+        // THROTTLED REFUSAL AUDIT: audit.jsonl keeps only 2 rotated files
+        // (~2 MB). Auditing EVERY failed token line let any local process
+        // rotate the real audit history out of existence with a ~20k-line
+        // flood. One audit entry per CONNECTION (counted here), not per
+        // line, keeps the trail intact while still recording the attempt.
+        auth_refusals.fetch_add(1, Ordering::Relaxed);
+        if auth_refusals.load(Ordering::Relaxed) == 1 {
+            crate::modules::audit::audit_append(
+                "control.external".into(),
+                "socket".into(),
+                format!("auth refused from {peer}"),
+                "".into(),
+            );
+        }
         return serde_json::json!({ "ok": false, "error": "unauthorized" });
     }
     let Some(action) = req.get("action").and_then(|a| a.as_str()) else {

@@ -238,13 +238,19 @@ export async function fireReminder(r: Reminder, now = new Date()): Promise<void>
     : r.dueLocal;
 
   // 1) OS notification - visible with the window closed to tray.
+  // Honors the notificationsMuted preference (Settings -> General ->
+  // Notifications): a muted user still gets the session injection + Telegram
+  // ping below, just no OS popup.
   try {
-    const mod = await import("@tauri-apps/plugin-notification");
-    if (await mod.isPermissionGranted()) {
-      mod.sendNotification({
-        title: "KAI reminder",
-        body: r.message.slice(0, 180),
-      });
+    const { usePreferencesStore } = await import("@/modules/settings/preferences");
+    if (!usePreferencesStore.getState().notificationsMuted) {
+      const mod = await import("@tauri-apps/plugin-notification");
+      if (await mod.isPermissionGranted()) {
+        mod.sendNotification({
+          title: "KAI reminder",
+          body: r.message.slice(0, 180),
+        });
+      }
     }
   } catch {
     /* notification unavailable (tests, plain web) - fail soft */

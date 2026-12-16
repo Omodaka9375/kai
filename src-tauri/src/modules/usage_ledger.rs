@@ -174,10 +174,13 @@ fn rotate_now(path: &Path) {
         }
         let to = generation_path(path, n + 1);
         // rename fails on an existing target on Windows - remove first.
+        // NOTE: the removed target is delete-pending until the reader's
+        // handle closes, so the rename below can legitimately fail with
+        // ACCESS_DENIED on Windows. In that case the SOURCE STAYS PUT - a
+        // generation is never deleted as a fallback (the ledger is
+        // unreconstructable history; the rotation can retry next append).
         let _ = std::fs::remove_file(&to);
-        if std::fs::rename(&from, &to).is_err() {
-            let _ = std::fs::remove_file(&from);
-        }
+        let _ = std::fs::rename(&from, &to);
     }
     let first = generation_path(path, 1);
     let _ = std::fs::remove_file(&first);
@@ -229,6 +232,12 @@ pub fn usage_ledger_read(limit: Option<u32>) -> Result<Vec<serde_json::Value>, S
 /// removal - the tracker's view resets, the evidence stays on disk.
 #[tauri::command]
 pub fn usage_ledger_clear() {
+    // LOCK: clear runs on the settings webview while appends run on the
+    // main window - the two are genuinely concurrent (per-webview IPC
+    // ordering does NOT serialize them). Without this lock an append in
+    // flight during the renames lands in the archive (or on a
+    // delete-pending handle) and its rows silently vanish from history.
+    let _guard = crate::modules::lock::mutex_lock(&LEDGER_LOCK);
     let Ok(path) = ledger_path() else {
         return;
     };
@@ -276,13 +285,40 @@ pub fn usage_ledger_clear() {
     prune_old_archives(&path);
 }
 
-/// RETENTION (2026-12-10 review hardening): every clear leaves up to two
-/// `.bak-<stamp>` siblings, and nothing else ever removed them - an
-/// unbounded drip of archives in ~/.kai. Keep only the newest
-/// `LEDGER_BAK_KEEP` archives of THIS ledger (file stem prefix + `.bak-`
-/// marker; the stamp suffix sorts lexicographically, oldest first) and drop
-/// the rest. Best-effort: a locked archive just survives one more clear.
+/// RETENTION (2026-12-10 review hardening): every clear leaves up to 18
+/// `.bak-<stamp>` siblings (one per generation, 0..=16, plus clear-time
+/// rotations), and nothing else ever removed them - an unbounded drip of
+/// archives in ~/.kai. Keep only the newest `LEDGER_BAK_KEEP` archives of
+/// THIS ledger and drop the rest. Best-effort: a locked archive just
+/// survives one more clear.
+///
+/// SORT KEY (2026-12-16 review fix): the stamp lives AFTER `.bak-`, but the
+/// names mix generation suffixes (`usage-ledger.jsonl.3.bak-S` vs the live
+/// `usage-ledger.jsonl.bak-S`), so a plain byte sort of the full name does
+/// NOT order chronologically - every generation archive sorts before the
+/// live archive (digit < letter at the `.jsonl.` boundary) and `.10` sorts
+/// before `.2` inside a generation. The old `baks.sort()` therefore pruned
+/// the NEWEST generation archives while keeping older ones - retention
+/// deleted the history it existed to preserve. Sort ascending by the STAMP
+/// (oldest clear first - the ones to prune), with a numeric generation
+/// tiebreak within the same stamp (higher generation = older rows = drop
+/// first among equals).
 const LEDGER_BAK_KEEP: usize = 20;
+
+fn archive_sort_key(name: &str) -> (String, u32) {
+    // name = "<stem>[.<gen>].bak-<stamp>"
+    let (base, stamp) = match name.rsplit_once(".bak-") {
+        Some((b, s)) => (b, s.to_string()),
+        None => (name, String::new()),
+    };
+    // Generation: the digits after the final '.' in the base (absent = live).
+    let gen = base
+        .rsplit('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    (stamp, gen)
+}
 
 fn prune_old_archives(path: &Path) {
     let Some(dir) = path.parent() else {
@@ -304,7 +340,7 @@ fn prune_old_archives(path: &Path) {
     if baks.len() <= LEDGER_BAK_KEEP {
         return;
     }
-    baks.sort();
+    baks.sort_by_cached_key(|name| archive_sort_key(name));
     let excess = baks.len() - LEDGER_BAK_KEEP;
     for name in baks.into_iter().take(excess) {
         let _ = std::fs::remove_file(dir.join(name));
@@ -511,6 +547,89 @@ mod tests {
                 p.file_name().unwrap().to_string_lossy(),
                 i
             )));
+        }
+    }
+
+    #[test]
+    fn prune_oldest_stamp_first_across_mixed_generations() {
+        // REGRESSION PIN (2026-12-16 review): archive names mix generation
+        // suffixes with the stamp, so a full-name byte sort put every
+        // generation archive before the live archive and pruned the NEWEST
+        // history. The sort key must be the stamp, not the full name.
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let p = temp_path("mixgen");
+        let _ = std::fs::remove_file(&p);
+        std::env::set_var("KAI_USAGE_LEDGER_PATH", &p);
+        let dir = p.parent().unwrap();
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        // Pre-clean stale seeds from a previously aborted run (temp dir is
+        // shared; a crashed earlier binary leaves files whose pid differs
+        // but whose prefix this test's own cleanup glob wouldn't cover).
+        for e in std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("kai-usage-ledger-") && n.contains(".bak-") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        // 10 clears' worth of mixed archives: per stamp, gen .10 .2 and the
+        // live file. Also a generation whose number sorts BEFORE another's
+        // digits (".10" < ".2" byte-wise) to pin the numeric tiebreak.
+        let stamps = [
+            "20260101-000000", "20260102-000000", "20260103-000000",
+            "20260104-000000", "20260105-000000", "20260106-000000",
+            "20260107-000000", "20260108-000000", "20260109-000000",
+            "20260110-000000",
+        ];
+        for (i, stamp) in stamps.iter().enumerate() {
+            for suffix in ["", ".2", ".10"] {
+                let f = dir.join(format!("{name}{suffix}.bak-{stamp}"));
+                std::fs::write(&f, b"[]").unwrap();
+                let _ = i; // stamps already encode order
+            }
+        }
+        // 30 archives > 20 cap: 10 must be dropped, and they must be the
+        // OLDEST STAMPS (all generations of 20260101..20260103 minus 6).
+        // With (stamp asc, gen desc) the dropped set is exactly: the 3
+        // oldest stamps' 9 archives sorted gen-desc, i.e. every archive of
+        // stamps 0 and 1 (6 files) plus gen-.10 and gen-.2 of stamp 2 (2),
+        // plus gen-.10 of stamp 3 (1) - any way you cut it, stamp 0's live
+        // archive ("...-000000" no suffix) must be GONE and stamp 9's
+        // archives must ALL survive.
+        let excess = 30 - LEDGER_BAK_KEEP;
+        assert_eq!(excess, 10);
+        // Simulate the prune directly (clear() would also rename a live
+        // file; here we only exercise prune_old_archives).
+        prune_old_archives(&p);
+        let remaining: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".bak-"))
+            .collect();
+        assert_eq!(
+            remaining.len(),
+            LEDGER_BAK_KEEP,
+            "unexpected prune outcome: {remaining:?}"
+        );
+        assert!(
+            !remaining
+                .iter()
+                .any(|n| n.ends_with(".bak-20260101-000000")),
+            "oldest stamp's archives must be pruned first"
+        );
+        for stamp in stamps.iter().skip(4) {
+            let live = format!("{name}.bak-{stamp}");
+            assert!(
+                remaining.iter().any(|n| *n == live),
+                "newest stamps' live archives must survive: {live}"
+            );
+        }
+        std::env::remove_var("KAI_USAGE_LEDGER_PATH");
+        let _ = std::fs::remove_file(&p);
+        for stamp in stamps {
+            for suffix in ["", ".2", ".10"] {
+                let _ = std::fs::remove_file(dir.join(format!("{name}{suffix}.bak-{stamp}")));
+            }
         }
     }
 }

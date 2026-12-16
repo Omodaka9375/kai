@@ -154,11 +154,25 @@ function ProjectSessionStamp({
  *  subtree: keeps isActiveRef current so document-level listeners and lazy
  *  tool callbacks can check foreground status without re-rendering the
  *  body on every project switch. Renders null. */
-function ActiveRefSink({ isActiveRef }: { isActiveRef: React.MutableRefObject<boolean> }) {
+function ActiveRefSink({
+  isActiveRef,
+  syncSeamGate,
+}: {
+  isActiveRef: React.MutableRefObject<boolean>;
+  syncSeamGate: () => void;
+}) {
   const isActive = useWorkspaceActive();
   useEffect(() => {
     isActiveRef.current = isActive;
-  }, [isActive, isActiveRef]);
+    // Push the flip into the tab-seam gate (seamGate state in the body).
+    // THE ONLY activation->body-channel: the body itself never subscribes
+    // to the activation context (the multiProject.test pin), so without
+    // this callback a rail switch would leave the seam bound to the
+    // OUTGOING project forever - tab.list/close/activate would then act
+    // on a background project's tabs. Child effects flush before parent
+    // effects, so the ref is current when the seam effect re-runs.
+    syncSeamGate();
+  }, [isActive, isActiveRef, syncSeamGate]);
   return null;
 }
 
@@ -286,15 +300,23 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   // subscribe to the activation context - that subscription re-renders
   // this whole tree on every switch (the 2026-11-02 switch-lag regression
   // the activation context exists to remove, pinned by multiProject.test).
-  // ActiveRefSink keeps the ref current; the seam effect below depends on
-  // the derived `seamGate` state, which the ActiveRefSink-triggered
-  // `syncSeamGate` callback flips when a switch changes activation.
+  // The seam gate is a boolean mirror of isActiveRef, flipped by
+  // ActiveRefSink's onActiveChange on every activation switch. Tab-change
+  // deps below ALSO call it so a registration always sees current state
+  // in the commit after the one that changed tabs. CRITICAL: the body
+  // must not subscribe to the activation context itself (multiProject
+  // test pin) - this derived state is the only bridge.
   const [seamGate, setSeamGate] = useState(false);
   const syncSeamGate = useCallback(() => {
     setSeamGate(isActiveRef.current);
   }, []);
-  // Runs on every activation flip (ActiveRefSink's effect fires first -
-  // it is mounted BEFORE this body code in the tree) and on tab changes.
+  // Tab changes re-run this sync too: when a BACKGROUND workspace's tabs
+  // change, the registration effect below runs in the SAME commit with a
+  // possibly-stale seamGate. Scheduling the sync here means the next
+  // commit's registration runs with the correct value; and because the
+  // registration only INSTALLS (never removes), a stale-true commit would
+  // re-register background closures - so the closures themselves bail on
+  // inactive state via isActiveRef (see below).
   useEffect(() => {
     syncSeamGate();
   }, [runtime?.id, tabs, activeId, closeTab, setActiveId, syncSeamGate]);
@@ -313,11 +335,20 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
         activeTabId: activeId,
       }),
       closeTab: (tabId: number) => {
+        // STALE-SEAM BAIL: the registered closures can outlive this
+        // workspace's activation (a switch leaves them installed until
+        // the incoming project's commit lands, and the stale-true commit
+        // of a backgrounded workspace can re-install them). Refuse to
+        // mutate a project that is no longer in the foreground - the
+        // control plane answers "not active" instead of silently editing
+        // an invisible project's tabs.
+        if (!isActiveRef.current) return false;
         if (!tabs.some((t) => t.id === tabId)) return false;
         closeTab(tabId);
         return true;
       },
       activateTab: (tabId: number) => {
+        if (!isActiveRef.current) return false;
         if (!tabs.some((t) => t.id === tabId)) return false;
         setActiveId(tabId);
         return true;
@@ -325,8 +356,9 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
     });
     // Intentionally re-registered on every relevant change: the seam reads
     // the closure's latest state. Deactivation intentionally leaves the
-    // (now stale) tab closures in place until another workspace activates
-    // - the alternative (clearing the seam) would break mid-switch calls.
+    // (now stale, now-bailing) tab closures in place until another
+    // workspace activates - the alternative (clearing the seam) would
+    // break mid-switch calls.
   }, [seamGate, runtime?.id, tabs, activeId, closeTab, setActiveId, syncSeamGate]);
 
   const searchAddons = useRef<Map<number, SearchAddon>>(new Map());
@@ -2021,7 +2053,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
             projectModelIds={projectModelIds}
             prefDefaultModel={prefDefaultModel}
           />
-          <ActiveRefSink isActiveRef={isActiveRef} />
+          <ActiveRefSink isActiveRef={isActiveRef} syncSeamGate={syncSeamGate} />
           <div className="flex min-h-0 flex-1">
           {/* WORKSPACES MODE (2026-11-19): while the grid is open the rail is
               collapsed to zero width + pointer-events-none — the grid is a
