@@ -833,6 +833,13 @@ const REGISTRY: Record<string, ToolPresentation> = {
     fence: true,
     remoteSurface: false,
   },
+  kai_control: {
+    label: "App control",
+    summary: (a) => str(a, "action") ?? null,
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
 };
 
 /** Every registered tool name, exported for inventory/coverage gates. */

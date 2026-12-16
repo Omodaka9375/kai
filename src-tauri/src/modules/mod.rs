@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod composer;
+pub mod control;
 pub mod diagnostics;
 pub mod gmail;
 pub mod fs;

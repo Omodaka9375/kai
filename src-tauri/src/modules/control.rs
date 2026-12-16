@@ -1,0 +1,305 @@
+//! KAI Control Plane - a single request/response envelope through which an
+//! agent can observe and drive the WHOLE app: every project, session, tab,
+//! setting and chat. The Rust side is a TRANSPORT, not an owner: it validates,
+//! audits, correlates and forwards. The state being mutated lives in the
+//! webview stores (chatStore, projectRegistry, tabs, settings), so each
+//! request round-trips:
+//!
+//!   agent -> control_call(action)        [Rust: authz + audit + correlate]
+//!     -> emit "kai-control-request"      [webview bridge listens]
+//!        -> bridge dispatches to the store
+//!        -> invoke("control_respond")    [Rust resolves the pending call]
+//!   <- control_call returns the result
+//!
+//! SECURITY MODEL:
+//!  - The transport is authenticated by construction: only this app's
+//!    webview can receive the request event and answer it. No socket, no
+//!    CLI, no file handoff - an external process has no path here.
+//!  - Every call is AUDITED (kind "control.exec", scrubbed) - what the
+//!    agent drove is answerable after the fact from ~/.kai/audit/audit.jsonl.
+//!  - A pending call that the webview never answers times out (30s) and
+//!    errors - a wedged webview cannot hang the agent.
+//!  - Read/mutate classification rides the TS catalog (the webview owns
+//!    the action set); the Rust side carries NO per-action knowledge, it
+//!    only caps sizes and correlates. The REAL authorization gate is the
+//!    agent tool's needsApproval - approval cards are the human boundary.
+//!
+//! Scope guard: this module deliberately does NOT read settings, secrets,
+//! vault or workspace state. Those stay in their own modules; control.rs
+//! is plumbing so the same envelope can later serve transports other than
+//! the agent tool (a localhost CLI) without a redesign.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::Emitter;
+
+/// How long a forwarded request may go unanswered before the call errors.
+/// The webview bridge answers synchronously from store state; anything past
+/// this is a wedged/mid-hydration webview, not a slow action.
+const PENDING_TIMEOUT_MS: u64 = 30_000;
+
+/// Cap the serialized args so a runaway caller cannot balloon the IPC
+/// payload (transcripts and read responses return through the same pipe).
+const MAX_ARGS_BYTES: usize = 1_000_000;
+
+/// One in-flight round-trip. The responder drops the sender; the awaiting
+/// call resolves with whatever came back (or errors if the sender dropped).
+struct Pending {
+    tx: tokio::sync::oneshot::Sender<ControlResponse>,
+    deadline_ms: i64,
+}
+
+/// All in-flight control calls, correlated by id.
+static PENDING: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlRequest {
+    /// Correlation id (assigned by control_call).
+    pub id: String,
+    /// Dotted action name, e.g. "project.list" - the TS catalog dispatches
+    /// on this. Rust never parses it (no per-action knowledge here).
+    pub action: String,
+    /// Action arguments (validated by the TS handler's schema).
+    pub args: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlResponse {
+    pub id: String,
+    pub ok: bool,
+    #[serde(default)]
+    pub data: serde_json::Value,
+    #[serde(default)]
+    pub error: String,
+}
+
+/// Wire shape the webview event carries (the request minus nothing - the
+/// bridge needs the id to answer).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeEnvelope<'a> {
+    id: &'a str,
+    action: &'a str,
+    args: &'a serde_json::Value,
+    deadline_ms: i64,
+}
+
+/// Remove every expired pending entry. Called before each insert/resolve so
+/// timeouts are exact-ish without a timer wheel.
+fn sweep_expired(now_ms: i64) {
+    let mut guard = match PENDING.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    let map = guard.get_or_insert_with(HashMap::new);
+    let expired: Vec<String> = map
+        .iter()
+        .filter(|(_, p)| p.deadline_ms <= now_ms)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in expired {
+        if let Some(p) = map.remove(&id) {
+            // Resolving with an error wakes the awaiting caller.
+            let _ = p.tx.send(ControlResponse {
+                id,
+                ok: false,
+                data: serde_json::Value::Null,
+                error: "control call timed out (webview did not answer)".into(),
+            });
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// The agent tool's entry point. Validates, audits, emits to the webview
+/// and awaits the correlated response.
+#[tauri::command]
+pub async fn control_call(
+    app: tauri::AppHandle,
+    action: String,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let action = action.trim().to_string();
+    if action.is_empty() || action.len() > 128 {
+        return Err("invalid action name".into());
+    }
+    if !action
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_')
+    {
+        return Err("invalid action name".into());
+    }
+    let args = args.unwrap_or(serde_json::Value::Null);
+    let args_len = serde_json::to_string(&args).map_err(|e| e.to_string())?.len();
+    if args_len > MAX_ARGS_BYTES {
+        return Err(format!("args too large: {args_len} bytes (max {MAX_ARGS_BYTES})"));
+    }
+
+    sweep_expired(now_ms());
+
+    let id = format!("ctl-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
+    let deadline = now_ms() + PENDING_TIMEOUT_MS as i64;
+
+    // Register BEFORE emitting: a fast bridge could otherwise answer before
+    // the sender is parked, losing the response.
+    let (tx, rx) = tokio::sync::oneshot::channel::<ControlResponse>();
+    {
+        let mut guard = match PENDING.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard
+            .get_or_insert_with(HashMap::new)
+            .insert(id.clone(), Pending { tx, deadline_ms: deadline });
+    }
+
+    let envelope = BridgeEnvelope {
+        id: &id,
+        action: &action,
+        args: &args,
+        deadline_ms: deadline,
+    };
+    if let Err(e) = app.emit("kai-control-request", &envelope) {
+        // Take the entry back down so it cannot time out on a dead emitter.
+        if let Ok(mut guard) = PENDING.lock() {
+            if let Some(map) = guard.as_mut() {
+                map.remove(&id);
+            }
+        }
+        return Err(format!("emit failed: {e}"));
+    }
+
+    // Audit AFTER the emit - the summary line records the action taken, and
+    // audit_append is scrubbed + newline-flattened (secret-shaped args never
+    // reach disk).
+    crate::modules::audit::audit_append(
+        "control.exec".into(),
+        "control_plane".into(),
+        format!("{action} {args_len}b"),
+        "".into(),
+    );
+
+    let result = rx.await;
+    // Self-healing sweep: this call's own wait expired it or it is answered;
+    // either way clear the dead wood so the map stays bounded.
+    sweep_expired(now_ms());
+
+    match result {
+        Ok(resp) => {
+            if resp.ok {
+                Ok(resp.data)
+            } else if resp.error.is_empty() {
+                Err("control action failed (no detail)".into())
+            } else {
+                Err(resp.error)
+            }
+        }
+        // Sender dropped without answering - the webview answered twice or
+        // was torn down mid-flight. Either is a transport fault.
+        Err(_) => Err("control call dropped (webview answered twice or closed)".into()),
+    }
+}
+
+/// The webview bridge's answer. Resolves exactly one pending call; unknown
+/// or expired ids are ignored (the awaiting caller already timed out).
+#[tauri::command]
+pub fn control_respond(response: ControlResponse) -> Result<(), String> {
+    let mut guard = match PENDING.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    let map = guard.get_or_insert_with(HashMap::new);
+    if let Some(p) = map.remove(&response.id) {
+        let _ = p.tx.send(ControlResponse {
+            id: response.id,
+            ok: response.ok,
+            data: response.data,
+            error: response.error,
+        });
+    }
+    Ok(())
+}
+
+/// Catalog of actions the CURRENT webview bridge can dispatch. Answered by
+/// the webview itself through the same round-trip, so the list is always
+/// live (never a stale Rust-side copy). Used by the agent tool to describe
+/// itself and by tests to pin drift between Rust and TS.
+#[tauri::command]
+pub async fn control_capabilities(
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    let response = control_call(
+        app,
+        "catalog".into(),
+        Some(serde_json::json!({})),
+    )
+    .await?;
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_name_validation_rejects_path_shapes() {
+        // The name check runs inside control_call (command layer); the same
+        // predicate is pinned here so a refactor cannot silently loosen it.
+        let ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '_';
+        assert!("project.list".chars().all(ok));
+        assert!("session.read_transcript".chars().all(ok));
+        assert!(!"project/..".chars().all(ok));
+        // "".chars().all(ok) is vacuously TRUE (chars() is empty) - the
+        // command layer guards the empty case with is_empty() BEFORE this
+        // predicate. Pin that ordering too.
+        assert!("".chars().all(ok));
+        assert!("".is_empty());
+        assert!(!"Project.List".chars().all(ok));
+        assert!(!"a b".chars().all(ok));
+    }
+
+    #[test]
+    fn control_response_survives_json_round_trip() {
+        let resp = ControlResponse {
+            id: "ctl-1".into(),
+            ok: true,
+            data: serde_json::json!({ "projects": [] }),
+            error: String::new(),
+        };
+        let json = serde_json::to_string(&resp).unwrap();
+        let back: ControlResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.id, "ctl-1");
+        assert!(back.ok);
+        assert_eq!(back.data["projects"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn sweep_expired_wakes_waiters_with_timeout_error() {
+        // Park a sender whose deadline already passed, sweep, and confirm
+        // the receiver gets the timeout error (never a hang).
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<ControlResponse>();
+        let mut guard = PENDING.lock().unwrap();
+        let map = guard.get_or_insert_with(HashMap::new);
+        map.insert(
+            "ctl-old".into(),
+            Pending { tx, deadline_ms: now_ms() - 1 },
+        );
+        drop(guard);
+        sweep_expired(now_ms());
+        let resp = rx.try_recv().expect("waiter must be woken");
+        assert!(!resp.ok);
+        assert!(resp.error.contains("timed out"));
+    }
+}

@@ -109,10 +109,18 @@ import type { SearchAddon } from "@xterm/addon-search";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
+import { installControlBridge } from "@/modules/control/controlBridge";
 
 
 // Initialize agent bus event handlers once.
 initBusHandlers();
+
+// KAI CONTROL PLANE bridge (2026-12-16): the webview half of the agent's
+// app-wide control envelope. Fire-and-forget install - a bridge failure
+// must never block boot (the agent tool errors per-call instead).
+void installControlBridge().catch((e) =>
+  console.warn("[kai] control bridge install failed:", e),
+);
 
 /**
  * Session-stamp child (2026-11-02 switch-freeze fix): the GLOBAL
