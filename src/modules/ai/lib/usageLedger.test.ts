@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   aggregateUsage,
@@ -206,5 +207,31 @@ describe("formatUsd", () => {
     expect(formatUsd(0)).toBe("$0.00");
     expect(formatUsd(0.0042)).toBe("$0.0042");
     expect(formatUsd(1.234)).toBe("$1.23");
+  });
+});
+
+describe("ledger retention covers the 30d cost-tracker range (2026-12-16)", () => {
+  // Regression pins: at ~750 rows/day of heavy use, a 30-day window needs
+  // ~22.5k rows. The old 4000-row UI cap truncated in ~2 days AND the Rust
+  // side kept only one .1 rotation (~4 MB). Both caps must stay above a
+  // 30-day budget - pin a conservative 20k floor for the UI cap.
+  const here = new URL(".", import.meta.url);
+  const readSrc = (rel: string) => readFileSync(new URL(rel, here), "utf8");
+
+  it("the UI read cap is at least 20k rows (30d of heavy use)", () => {
+    const ui = readSrc("../../../settings/sections/ModelsSection.tsx");
+    const m = ui.match(/const LEDGER_READ_CAP = ([\d_]+)/);
+    expect(m, "LEDGER_READ_CAP constant must exist").not.toBeNull();
+    expect(Number(m![1]!.replace(/_/g, ""))).toBeGreaterThanOrEqual(20_000);
+  });
+
+  it("the Rust READ_LIMIT sits above the UI cap and rotation keeps multiple generations", () => {
+    const rust = readSrc("../../../../src-tauri/src/modules/usage_ledger.rs");
+    const limit = rust.match(/const READ_LIMIT: usize = ([\d_]+)/);
+    const gens = rust.match(/const GENERATIONS: usize = ([\d_]+)/);
+    expect(limit).not.toBeNull();
+    expect(gens).not.toBeNull();
+    expect(Number(limit![1]!.replace(/_/g, ""))).toBeGreaterThanOrEqual(20_000);
+    expect(Number(gens![1]!.replace(/_/g, ""))).toBeGreaterThanOrEqual(8);
   });
 });

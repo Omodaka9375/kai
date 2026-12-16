@@ -25,13 +25,20 @@ use std::sync::Mutex;
 
 use super::audit::{one_line, scrub};
 
-/// Rotate the ledger when it exceeds 2 MB. One row is ~300 bytes, so 2 MB is
-/// roughly 7k requests; the `.1` rotation keeps another 2 MB of history.
+/// Rotate the ledger when it exceeds 2 MB. One row is ~430 bytes, so 2 MB is
+/// roughly 5k requests. Up to `GENERATIONS` rotated files are kept (32 MB
+/// total ≈ 75k rows ≈ 30+ days of heavy use) so the Cost Tracker's 30d/6mo
+/// ranges have real data behind them instead of the newest couple of days.
 const ROTATE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Hard cap on rows returned by one read (the UI aggregates; it never needs
-/// the full file in one shot).
-const READ_LIMIT: usize = 20_000;
+/// Rotated generations kept on disk: `.1` (newest) … `.16` (oldest), plus
+/// the live file. Raised from a single `.1` sibling (2026-12-16): one
+/// rotation kept only ~4 MB, so any range longer than a few days truncated.
+const GENERATIONS: usize = 16;
+
+/// Hard cap on rows returned by one read. Sized above the full retention
+/// (17 × 2 MB ≈ 80k rows) so a 30-day read never truncates on the cap.
+const READ_LIMIT: usize = 100_000;
 
 static LEDGER_LOCK: Mutex<()> = Mutex::new(());
 
@@ -133,7 +140,8 @@ fn usage_ledger_append_inner(rows_json: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Rotate `<file>` → `<file>.1` when over the cap (best-effort).
+/// Rotate `<file>` → `<file>.1` when over the cap (best-effort), shifting
+/// older generations down and dropping the oldest past `GENERATIONS`.
 fn rotate_if_needed(path: &std::path::Path) {
     let Ok(meta) = std::fs::metadata(path) else {
         return;
@@ -141,44 +149,73 @@ fn rotate_if_needed(path: &std::path::Path) {
     if meta.len() < ROTATE_BYTES {
         return;
     }
-    let rotated = {
-        let mut p = path.as_os_str().to_os_string();
-        p.push(".1");
-        PathBuf::from(p)
-    };
-    let _ = std::fs::remove_file(&rotated);
-    let _ = std::fs::rename(path, &rotated);
+    rotate_now(path);
+}
+
+/// Path of generation `n`: 0 is the live file, n >= 1 is the rotated
+/// sibling `<file>.n` (1 = newest rotation).
+fn generation_path(path: &Path, n: usize) -> PathBuf {
+    if n == 0 {
+        return path.to_path_buf();
+    }
+    let mut p = path.as_os_str().to_os_string();
+    p.push(format!(".{n}"));
+    PathBuf::from(p)
+}
+
+/// Shift `.n` → `.n+1` (dropping the oldest past `GENERATIONS`) and move
+/// the live file into `.1`. Best-effort: a locked file just stays put.
+fn rotate_now(path: &Path) {
+    let _ = std::fs::remove_file(generation_path(path, GENERATIONS));
+    for n in (1..GENERATIONS).rev() {
+        let from = generation_path(path, n);
+        if !from.exists() {
+            continue;
+        }
+        let to = generation_path(path, n + 1);
+        // rename fails on an existing target on Windows - remove first.
+        let _ = std::fs::remove_file(&to);
+        if std::fs::rename(&from, &to).is_err() {
+            let _ = std::fs::remove_file(&from);
+        }
+    }
+    let first = generation_path(path, 1);
+    let _ = std::fs::remove_file(&first);
+    let _ = std::fs::rename(path, &first);
 }
 
 /// Read ledger rows, NEWEST first (capped at READ_LIMIT). Corrupt lines are
-/// skipped, not fatal. Folds the `.1` rotation in (oldest first there, then
-/// the live file, then reverse — so the newest live row comes first).
+/// skipped, not fatal. Walks the live file, then `.1`, `.2`, … `.GENERATIONS`
+/// — within a file lines are oldest→newest, so each file is walked in
+/// reverse. Stops as soon as `limit` rows are collected, so a small limit
+/// never parses older generations.
 #[tauri::command]
 pub fn usage_ledger_read(limit: Option<u32>) -> Result<Vec<serde_json::Value>, String> {
     let limit = limit.unwrap_or(2000).clamp(1, READ_LIMIT as u32) as usize;
     let path = ledger_path()?;
-    let rotated = {
-        let mut p = path.as_os_str().to_os_string();
-        p.push(".1");
-        PathBuf::from(p)
-    };
     let mut rows: Vec<serde_json::Value> = Vec::new();
-    for candidate in [&rotated, &path] {
-        let Ok(f) = File::open(candidate) else {
+    for n in 0..=GENERATIONS {
+        let candidate = generation_path(&path, n);
+        let Ok(f) = File::open(&candidate) else {
             continue;
         };
+        let mut file_rows: Vec<serde_json::Value> = Vec::new();
         for line in BufReader::new(f).lines() {
             let Ok(line) = line else { continue };
             if line.trim().is_empty() {
                 continue;
             }
             if let Ok(row) = serde_json::from_str::<serde_json::Value>(&line) {
-                rows.push(row);
+                file_rows.push(row);
+            }
+        }
+        for row in file_rows.into_iter().rev() {
+            rows.push(row);
+            if rows.len() >= limit {
+                return Ok(rows);
             }
         }
     }
-    rows.reverse(); // file order is oldest→newest; UI wants newest first
-    rows.truncate(limit);
     Ok(rows)
 }
 
@@ -216,10 +253,10 @@ pub fn usage_ledger_clear() {
         let year = if month <= 2 { y + 1 } else { y };
         format!("{year:04}{month:02}{d:02}-{h:02}{m:02}{s:02}")
     };
-    let mut candidates = vec![path.clone()];
-    let mut r = path.as_os_str().to_os_string();
-    r.push(".1");
-    candidates.push(PathBuf::from(r));
+    let mut candidates = Vec::with_capacity(GENERATIONS + 1);
+    for n in 0..=GENERATIONS {
+        candidates.push(generation_path(&path, n));
+    }
     for p in candidates {
         if !p.exists() {
             continue;
@@ -368,6 +405,66 @@ mod tests {
         for e in baks {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+
+    #[test]
+    fn read_walks_all_rotated_generations_newest_first() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let p = temp_path("gens");
+        let _ = std::fs::remove_file(&p);
+        for n in 1..=GENERATIONS {
+            let _ = std::fs::remove_file(generation_path(&p, n));
+        }
+        std::env::set_var("KAI_USAGE_LEDGER_PATH", &p);
+        // Live file: rows 100..102 (newest last). Generation .1: 90..92.
+        // Generation .2: 80..82. Older-than-limit rows must stay unreachable
+        // in order: newest-first across generations.
+        std::fs::write(&p, b"{\"modelId\":\"live-0\",\"ts\":100}\n{\"modelId\":\"live-1\",\"ts\":101}\n").unwrap();
+        std::fs::write(generation_path(&p, 1), b"{\"modelId\":\"gen1-0\",\"ts\":90}\n{\"modelId\":\"gen1-1\",\"ts\":91}\n").unwrap();
+        std::fs::write(generation_path(&p, 2), b"{\"modelId\":\"gen2-0\",\"ts\":80}\n").unwrap();
+        let rows = usage_ledger_read(Some(10)).unwrap();
+        let ids: Vec<&str> = rows.iter().filter_map(|r| r["modelId"].as_str()).collect();
+        assert_eq!(ids, vec!["live-1", "live-0", "gen1-1", "gen1-0", "gen2-0"]);
+        // A small limit stops inside the live file without touching older gens.
+        let rows = usage_ledger_read(Some(1)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["modelId"], "live-1");
+        for n in 1..=GENERATIONS {
+            let _ = std::fs::remove_file(generation_path(&p, n));
+        }
+        std::env::remove_var("KAI_USAGE_LEDGER_PATH");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn rotate_shifts_generations_and_drops_the_oldest() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let p = temp_path("rot");
+        let _ = std::fs::remove_file(&p);
+        for n in 1..=GENERATIONS {
+            let _ = std::fs::remove_file(generation_path(&p, n));
+        }
+        // Seed a full generation stack + a live file over the rotate cap.
+        for n in 1..=GENERATIONS {
+            std::fs::write(generation_path(&p, n), format!("{{\"modelId\":\"gen{n}\"}}\n")).unwrap();
+        }
+        let big = vec![b'x'; ROTATE_BYTES as usize + 16];
+        std::fs::write(&p, &big).unwrap();
+        rotate_if_needed(&p);
+        // The live file became .1, old .1 became .2, ... old .16 was dropped.
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(
+                &std::fs::read_to_string(generation_path(&p, 2)).unwrap()
+            )
+            .unwrap()["modelId"],
+            "gen1"
+        );
+        assert!(!generation_path(&p, GENERATIONS + 1).exists());
+        for n in 1..=GENERATIONS {
+            let _ = std::fs::remove_file(generation_path(&p, n));
+        }
+        std::env::remove_var("KAI_USAGE_LEDGER_PATH");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

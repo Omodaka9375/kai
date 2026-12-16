@@ -850,6 +850,13 @@ const SEGMENT_COLORS = [
   "bg-rose-500",
 ] as const;
 
+/** UI read window: the tracker aggregates the newest N ledger rows. Sized
+ *  well above ~30 days of heavy use (~750 rows/day) so the 30d range has real
+ *  data behind it; 6mo/1y remain best-effort within disk retention. The Rust
+ *  read cap (READ_LIMIT) sits above this, and the ledger keeps 17 rotated
+ *  generations (~80k rows) so this window is never disk-starved. */
+const LEDGER_READ_CAP = 60_000;
+
 function CostTrackerBlock() {
   const [report, setReport] = useState<CostReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -859,17 +866,17 @@ function CostTrackerBlock() {
   const [rangeDays, setRangeDays] = useState<7 | 30 | 180 | 365>(30);
   const [metric, setMetric] = useState<"usd" | "tokens">("usd");
   const [rowCap, setRowCap] = useState(false);
+  const coveredSince = report?.perDay[0]?.day ?? null;
   const truncationNotice = rowCap
-    ? `Showing the newest 4000 ledger rows - older history exists beyond the read cap.`
+    ? `Showing the newest ${LEDGER_READ_CAP.toLocaleString()} ledger rows${coveredSince ? ` (back to ${coveredSince})` : ""} - older history exists beyond the read cap.`
     : "";
 
   const load = () => {
-    // Cap the read above the 4000-row UI aggregation window: if the ledger
-    // returned exactly the cap, older rows exist beyond it - surface that.
-    const CAP = 4000;
-    readUsageLedger(CAP)
+    // Cap the read above the UI aggregation window: if the ledger returned
+    // exactly the cap, older rows exist beyond it - surface that.
+    readUsageLedger(LEDGER_READ_CAP)
       .then((rows) => {
-        setRowCap(rows.length >= CAP);
+        setRowCap(rows.length >= LEDGER_READ_CAP);
         setReport(aggregateUsage(rows as UsageLedgerRow[]));
       })
       .catch((e) => setError(String(e)));
@@ -1186,8 +1193,7 @@ function CostTrackerBlock() {
             )}
             {(rowCap || truncationNotice) && (
               <span className="text-[9.5px] text-amber-500">
-                {truncationNotice ??
-                  `Showing the newest ${4000} rows - older history exists beyond the read cap.`}
+                {truncationNotice}
               </span>
             )}
             <div className="flex items-center justify-between">
