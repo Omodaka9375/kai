@@ -274,16 +274,32 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   }, [tabs, activeId]);
   const activeLeafId = activeTerminalTab?.activeLeafId ?? null;
 
-  // CONTROL PLANE tab seam (2026-12-16 P1, hardened by review): only the
-  // ACTIVE project registers the tab family. All projects stay mounted
-  // (invisible), so an un-gated registration let a background project's
-  // tab change STEAL the seam and close/activate ANOTHER project's tabs.
-  // registerAppSeam MERGES (never overwrites), so when this workspace
-  // deactivates, a later active workspace's registration replaces the tab
-  // closures; the project closures from AppShell survive the merge.
-  const isActive = useWorkspaceActive();
+  // CONTROL PLANE tab seam (2026-12-16 P1, hardened by review round 2):
+  // only the ACTIVE project registers the tab family. All projects stay
+  // mounted (invisible), so an un-gated registration let a background
+  // project's tab change STEAL the seam and close/activate ANOTHER
+  // project's tabs. registerAppSeam MERGES (never overwrites), so when
+  // this workspace deactivates, a later active workspace's registration
+  // replaces the tab closures; the project closures from AppShell survive
+  // the merge.
+  // ACTIVATION READ VIA isActiveRef (review round 2): the body must not
+  // subscribe to the activation context - that subscription re-renders
+  // this whole tree on every switch (the 2026-11-02 switch-lag regression
+  // the activation context exists to remove, pinned by multiProject.test).
+  // ActiveRefSink keeps the ref current; the seam effect below depends on
+  // the derived `seamGate` state, which the ActiveRefSink-triggered
+  // `syncSeamGate` callback flips when a switch changes activation.
+  const [seamGate, setSeamGate] = useState(false);
+  const syncSeamGate = useCallback(() => {
+    setSeamGate(isActiveRef.current);
+  }, []);
+  // Runs on every activation flip (ActiveRefSink's effect fires first -
+  // it is mounted BEFORE this body code in the tree) and on tab changes.
   useEffect(() => {
-    if (!isActive) return; // background workspace must not own the tab seam
+    syncSeamGate();
+  }, [runtime?.id, tabs, activeId, closeTab, setActiveId, syncSeamGate]);
+  useEffect(() => {
+    if (!seamGate) return; // background workspace must not own the tab seam
     const runtimeId = runtime?.id ?? null;
     registerAppSeam({
       listTabs: () => ({
@@ -311,7 +327,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
     // the closure's latest state. Deactivation intentionally leaves the
     // (now stale) tab closures in place until another workspace activates
     // - the alternative (clearing the seam) would break mid-switch calls.
-  }, [isActive, runtime?.id, tabs, activeId, closeTab, setActiveId]);
+  }, [seamGate, runtime?.id, tabs, activeId, closeTab, setActiveId, syncSeamGate]);
 
   const searchAddons = useRef<Map<number, SearchAddon>>(new Map());
   const [activeSearchAddon, setActiveSearchAddon] =
