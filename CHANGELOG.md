@@ -4,6 +4,23 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.1.0]
+
+- Control Plane (P0): app-wide observe envelope for the agent - `kai_control` observes every project, session, tab, setting, chat and group through one validated + audited + correlated request/response round-trip.
+- Control Plane (P1): mutating actions (project/session/tab open, close, activate, create, delete, rename; settings get/set) with the tool-level approval card showing the action + target.
+- Control Plane (P2): agent-run drive - `chat.send` prompts ANY session's agent (its runs carry their own approval gates), `chat.stop`/`chat.status`, `approval.list`/`approval.respond` (delegated card answering), and group actions. Power actions (`chat.send`, `approval.respond`) never auto-approve under Allow-all - one predictor with the cross-session carve-out serves the desktop bridge, the card renderer and the persona path.
+- Control Plane (P3): event subscriptions (store transitions fan out to subscribed channels, pruned on failed send + capped) and a token-authed localhost control socket exposing the same actions to external CLI clients (`docs/control-socket.md` + reference Python client). Socket hardening across three review passes: byte-budgeted pre-auth reads (no memory DoS), read timeouts (no idle-slot wedge), one-audit-per-connection on auth refusal (no audit rotation via flood), 0600-at-create token file (no umask window), session-target audit lines.
+- Reviews: three independent full-review passes over the control plane and ledger - all MUSTs/SHOULDs fixed (socket memory DoS + wedged slots, tab seam bound to the outgoing project after a rail switch, ledger race on clear, archive prune deleting the NEWEST history, event-subscription leak, reminders/digest ignoring the mute toggle).
+- Cross-project drive tools (`create_group`, `invite_agent`, `send_to_project`, `stop_participants`, `swarm_member_apply`, `swarm_member_discard`) never auto-approve under Allow-all - the same agent-power class as control-plane power actions.
+- Settings: "Mute desktop notifications" toggle (General) - mutes OS toasts from the digest AND from reminder fires, honored live at fire time.
+- Cost tracker: 30d+ history retained - 16 rotated ledger generations plus the live file (~80k rows), UI read cap 60k rows, truncation notice reads cap+1 (no false alarm exactly-at-cap), and `clear` archives instead of destroying while pruning only the oldest stamps.
+- macOS: traffic lights clear the project rail and header - position moved into the header zone, header/settings content padding widened on IS_MAC, activation read via `isActiveRef` in the tab seam gate.
+- Reflex: typo/alias-tolerant theme resolution (free-form palette arg, alias table, 1-edit tolerance) and themes resolvable by their settings-picker labels.
+- Swarm: first-post mirror skips tool-only textless messages instead of dead-ending.
+- Docs: control-socket guide for external agents (wire protocol, auth, safety rules, working PowerShell/Python snippets).
+
+---
+
 ## [4.0.0]
 
 - Reflex: local fast-path classifier swapped to Minico M2 1.7B a slocal brain.
