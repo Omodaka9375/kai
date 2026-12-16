@@ -46,7 +46,17 @@ export type ControlAction =
         | "terminalScrollback"
         | "zoomLevel";
       value: string | number | boolean;
-    };
+    }
+  // ── chat surface (P2: drive agent runs) ────────────────────────────
+  | { action: "chat.send"; sessionId: string; text: string }
+  | { action: "chat.stop"; sessionId: string }
+  | { action: "chat.status"; sessionId?: string }
+  | { action: "approval.list"; sessionId?: string }
+  | { action: "approval.respond"; approvalId: string; approved: boolean; reason?: string }
+  // ── group surface (P2) ────────────────────────────────────────────
+  | { action: "group.list" }
+  | { action: "group.send"; groupId: string; text: string; targetProjectId?: string }
+  | { action: "group.end"; groupId: string };
 
 export type ControlActionInput =
   | { action: "project.list"; args?: undefined }
@@ -66,7 +76,18 @@ export type ControlActionInput =
   | { action: "tab.close"; args: { tabId: number } }
   | { action: "tab.activate"; args: { tabId: number } }
   | { action: "settings.get"; args?: undefined }
-  | { action: "settings.set"; args: { key: string; value: string | number | boolean } };
+  | { action: "settings.set"; args: { key: string; value: string | number | boolean } }
+  | { action: "chat.send"; args: { sessionId: string; text: string } }
+  | { action: "chat.stop"; args: { sessionId: string } }
+  | { action: "chat.status"; args?: { sessionId?: string } }
+  | { action: "approval.list"; args?: { sessionId?: string } }
+  | {
+      action: "approval.respond";
+      args: { approvalId: string; approved: boolean; reason?: string };
+    }
+  | { action: "group.list"; args?: undefined }
+  | { action: "group.send"; args: { groupId: string; text: string; targetProjectId?: string } }
+  | { action: "group.end"; args: { groupId: string } };
 
 /** Wire shape the bridge receives (event payload). */
 export type ControlRequestPayload = {
@@ -101,10 +122,18 @@ export const CONTROL_ACTIONS: readonly string[] = [
   "tab.activate",
   "settings.get",
   "settings.set",
+  "chat.send",
+  "chat.stop",
+  "chat.status",
+  "approval.list",
+  "approval.respond",
+  "group.list",
+  "group.send",
+  "group.end",
 ] as const;
 
-/** Actions that mutate app state. P1 needsApproval surface: the agent tool
- *  gates these behind the approval card; reads stay auto-execute. */
+/** Actions that mutate app state or drive agent runs. The agent tool gates
+ *  these behind the approval card; reads stay auto-execute. */
 export const CONTROL_MUTATING_ACTIONS: readonly string[] = [
   "project.open",
   "project.close",
@@ -116,4 +145,19 @@ export const CONTROL_MUTATING_ACTIONS: readonly string[] = [
   "tab.close",
   "tab.activate",
   "settings.set",
+  "chat.send",
+  "chat.stop",
+  "approval.respond",
+  "group.send",
+  "group.end",
+] as const;
+
+/** HIGHEST-CAUTION actions: these let an agent influence OTHER agent runs
+ *  (spawn runs in any session via chat.send, or answer approval cards via
+ *  approval.respond - which is the permission boundary itself). These are
+ *  never eligible for standing-authority Always-Allow and the tool-level
+ *  card must name the target session + action explicitly. */
+export const CONTROL_AGENT_POWER_ACTIONS: readonly string[] = [
+  "chat.send",
+  "approval.respond",
 ] as const;

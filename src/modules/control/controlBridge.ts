@@ -372,7 +372,191 @@ const handlers: Record<string, Handler> = {
         throw new Error(`setting not controllable: ${key}`);
     }
   },
+
+  // ── CHAT DRIVE (P2): the agent's power over other agent runs. The
+  // card name + target session ride the tool call; every run started
+  // through chat.send is a NORMAL agent run with its own approval gates.
+  "chat.send": async (args) => {
+    const sessionId = String(args.sessionId ?? "");
+    const text = String(args.text ?? "");
+    if (!sessionId) throw new Error("sessionId is required");
+    if (!text.trim()) throw new Error("text is required (empty message)");
+    if (text.length > 200_000) throw new Error("text too long (max 200k chars)");
+    const store = await chatStore();
+    if (!store.sessions.some((s) => s.id === sessionId)) {
+      throw new Error(`unknown session: ${sessionId}`);
+    }
+    // injectMessage's contract: idle -> wake the run; busy -> the text
+    // lands in history as a ride-along and the model sees it next turn.
+    // We do NOT hijack busy runs - same passive contract as watch fires.
+    // Busy state is read BEFORE the injection via the session-meta getter.
+    const { getSessionAgentMeta } = await import("@/modules/ai/store/chatStore");
+    const meta = getSessionAgentMeta(sessionId);
+    const wasBusy =
+      meta.status === "streaming" ||
+      meta.status === "thinking" ||
+      meta.status === "awaiting-approval";
+    await store.injectMessage(sessionId, text);
+    return { sessionId, delivered: true, wasBusy };
+  },
+
+  "chat.stop": async (args) => {
+    const sessionId = String(args.sessionId ?? "");
+    if (!sessionId) throw new Error("sessionId is required");
+    const mod = await import("@/modules/ai/store/chatStore");
+    if (!mod.useChatStore.getState().sessions.some((s) => s.id === sessionId)) {
+      throw new Error(`unknown session: ${sessionId}`);
+    }
+    // stopSession is the Stop button's exact path (shells, media tasks,
+    // abort controller, interrupted-tool settle). Stopping an IDLE session
+    // is a safe no-op there by construction.
+    mod.stopSession(sessionId);
+    return { sessionId, stopped: true };
+  },
+
+  "chat.status": async (args) => {
+    const sessionId = args.sessionId ? String(args.sessionId) : null;
+    const { getSessionAgentMeta } = await import("@/modules/ai/store/chatStore");
+    if (sessionId) {
+      const meta = getSessionAgentMeta(sessionId);
+      return { sessionId, status: meta.status, step: meta.step ?? null };
+    }
+    const store = await chatStore();
+    const statuses: Record<string, { status: string; step: string | null }> = {};
+    for (const s of store.sessions) {
+      const meta = getSessionAgentMeta(s.id);
+      statuses[s.id] = { status: meta.status, step: meta.step ?? null };
+    }
+    return { statuses, activeSessionId: store.activeSessionId };
+  },
+
+  "approval.list": async (args) => {
+    const sessionId = args.sessionId ? String(args.sessionId) : null;
+    const { ensureChatHydrated, useChatStore } = await import(
+      "@/modules/ai/store/chatStore"
+    );
+    const { hasPendingApprovals } = await import(
+      "@/modules/ai/store/approvalResponses"
+    );
+    const store = useChatStore.getState();
+    const targets = sessionId
+      ? store.sessions.filter((s) => s.id === sessionId)
+      : store.sessions;
+    const pending: Array<{
+      sessionId: string;
+      approvalId: string;
+      toolName: string;
+      summary: string;
+    }> = [];
+    for (const s of targets) {
+      const chat = await ensureChatHydrated(s.id);
+      if (!hasPendingApprovals(chat)) continue;
+      // Pending approval parts carry state "approval-requested" + an
+      // approval.id (the SDK's shape - the same keys applyApprovalResponse
+      // matches on). toolName may live as toolName or via the dynamic-tool
+      // type name ("tool-<name>").
+      for (const m of chat.messages) {
+        if (m.role !== "assistant") continue;
+        for (const p of m.parts ?? []) {
+          const part = p as {
+            type?: string;
+            state?: string;
+            approval?: { id?: string };
+            toolName?: string;
+            input?: unknown;
+          };
+          if (part.state !== "approval-requested") continue;
+          const id = part.approval?.id ?? "";
+          if (!id) continue;
+          const toolName =
+            part.toolName ??
+            (part.type?.startsWith("tool-") ? part.type.slice(5) : "unknown");
+          pending.push({
+            sessionId: s.id,
+            approvalId: id,
+            toolName,
+            summary: summarizeInput(part.input),
+          });
+        }
+      }
+    }
+    return { pending };
+  },
+
+  "approval.respond": async (args) => {
+    const approvalId = String(args.approvalId ?? "");
+    const approved = args.approved === true;
+    const reason = args.reason ? String(args.reason) : undefined;
+    if (!approvalId) throw new Error("approvalId is required");
+    // HUMAN DELEGATION, not self-approval: this answers a card that is
+    // pending for a USER-owned session. The agent's OWN approvals keep
+    // flowing through its own bridge - the approvalResponders map routes
+    // by owning session, and a control-plane respond is indistinguishable
+    // from a user click on that session's card. The kai_control card the
+    // USER approved is the delegation.
+    const store = await chatStore();
+    const responder = store.respondToApproval;
+    responder(approvalId, approved, reason);
+    return { approvalId, approved };
+  },
+
+  "group.list": async () => {
+    const { getGroups } = await import("@/modules/ai/store/groupChatStore");
+    return {
+      groups: getGroups().map((g) => ({
+        id: g.id,
+        name: g.name,
+        ended: g.endedAt !== null,
+        swarm: Boolean(g.swarm),
+        participants: g.participants.map((p) => ({
+          projectId: p.projectId,
+          name: p.name,
+        })),
+        messageCount: g.messages.length,
+      })),
+    };
+  },
+
+  "group.send": async (args) => {
+    const groupId = String(args.groupId ?? "");
+    const text = String(args.text ?? "");
+    const targetProjectId = args.targetProjectId
+      ? String(args.targetProjectId)
+      : undefined;
+    if (!groupId) throw new Error("groupId is required");
+    if (!text.trim()) throw new Error("text is required");
+    const { sendGroupMessage, getGroup } = await import(
+      "@/modules/ai/store/groupChatStore"
+    );
+    if (!getGroup(groupId)) throw new Error(`unknown group: ${groupId}`);
+    const routed = await sendGroupMessage(groupId, text, targetProjectId);
+    return { groupId, routed };
+  },
+
+  "group.end": async (args) => {
+    const groupId = String(args.groupId ?? "");
+    if (!groupId) throw new Error("groupId is required");
+    const { endGroupChat, getGroup } = await import(
+      "@/modules/ai/store/groupChatStore"
+    );
+    if (!getGroup(groupId)) throw new Error(`unknown group: ${groupId}`);
+    await endGroupChat(groupId);
+    return { groupId, ended: true };
+  },
 };
+
+/** Approval summary helper: one human line from a tool-call input. */
+function summarizeInput(input: unknown): string {
+  try {
+    const i = (input ?? {}) as Record<string, unknown>;
+    if (typeof i.command === "string") return i.command.slice(0, 120);
+    if (typeof i.path === "string") return i.path.slice(0, 120);
+    if (typeof i.prompt === "string") return i.prompt.slice(0, 120);
+    return JSON.stringify(i).slice(0, 120);
+  } catch {
+    return "";
+  }
+}
 
 /** App-level seam: project open/close/switch + tab close/activate live in
  *  AppShell's component state (not a store), so AppShell registers closures

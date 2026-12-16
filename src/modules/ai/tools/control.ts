@@ -1,20 +1,18 @@
 /**
  * KAI Control Plane agent tool - the agent's handle on the WHOLE app:
- * every project, session, tab and setting observable and drivable through
- * one envelope.
+ * every project, session, tab, setting, chat and group observable and
+ * drivable through one envelope.
  *
- * P0 shipped READ-ONLY actions (list/observe). P1 adds MUTATING actions
- * (project open/close/activate, session create/activate/delete/rename,
- * tab close/activate, settings.set) - they go through the SAME store
- * functions the UI's own buttons call, so persistence + side effects are
- * identical to a human click.
+ * P0: read-only observe. P1: app mutations (projects/sessions/tabs/
+ * settings). P2: AGENT-RUN DRIVE - chat.send starts runs in any session
+ * (the same injectMessage path watches and Telegram /tell use, so every
+ * spawned run is a normal agent run with its own approval gates),
+ * chat.stop, approval.list/respond (answering another session's card =
+ * the user's delegation via THIS card), and group actions.
  *
- * Approval: mutating actions stop at a card (needsApproval is per-tool
- * statically - the drift gate parses it - so the gate is the tool-level
- * flag PLUS a runtime per-action screen in the bridge contract; the tool
- * flag is true because mutations exist in this registry). Secrets are
- * structurally unreachable: the catalog has no secret-shaped action and
- * the settings handler exposes only cosmetic/behavioral keys.
+ * Approval: the tool-level card gates everything; the card shows the
+ * action + target, so a chat.send to a background session is visible
+ * before it fires. Secrets are structurally unreachable.
  */
 
 import { tool } from "ai";
@@ -26,13 +24,9 @@ import { type ToolContext } from "./context";
 export function buildControlTools(_ctx: ToolContext) {
   return {
     kai_control: tool({
-      // P1: the registry now carries mutating actions, so the tool stops
-      // at a card. Reads ride the same envelope once approved - splitting
-      // into two tools would double the surface for zero safety gain
-      // (the card shows the action + args either way).
       needsApproval: true,
       description:
-        "Observe and control the KAI app itself: list open projects, chat sessions, terminal/editor tabs, read a session's transcript, read/change cosmetic + behavioral settings (theme, font, zoom, vim mode...), open/close/switch projects, create/activate/delete/rename sessions, close/activate tabs. One envelope for every project and session - use it when the user asks about or wants to change the app state beyond THIS chat. Mutating actions require approval (a card); reads are quick. Secrets (API keys, keychain) are NOT reachable through this.",
+        "Observe and control the KAI app itself - every project, session, tab, setting, chat and group. Actions: project.list/open/close/activate, session.list/create/activate/delete/rename, session.read_transcript, tab.list/close/activate, settings.get/set (cosmetic + behavioral keys only), chat.send (prompt ANY session's agent - the run starts there with its own approvals), chat.stop, chat.status, approval.list, approval.respond (answer a pending approval card in any session - use only when the user delegated that decision), group.list/send/end. Use it when the user asks about or wants to change app state beyond THIS chat, or asks you to prompt/stop/check another project's agent. Mutating and run-driving actions require the approval card. Secrets (API keys, keychain) are NOT reachable.",
       inputSchema: z.object({
         action: z
           .string()
@@ -44,7 +38,7 @@ export function buildControlTools(_ctx: ToolContext) {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "Action arguments (root, projectId, sessionId, tabId, key/value, limit...)",
+            "Action arguments (root, projectId, sessionId, tabId, key/value, text, groupId, approvalId/approved...)",
           ),
       }),
       execute: async ({ action, args }) => {

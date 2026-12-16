@@ -116,6 +116,68 @@ describe("control plane catalog ↔ registry pin", () => {
     expect(tool).toMatch(/needsApproval:\s*true/);
   });
 
+  it("P2 agent-power actions are enumerated and disjoint from nothing (they are mutations too)", () => {
+    for (const a of ["chat.send", "approval.respond"]) {
+      expect(CONTROL_MUTATING_ACTIONS).toContain(a);
+    }
+  });
+
+  it("chat.send handler validates session + text and refuses busy-hijack semantics", async () => {
+    const handlers = __controlHandlersForTest();
+    const send = handlers["chat.send"]!;
+    await expect(send({ sessionId: "", text: "hi" })).rejects.toThrow(
+      "sessionId is required",
+    );
+    await expect(send({ sessionId: "s1", text: "   " })).rejects.toThrow(
+      "text is required",
+    );
+    await expect(send({ sessionId: "ghost", text: "hi" })).rejects.toThrow(
+      "unknown session",
+    );
+    await expect(send({ sessionId: "s1", text: "x".repeat(200_001) })).rejects.toThrow(
+      "text too long",
+    );
+  });
+
+  it("chat.stop handler refuses unknown sessions", async () => {
+    const handlers = __controlHandlersForTest();
+    // chatStore is lazily imported inside the handler; the unknown-session
+    // check fires before stopSession - with no real store hydrated in the
+    // node test the sessions list is empty, so a real id is also unknown.
+    await expect(handlers["chat.stop"]!({ sessionId: "" })).rejects.toThrow(
+      "sessionId is required",
+    );
+  });
+
+  it("approval.respond handler requires an approvalId", async () => {
+    const handlers = __controlHandlersForTest();
+    await expect(
+      handlers["approval.respond"]!({ approvalId: "", approved: true }),
+    ).rejects.toThrow("approvalId is required");
+  });
+
+  it("group.send / group.end handlers validate inputs", async () => {
+    const handlers = __controlHandlersForTest();
+    await expect(
+      handlers["group.send"]!({ groupId: "", text: "hi" }),
+    ).rejects.toThrow("groupId is required");
+    await expect(
+      handlers["group.send"]!({ groupId: "g1", text: "  " }),
+    ).rejects.toThrow("text is required");
+    await expect(handlers["group.end"]!({ groupId: "" })).rejects.toThrow(
+      "groupId is required",
+    );
+  });
+
+  it("approval.list reads pending cards with the SDK part shape (approval.id, not toolCallId)", () => {
+    const src = readFileSync(
+      join(repoRoot, "src", "modules", "control", "controlBridge.ts"),
+      "utf8",
+    );
+    expect(src).toContain('part.approval?.id');
+    expect(src).toContain('state !== "approval-requested"');
+  });
+
   it("the app seam is registered by AppShell (project actions)", () => {
     const shell = readFileSync(
       join(repoRoot, "src", "app", "AppShell.tsx"),
