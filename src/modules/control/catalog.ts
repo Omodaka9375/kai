@@ -7,28 +7,66 @@
  * This file is the SINGLE source of truth: Rust carries no per-action
  * knowledge (only transport + audit), so TS here defines what exists and
  * controlCatalog.test.ts pins the bridge's registry against it.
+ *
+ * READ-ONLY (P0): *list / *get / *read_*.
+ * MUTATING (P1): everything else. The agent tool flips to needsApproval:
+ * true when the caller's session is not the user's own keyboard; the
+ * STANDING_AUTHORITY review governs any further Always-Allow surface.
  */
 
 export type ControlAction =
   // ── project surface ──────────────────────────────────────────────
   | { action: "project.list" }
+  | { action: "project.open"; root: string }
+  | { action: "project.close"; projectId: string }
+  | { action: "project.activate"; projectId: string }
   // ── session surface (chat conversations) ─────────────────────────
   | { action: "session.list"; projectId?: string }
+  | { action: "session.create" }
+  | { action: "session.activate"; sessionId: string }
+  | { action: "session.delete"; sessionId: string }
+  | { action: "session.rename"; sessionId: string; title: string }
   | { action: "session.read_transcript"; sessionId: string; limit?: number }
   // ── tab surface (terminal/editor/preview tabs of the ACTIVE project) ──
   | { action: "tab.list" }
+  | { action: "tab.close"; tabId: number }
+  | { action: "tab.activate"; tabId: number }
   // ── settings (cosmetic + behavioral; secrets are NEVER reachable) ──
-  | { action: "settings.get" };
+  | { action: "settings.get" }
+  | {
+      action: "settings.set";
+      key:
+        | "theme"
+        | "uiThemeId"
+        | "editorTheme"
+        | "vimMode"
+        | "editorWordWrap"
+        | "showHidden"
+        | "terminalFontSize"
+        | "terminalScrollback"
+        | "zoomLevel";
+      value: string | number | boolean;
+    };
 
 export type ControlActionInput =
   | { action: "project.list"; args?: undefined }
+  | { action: "project.open"; args: { root: string } }
+  | { action: "project.close"; args: { projectId: string } }
+  | { action: "project.activate"; args: { projectId: string } }
   | { action: "session.list"; args?: { projectId?: string } }
+  | { action: "session.create"; args?: undefined }
+  | { action: "session.activate"; args: { sessionId: string } }
+  | { action: "session.delete"; args: { sessionId: string } }
+  | { action: "session.rename"; args: { sessionId: string; title: string } }
   | {
       action: "session.read_transcript";
       args: { sessionId: string; limit?: number };
     }
   | { action: "tab.list"; args?: undefined }
-  | { action: "settings.get"; args?: undefined };
+  | { action: "tab.close"; args: { tabId: number } }
+  | { action: "tab.activate"; args: { tabId: number } }
+  | { action: "settings.get"; args?: undefined }
+  | { action: "settings.set"; args: { key: string; value: string | number | boolean } };
 
 /** Wire shape the bridge receives (event payload). */
 export type ControlRequestPayload = {
@@ -49,8 +87,33 @@ export type ControlResponsePayload = {
  *  exactly this set (pinned by controlCatalog.test.ts). */
 export const CONTROL_ACTIONS: readonly string[] = [
   "project.list",
+  "project.open",
+  "project.close",
+  "project.activate",
   "session.list",
+  "session.create",
+  "session.activate",
+  "session.delete",
+  "session.rename",
   "session.read_transcript",
   "tab.list",
+  "tab.close",
+  "tab.activate",
   "settings.get",
+  "settings.set",
+] as const;
+
+/** Actions that mutate app state. P1 needsApproval surface: the agent tool
+ *  gates these behind the approval card; reads stay auto-execute. */
+export const CONTROL_MUTATING_ACTIONS: readonly string[] = [
+  "project.open",
+  "project.close",
+  "project.activate",
+  "session.create",
+  "session.activate",
+  "session.delete",
+  "session.rename",
+  "tab.close",
+  "tab.activate",
+  "settings.set",
 ] as const;

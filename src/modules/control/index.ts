@@ -8,8 +8,9 @@ export {
 } from "./catalog";
 export {
   installControlBridge,
+  registerAppSeam,
   registerTabReader,
   __resetControlBridgeForTest,
   __controlHandlersForTest,
-  __KNOWN_ACTIONS,
+  __setAppSeamForTest,
 } from "./controlBridge";

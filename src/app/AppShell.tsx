@@ -12,6 +12,7 @@ import {
   subscribeProjectAgentStatus,
 } from "@/modules/ai/store/projectStatus";
 import { hydrateGroups, removeProjectFromGroups } from "@/modules/ai/store/groupChatStore";
+import { registerAppSeam } from "@/modules/control/controlBridge";
 import { GroupChatPanel } from "@/modules/ai/components/GroupChatPanelView";
 import { ProjectChatGrid, SwitchProjectContextProvider } from "@/modules/ai/components/ProjectChatGrid";
 import { useProjectChatGridStore } from "@/modules/ai/store/projectChatGrid";
@@ -367,6 +368,41 @@ export default function App() {
       if (!merged.icon && !merged.color) delete next[key];
       else next[key] = merged;
       return next;
+    });
+  }, []);
+
+  // CONTROL PLANE project seam (2026-12-16 P1): project open/close/switch
+  // live in THIS component's state, so the control bridge reaches them via
+  // a registered seam instead of importing React. The control agent's
+  // approval card is the close confirmation the AlertDialog would ask for.
+  useEffect(() => {
+    registerAppSeam({
+      openProject: async (root: string) => {
+        const runtime = createProjectRuntime(root, LOCAL_WORKSPACE);
+        if (!projectsRef.current.some((p) => p.id === runtime.id)) {
+          setProjects((current) =>
+            current.some((p) => p.id === runtime.id) ? current : [...current, runtime],
+          );
+        }
+        setActiveId(runtime.id);
+        return runtime.id;
+      },
+      closeProject: (projectId: string) => {
+        const project = projectsRef.current.find((p) => p.id === projectId);
+        if (!project) return false;
+        void removeProjectFromGroups(projectId);
+        setProjects((current) => current.filter((p) => p.id !== projectId));
+        setActiveId((current) => {
+          if (current !== projectId) return current;
+          const rest = projectsRef.current.filter((p) => p.id !== projectId);
+          return rest.length ? rest[rest.length - 1]!.id : null;
+        });
+        return true;
+      },
+      switchProject: (projectId: string) => {
+        if (!projectsRef.current.some((p) => p.id === projectId)) return;
+        startTransition(() => setActiveId(projectId));
+      },
     });
   }, []);
 

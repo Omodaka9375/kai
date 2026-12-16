@@ -5,32 +5,54 @@
  *     error at runtime; missing handler = silent hole).
  *  2. Rust pin: the Rust side registers exactly the three commands the
  *     TS side invokes (source-scan, same pattern as codeMode.test.ts).
- *  3. Read-only pin: P0 catalog carries NO mutating action name.
+ *  3. Approval-class pins: mutating actions are enumerated; P0's
+ *     read-only set remains intact.
+ *  4. Handler behavior: session.rename/delete/activate validate inputs,
+ *     refuse unknown sessions, guard the active-session delete.
  */
 
 import { readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
-import { CONTROL_ACTIONS } from "./catalog";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Tauri APIs are module-level imports in the bridge - mocked like
+// chatStore.test.ts does (listen returns a no-op unlisten; invoke is a spy
+// the handler tests never need to resolve).
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+}));
+
+import { CONTROL_ACTIONS, CONTROL_MUTATING_ACTIONS } from "./catalog";
 import {
   __controlHandlersForTest,
   __resetControlBridgeForTest,
+  __setAppSeamForTest,
+  installControlBridge,
 } from "./controlBridge";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..", "..");
 
+beforeEach(async () => {
+  // Reset drops the registry; reinstall restores the real handlers.
+  __resetControlBridgeForTest();
+  await installControlBridge();
+  // installControlBridge is idempotent-guarded by the unlisten ref, but
+  // reset nulls it - so the second install re-registers. The handlers map
+  // is repopulated by the module import itself (it runs at module scope).
+});
+
 afterEach(() => {
   __resetControlBridgeForTest();
+  __setAppSeamForTest(null);
 });
 
 describe("control plane catalog ↔ registry pin", () => {
   it("every catalog action has a handler", () => {
     const handlers = __controlHandlersForTest();
-    const missing = CONTROL_ACTIONS.filter(
-      (a: string) => !handlers[a],
-    );
+    const missing = CONTROL_ACTIONS.filter((a: string) => !handlers[a]);
     expect(
       missing,
       `catalog actions without a bridge handler: ${missing.join(", ")}`,
@@ -46,6 +68,13 @@ describe("control plane catalog ↔ registry pin", () => {
       stray,
       `bridge handlers not in CONTROL_ACTIONS: ${stray.join(", ")}`,
     ).toEqual([]);
+  });
+
+  it("the mutating set is a subset of the catalog", () => {
+    const stray = CONTROL_MUTATING_ACTIONS.filter(
+      (a) => !(CONTROL_ACTIONS as readonly string[]).includes(a),
+    );
+    expect(stray).toEqual([]);
   });
 
   it("the Rust side registers the three control commands", () => {
@@ -70,21 +99,149 @@ describe("control plane catalog ↔ registry pin", () => {
     expect(tool).toContain('invoke("control_call"');
   });
 
-  it("P0 catalog is read-only (no mutating action names)", () => {
-    const mutating = CONTROL_ACTIONS.filter((a: string) =>
-      /^(open|close|create|delete|activate|set|update|rename|send|stop|respond)\./.test(a),
-    );
-    expect(
-      mutating,
-      `P0 must be read-only; mutating actions present: ${mutating.join(", ")}`,
-    ).toEqual([]);
-  });
-
   it("the agent tool declares needsApproval EXPLICITLY (drift-gate contract)", () => {
     const tool = readFileSync(
       join(repoRoot, "src", "modules", "ai", "tools", "control.ts"),
       "utf8",
     );
     expect(tool).toMatch(/needsApproval:\s*(true|false)/);
+  });
+
+  it("P1 mutating actions stop at a card (tool needsApproval: true)", () => {
+    const tool = readFileSync(
+      join(repoRoot, "src", "modules", "ai", "tools", "control.ts"),
+      "utf8",
+    );
+    // With mutations in the registry the tool-level flag must be true.
+    expect(tool).toMatch(/needsApproval:\s*true/);
+  });
+
+  it("the app seam is registered by AppShell (project actions)", () => {
+    const shell = readFileSync(
+      join(repoRoot, "src", "app", "AppShell.tsx"),
+      "utf8",
+    );
+    expect(shell).toContain("registerAppSeam");
+    expect(shell).toContain("openProject");
+    expect(shell).toContain("closeProject");
+    expect(shell).toContain("switchProject");
+  });
+
+  it("the tab seam is registered by App (tab actions)", () => {
+    const app = readFileSync(join(repoRoot, "src", "app", "App.tsx"), "utf8");
+    expect(app).toContain("registerAppSeam");
+    expect(app).toContain("listTabs");
+    expect(app).toContain("closeTab");
+    expect(app).toContain("activateTab");
+  });
+});
+
+describe("control bridge handler behavior", () => {
+  it("session.rename trims, length-caps and refuses unknown sessions", async () => {
+    const handlers = __controlHandlersForTest();
+    const rename = handlers["session.rename"]!;
+    await expect(
+      rename({ sessionId: "", title: "x" }),
+    ).rejects.toThrow("sessionId is required");
+    await expect(
+      rename({ sessionId: "s1", title: "" }),
+    ).rejects.toThrow("title is required");
+    await expect(
+      rename({ sessionId: "s1", title: "x".repeat(201) }),
+    ).rejects.toThrow("title too long");
+    await expect(
+      rename({ sessionId: "ghost-session", title: "t" }),
+    ).rejects.toThrow("unknown session");
+  });
+
+  it("session.activate refuses unknown sessions", async () => {
+    const handlers = __controlHandlersForTest();
+    const activate = handlers["session.activate"]!;
+    await expect(
+      activate({ sessionId: "ghost-session" }),
+    ).rejects.toThrow("unknown session");
+    await expect(activate({ sessionId: "" })).rejects.toThrow(
+      "sessionId is required",
+    );
+  });
+
+  it("session.delete refuses unknown sessions and guards the active session", async () => {
+    const handlers = __controlHandlersForTest();
+    const del = handlers["session.delete"]!;
+    await expect(del({ sessionId: "ghost-session" })).rejects.toThrow(
+      "unknown session",
+    );
+    // Active-session guard needs a real store; both absence paths verified
+    // above - the active check requires chatStore hydration (integration
+    // surface), so here we pin the GUARD exists in source.
+    const src = readFileSync(
+      join(repoRoot, "src", "modules", "control", "controlBridge.ts"),
+      "utf8",
+    );
+    expect(src).toContain("cannot delete the active session");
+  });
+
+  it("tab.close/activate refuse without a seam and report unknown ids", async () => {
+    const handlers = __controlHandlersForTest();
+    const closeTab = handlers["tab.close"]!;
+    await expect(closeTab({ tabId: 1 })).rejects.toThrow("tab seam not installed");
+    const fake = {
+      closeTab: (id: number) => id === 7,
+      activateTab: (id: number) => id === 7,
+    };
+    __setAppSeamForTest(fake);
+    await expect(closeTab({ tabId: 5 })).rejects.toThrow("unknown tab");
+    const ok = await closeTab({ tabId: 7 });
+    expect(ok).toEqual({ closed: true });
+  });
+
+  it("project.open rejects empty/invalid roots and requires the seam", async () => {
+    const handlers = __controlHandlersForTest();
+    const open = handlers["project.open"]!;
+    await expect(open({ root: "" })).rejects.toThrow("root is required");
+    await expect(open({ root: "bad\0path" })).rejects.toThrow("invalid root path");
+    await expect(open({ root: "D:/some/repo" })).rejects.toThrow(
+      "project seam not installed",
+    );
+  });
+
+  it("project.close/activate require the seam", async () => {
+    const handlers = __controlHandlersForTest();
+    await expect(
+      handlers["project.close"]!({ projectId: "p1" }),
+    ).rejects.toThrow("project seam not installed");
+    await expect(
+      handlers["project.activate"]!({ projectId: "p1" }),
+    ).rejects.toThrow("project seam not installed");
+  });
+
+  it("settings.set refuses non-whitelisted keys (secrets unreachable)", async () => {
+    const handlers = __controlHandlersForTest();
+    const set = handlers["settings.set"]!;
+    for (const key of ["apiKey", "openaiCompatibleBaseURL", "networkPolicy", "nope"]) {
+      await expect(set({ key, value: "x" })).rejects.toThrow(
+        /setting not controllable/,
+      );
+    }
+  });
+
+  it("settings.set validates numeric ranges through the real store setters", async () => {
+    const handlers = __controlHandlersForTest();
+    const set = handlers["settings.set"]!;
+    await expect(set({ key: "terminalFontSize", value: 96 })).rejects.toThrow(
+      /terminalFontSize must be/,
+    );
+    await expect(set({ key: "terminalScrollback", value: 10 })).rejects.toThrow(
+      /terminalScrollback must be/,
+    );
+    await expect(set({ key: "zoomLevel", value: 5 })).rejects.toThrow(
+      /zoomLevel must be/,
+    );
+    await expect(set({ key: "theme", value: "ultra" })).rejects.toThrow(
+      /theme must be/,
+    );
+    await expect(set({ key: "uiThemeId", value: "not-a-theme" })).rejects.toThrow(
+      /unknown uiThemeId/,
+    );
   });
 });

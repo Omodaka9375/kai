@@ -109,7 +109,7 @@ import type { SearchAddon } from "@xterm/addon-search";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { installControlBridge } from "@/modules/control/controlBridge";
+import { installControlBridge, registerAppSeam } from "@/modules/control/controlBridge";
 
 
 // Initialize agent bus event handlers once.
@@ -273,6 +273,39 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
     return t && t.kind === "terminal" ? t : null;
   }, [tabs, activeId]);
   const activeLeafId = activeTerminalTab?.activeLeafId ?? null;
+
+  // CONTROL PLANE tab seam (2026-12-16 P1): this workspace's tab operations
+  // ride a module-level seam so the control bridge can close/activate/list
+  // tabs without owning React state. Registered per mounted project; the
+  // LAST registration wins (only the active project's seam is consulted -
+  // the bridge's tab actions are explicitly ACTIVE-PROJECT scoped).
+  useEffect(() => {
+    const runtimeId = runtime?.id ?? null;
+    registerAppSeam({
+      listTabs: () => ({
+        projectId: runtimeId,
+        tabs: tabs.map((t) => ({
+          id: t.id,
+          kind: t.kind,
+          title: t.title,
+          active: t.id === activeId,
+        })),
+        activeTabId: activeId,
+      }),
+      closeTab: (tabId: number) => {
+        if (!tabs.some((t) => t.id === tabId)) return false;
+        closeTab(tabId);
+        return true;
+      },
+      activateTab: (tabId: number) => {
+        if (!tabs.some((t) => t.id === tabId)) return false;
+        setActiveId(tabId);
+        return true;
+      },
+    });
+    // Intentionally re-registered on every relevant change: the seam reads
+    // the closure's latest state.
+  }, [runtime?.id, tabs, activeId, closeTab, setActiveId]);
 
   const searchAddons = useRef<Map<number, SearchAddon>>(new Map());
   const [activeSearchAddon, setActiveSearchAddon] =
