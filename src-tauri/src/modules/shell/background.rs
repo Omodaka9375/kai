@@ -195,6 +195,7 @@ pub fn spawn(
     project: Option<String>,
     label: Option<String>,
     sandbox_root: Option<String>,
+    sandbox_read_only: bool,
     vault_env: Option<std::collections::HashMap<String, String>>,
 ) -> Result<Arc<BackgroundProc>, String> {
     let trimmed = command.trim().to_string();
@@ -211,13 +212,15 @@ pub fn spawn(
 
     let mut cmd = match sandbox_root.as_deref().filter(|r| !r.is_empty()) {
         Some(root) => {
-            // workspaceOnly: OS confinement (Layer 2); falls through to the
-            // plain command when the platform runner is unavailable. No
-            // watchdog (long-lived by design); instead the in-distro leader
-            // writes a pid file under the project mount so kill() can reap
-            // it — killing the wsl.exe client alone does not reach it.
+            // Active sandbox mode: OS confinement (Layer 2), FAIL CLOSED when
+            // the runner is missing (try_wrap errors — no plain-command
+            // fall-through). No watchdog (long-lived by design); instead the
+            // in-distro leader writes a pid file under the project mount so
+            // kill() can reap it — killing the wsl.exe client alone does not
+            // reach it.
             let spec = crate::modules::sandbox::exec::SandboxSpec {
                 root: std::path::PathBuf::from(root),
+                read_only: sandbox_read_only,
             };
             // In-distro pidfile (under the project mount, drvfs rw). The
             // background record keeps the IN-DISTRO path — kill_in_distro
@@ -227,34 +230,27 @@ pub fn spawn(
                 let mp = crate::modules::sandbox::wsl::mountpoint_for(root);
                 let pid_name = format!("kai-bg-{}-{}.pid", std::process::id(), started_counter());
                 let pid_file = format!("{mp}/.kai-bg/{pid_name}");
-                match crate::modules::sandbox::exec::try_wrap(
+                let wrapped = crate::modules::sandbox::exec::try_wrap(
                     &trimmed,
                     &spec,
                     &workspace,
                     cwd.as_deref(),
                     None,
                     Some(&pid_file),
-                )? {
-                    Some(wrapped) => {
-                        sandbox_pid_file = Some(pid_file);
-                        wrapped
-                    }
-                    None => super::build_oneshot_command(&trimmed, &workspace, cwd.as_deref())?,
-                }
+                )?;
+                sandbox_pid_file = Some(pid_file);
+                wrapped
             }
             #[cfg(not(windows))]
             {
-                match crate::modules::sandbox::exec::try_wrap(
+                crate::modules::sandbox::exec::try_wrap(
                     &trimmed,
                     &spec,
                     &workspace,
                     cwd.as_deref(),
                     None,
                     None,
-                )? {
-                    Some(wrapped) => wrapped,
-                    None => super::build_oneshot_command(&trimmed, &workspace, cwd.as_deref())?,
-                }
+                )?
             }
         }
         None => super::build_oneshot_command(&trimmed, &workspace, cwd.as_deref())?,

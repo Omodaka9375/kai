@@ -86,6 +86,7 @@ pub async fn shell_run_command(
     timeout_secs: Option<u64>,
     workspace: Option<WorkspaceEnv>,
     sandbox_root: Option<String>,
+    sandbox_read_only: Option<bool>,
     env: Option<HashMap<String, String>>,
 ) -> Result<CommandOutput, String> {
     let trimmed = command.trim().to_string();
@@ -118,9 +119,10 @@ pub async fn shell_run_command(
     // runtime stays unblocked.
     let (tx, rx) = mpsc::channel::<Result<CommandOutput, String>>();
     let sandbox = sandbox_root.filter(|s| !s.is_empty());
+    let read_only = sandbox_read_only.unwrap_or(false);
     thread::spawn(move || {
         let _ = tx.send(run_blocking_sandbox(
-            trimmed, cwd_path, workspace, dur, sandbox, resolved_env,
+            trimmed, cwd_path, workspace, dur, sandbox, read_only, resolved_env,
         ));
     });
 
@@ -159,8 +161,7 @@ pub(crate) fn run_blocking_cancellable_pub(
     workspace: WorkspaceEnv,
     dur: Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
-    sandbox_root: Option<&str>,
-    sandbox_fallback_command: Option<&str>,
+    sandbox: Option<(&str, bool)>,
     vault_env: Option<HashMap<String, String>>,
 ) -> Result<CommandOutput, String> {
     run_blocking_cancellable(
@@ -169,19 +170,22 @@ pub(crate) fn run_blocking_cancellable_pub(
         workspace,
         dur,
         cancel,
-        sandbox_root,
-        sandbox_fallback_command,
+        sandbox,
         vault_env,
     )
 }
 
-/// `run_blocking` with an OS-confinement root (workspaceOnly sandbox mode).
+/// `run_blocking` with an OS-confinement root + mode. `read_only = true`
+/// (readOnly) allows reads anywhere and confines WRITES to the project — the
+/// L1 readOnly contract, enforced by the OS. `read_only = false`
+/// (workspaceOnly) confines reads AND writes.
 fn run_blocking_sandbox(
     command: String,
     cwd: Option<String>,
     workspace: WorkspaceEnv,
     dur: Duration,
     sandbox_root: Option<String>,
+    read_only: bool,
     vault_env: Option<HashMap<String, String>>,
 ) -> Result<CommandOutput, String> {
     run_blocking_cancellable(
@@ -190,8 +194,7 @@ fn run_blocking_sandbox(
         workspace,
         dur,
         None,
-        sandbox_root.as_deref(),
-        None,
+        sandbox_root.as_deref().map(|r| (r, read_only)),
         vault_env,
     )
 }
@@ -235,38 +238,34 @@ fn run_blocking_cancellable(
     workspace: WorkspaceEnv,
     dur: Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
-    sandbox_root: Option<&str>,
-    sandbox_fallback_command: Option<&str>,
+    sandbox: Option<(&str, bool)>,
     vault_env: Option<HashMap<String, String>>,
 ) -> Result<CommandOutput, String> {
-    let mut cmd = match sandbox_root.filter(|r| !r.is_empty()) {
-        Some(root) => {
-            // workspaceOnly: OS-confine the whole agent shell (Layer 2). When
-            // the platform runner is missing, try_wrap yields None and L1
-            // stays the gate — same plain command as without a sandbox.
+    let mut cmd = match sandbox.filter(|(r, _)| !r.is_empty()) {
+        Some((root, read_only)) => {
+            // Active sandbox (readOnly or workspaceOnly): OS-confine the whole
+            // agent shell (Layer 2). FAIL CLOSED (2026-12-17 review fix):
+            // try_wrap returns Err when the platform runner is missing, and
+            // that error aborts the command. The old `Ok(None)` fall-through
+            // ran the raw command unconfined whenever bwrap/sandbox-exec/the
+            // kai-sandbox distro was absent — the hole that let a
+            // tokenizer-blind write shape (`node -e`, encoded commands)
+            // escape a readOnly project.
             // The WSL arm needs a watchdog: killing wsl.exe does not kill
             // the in-distro process, so an in-runner `timeout` reaps it.
             let spec = crate::modules::sandbox::exec::SandboxSpec {
                 root: PathBuf::from(root),
+                read_only,
             };
             let watchdog = Some(dur.as_secs().saturating_add(30));
-            match crate::modules::sandbox::exec::try_wrap(
+            crate::modules::sandbox::exec::try_wrap(
                 &command,
                 &spec,
                 &workspace,
                 cwd.as_deref(),
                 watchdog,
                 None,
-            )? {
-                Some(wrapped) => wrapped,
-                // Persistent sessions supply their host-dialect wrapper;
-                // one-shot commands use the original raw command.
-                None => build_oneshot_command(
-                    sandbox_fallback_command.unwrap_or(&command),
-                    &workspace,
-                    cwd.as_deref(),
-                )?,
-            }
+            )?
         }
         None => build_oneshot_command(&command, &workspace, cwd.as_deref())?,
     };
@@ -495,6 +494,7 @@ pub async fn shell_session_run(
     timeout_secs: Option<u64>,
     workspace: Option<WorkspaceEnv>,
     sandbox_root: Option<String>,
+    sandbox_read_only: Option<bool>,
     env: Option<HashMap<String, String>>,
 ) -> Result<SessionRunOutput, String> {
     let session = rwlock_read(&state.sessions)
@@ -510,13 +510,14 @@ pub async fn shell_session_run(
     let resolved_env = resolve_env_refs(&app, &vault, env)?;
     let (tx, rx) = mpsc::channel();
     let sandbox = sandbox_root.filter(|s| !s.is_empty());
+    let read_only = sandbox_read_only.unwrap_or(false);
     thread::spawn(move || {
         let _ = tx.send(session.run(
             command,
             cwd,
             workspace,
             dur,
-            sandbox.as_deref(),
+            sandbox.as_deref().map(|r| (r, read_only)),
             resolved_env,
         ));
     });
@@ -560,6 +561,7 @@ pub async fn shell_bg_spawn(
     project: Option<String>,
     label: Option<String>,
     sandbox_root: Option<String>,
+    sandbox_read_only: Option<bool>,
     env: Option<HashMap<String, String>>,
 ) -> Result<u32, String> {
     // Vault refs resolve before the spawn; the injected values are applied
@@ -588,6 +590,7 @@ pub async fn shell_bg_spawn(
         project,
         label,
         sandbox_root.filter(|s| !s.is_empty()),
+        sandbox_read_only.unwrap_or(false),
         resolved_env,
     )?;
     let mut map = rwlock_write(&state.bg);

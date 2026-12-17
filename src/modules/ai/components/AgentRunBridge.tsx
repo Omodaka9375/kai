@@ -958,7 +958,13 @@ function Bridge({
     // real run end and fires the verify there.
     if (approvalsPending > 0) return;
     const root = runtime?.root ?? useChatStore.getState().live.getWorkspaceRoot();
-    void verifyIfDirtyAtRunEnd(sessionId, root, injectMessage, runtime?.native);
+    void verifyIfDirtyAtRunEnd(
+      sessionId,
+      root,
+      injectMessage,
+      runtime?.native,
+      runtime?.id ?? projectIdForSession(sessionId),
+    );
   }, [runtime, status, sessionId, injectMessage, approvalsPending]);
 
   // ---- Auto-speak finished replies ------------------------------------------

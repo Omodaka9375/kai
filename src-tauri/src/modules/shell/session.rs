@@ -92,7 +92,7 @@ impl ShellSession {
         cwd_hint: Option<String>,
         workspace_hint: Option<WorkspaceEnv>,
         timeout: Duration,
-        sandbox_root: Option<&str>,
+        sandbox: Option<(&str, bool)>,
         vault_env: Option<std::collections::HashMap<String, String>>,
     ) -> Result<SessionRunOutput, String> {
         let _run_guard = mutex_lock(&self.run_lock);
@@ -111,11 +111,11 @@ impl ShellSession {
         }
         let cwd = self.current_cwd();
         let effective_workspace = workspace_hint.unwrap_or_else(|| self.workspace.clone());
-        // When OS-confined (workspaceOnly), the command may run inside a
-        // non-PowerShell runner (busybox sh in the WSL sandbox distro) — the
-        // sentinel tail must then be POSIX, not the PowerShell wrapper the
-        // Windows-local path normally emits.
-        let sandboxed = sandbox_root.is_some_and(|r| !r.is_empty());
+        // When OS-confined (readOnly or workspaceOnly), the command runs
+        // inside a non-PowerShell runner (busybox sh in the WSL sandbox
+        // distro, bwrap, sandbox-exec) — the sentinel tail must then be
+        // POSIX, not the PowerShell wrapper the Windows-local path emits.
+        let sandboxed = sandbox.is_some_and(|(r, _)| !r.is_empty());
         let wrapped = if sandboxed {
             // The native fallback receives a separate host-dialect wrapper,
             // so Windows never tries to parse this POSIX text as PowerShell.
@@ -136,10 +136,7 @@ impl ShellSession {
             return Err("shell session closed".to_string());
         }
         let cwd_for_thread = cwd.clone();
-        let sandbox_root = sandbox_root.map(|s| s.to_string());
-        let fallback = sandboxed.then(||
-            wrap_with_sentinel(&trimmed, &effective_workspace, &self.sentinel)
-        );
+        let sandbox = sandbox.map(|(r, ro)| (r.to_string(), ro));
         thread::spawn(move || {
             let _ = tx.send(super::run_blocking_cancellable_pub(
                 wrapped,
@@ -147,8 +144,7 @@ impl ShellSession {
                 effective_workspace,
                 timeout,
                 Some(&cancel),
-                sandbox_root.as_deref(),
-                fallback.as_deref(),
+                sandbox.as_ref().map(|(r, ro)| (r.as_str(), *ro)),
                 vault_env,
             ));
         });
@@ -408,19 +404,44 @@ mod cancellation_tests {
 
     #[cfg(windows)]
     #[test]
-    fn missing_sandbox_runner_falls_back_to_powershell_not_posix() {
+    fn missing_sandbox_runner_fails_closed_instead_of_running_unconfined() {
+        // 2026-12-17 fail-closed fix: with an active sandbox mode but no
+        // runner (no kai-sandbox distro here), the command must be REFUSED —
+        // the old behavior fell back to the host PowerShell and ran the raw
+        // command unconfined, silently voiding the sandbox.
         let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
         let session = ShellSession::new(cwd, WorkspaceEnv::Local);
-        let output = session.run(
-            "Write-Output 'fallback-ok'".to_string(),
-            None,
-            None,
-            Duration::from_secs(15),
-            Some("C:/definitely-missing-kai-sandbox"),
-            None,
-        ).expect("fallback must execute through the host PowerShell");
-        assert!(output.stdout.contains("fallback-ok"), "{output:?}");
-        assert!(!output.stderr.contains("__KAI_rc"), "{output:?}");
+        let error = session
+            .run(
+                "Write-Output 'must-not-run'".to_string(),
+                None,
+                None,
+                Duration::from_secs(15),
+                Some(("C:/definitely-missing-kai-sandbox", false)),
+                None,
+            )
+            .expect_err("a missing sandbox runner must fail closed");
+        assert!(error.contains("sandbox"), "{error:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_sandbox_runner_fails_closed_in_read_only_mode_too() {
+        // readOnly is the untrusted-project DEFAULT — it must not be the one
+        // mode that skips the OS wall (the 2026-12-17 review hole).
+        let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let session = ShellSession::new(cwd, WorkspaceEnv::Local);
+        let error = session
+            .run(
+                "Write-Output 'must-not-run'".to_string(),
+                None,
+                None,
+                Duration::from_secs(15),
+                Some(("C:/definitely-missing-kai-sandbox", true)),
+                None,
+            )
+            .expect_err("readOnly must fail closed when the runner is missing");
+        assert!(error.contains("sandbox"), "{error:?}");
     }
 
     #[test]

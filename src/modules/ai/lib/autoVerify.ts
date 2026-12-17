@@ -29,6 +29,7 @@
  */
 
 import { native as ambientNative, type NativeClient } from "./native";
+import { sandboxConfinementForRoot } from "./sandbox";
 
 /** Tools whose success marks the project dirty for end-of-run verification. */
 export const WRITE_TOOLS = new Set([
@@ -108,9 +109,32 @@ async function runVerify(
   root: string,
   command: string,
   client: NativeClient,
+  projectId?: string | null,
 ): Promise<"timeout" | { fail: string } | null> {
   try {
-    const result = await client.runCommand(command, root, VERIFY_TIMEOUT_S);
+    // The verify command is project-sourced (package.json / Cargo.toml) and
+    // runs with NO approval card, so it must ride the same sandbox
+    // confinement as the agent's own shell (2026-12-17 review fix): an
+    // untrusted project's poisoned `verify` script would otherwise execute
+    // unconfined outside every approval gate. Trust-aware: an untrusted
+    // project with no explicit config gets the read-only default (writes
+    // confined), never "off".
+    let sandboxRoot: string | null = null;
+    let sandboxReadOnly: boolean | null = null;
+    try {
+      const c = await sandboxConfinementForRoot(root, { projectId });
+      sandboxRoot = c?.root ?? null;
+      sandboxReadOnly = c?.readOnly ?? null;
+    } catch {
+      /* confinement lookup failed (non-Tauri context) — proceed as before */
+    }
+    const result = await client.runCommand(
+      command,
+      root,
+      VERIFY_TIMEOUT_S,
+      sandboxRoot,
+      sandboxReadOnly,
+    );
     if (result?.timed_out) {
       console.info(
         `[kai:verify] "${command}" timed out after ${VERIFY_TIMEOUT_S}s — inconclusive, not waking the agent`,
@@ -147,6 +171,7 @@ export async function verifyIfDirtyAtRunEnd(
   workspaceRoot: string | null,
   injectMessage: (sessionId: string, text: string) => Promise<void>,
   client: NativeClient = ambientNative,
+  projectId?: string | null,
 ): Promise<void> {
   if (!workspaceRoot) return;
   const lastWrite = dirtyAt.get(workspaceRoot);
@@ -159,7 +184,7 @@ export async function verifyIfDirtyAtRunEnd(
       dirtyAt.delete(workspaceRoot); // nothing to verify with — don't re-check
       return;
     }
-    const outcome = await runVerify(workspaceRoot, command, client);
+    const outcome = await runVerify(workspaceRoot, command, client, projectId);
     if (outcome === null) {
       dirtyAt.delete(workspaceRoot); // verified — run is done, clean
       return;

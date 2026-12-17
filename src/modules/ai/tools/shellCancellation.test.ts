@@ -7,7 +7,7 @@ vi.mock("../lib/security", () => ({
 }));
 vi.mock("../lib/sandbox", () => ({
   checkShellSandbox: vi.fn(async () => ({ ok: true })),
-  sandboxExecRoot: vi.fn(async () => null),
+  sandboxConfinement: vi.fn(async () => null),
 }));
 const { native } = vi.hoisted(() => ({
   native: {
@@ -111,7 +111,7 @@ describe("bash_run cancellation and shell replacement", () => {
     })).resolves.toMatchObject({ exit_code: 0 });
     await running;
       expect(native.shellSessionRun).toHaveBeenCalledWith(
-        46, "git diff --check", "D:/project", undefined, null, undefined,
+        46, "git diff --check", "D:/project", undefined, null, null, undefined,
       );
   });
 
@@ -124,7 +124,7 @@ describe("bash_run cancellation and shell replacement", () => {
     const oldController = new AbortController();
     const oldRun = execute({ command: "pnpm verify" }, { abortSignal: oldController.signal });
       await vi.waitFor(() => expect(native.shellSessionRun).toHaveBeenCalledWith(
-        43, "pnpm verify", "D:/project", undefined, null, undefined,
+        43, "pnpm verify", "D:/project", undefined, null, null, undefined,
       ));
     cancelAllShellSessions("cancel-session");
     oldController.abort();
@@ -134,7 +134,7 @@ describe("bash_run cancellation and shell replacement", () => {
     });
     expect(next).toMatchObject({ command: "pnpm test", exit_code: 0 });
       expect(native.shellSessionRun).toHaveBeenCalledWith(
-        44, "pnpm test", "D:/project", 300, null, undefined,
+        44, "pnpm test", "D:/project", 300, null, null, undefined,
     );
   });
 });

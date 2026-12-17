@@ -31,7 +31,7 @@ import {
   powerShellFileSurgeryHint,
 } from "../lib/security";
 import { IS_WINDOWS } from "@/lib/platform";
-import { checkShellSandbox, sandboxExecRoot, type SandboxOverride } from "../lib/sandbox";
+import { checkShellSandbox, sandboxConfinement, type SandboxOverride } from "../lib/sandbox";
 import {
   activeProjectId,
   projectIdForSession,
@@ -374,14 +374,15 @@ async function poll(w: WatchState): Promise<void> {
   try {
     while (w.active) {
       try {
-        const sandboxRoot = await sandboxExecRoot(w.sandboxOverride);
+        const confinement = await sandboxConfinement(w.sandboxOverride);
         if (!w.active) return;
         const result = await (w.native ?? native).shellSessionRun(
           w.shellId,
           w.command,
           w.cwd,
           pollTimeoutSecsFor(w.intervalSecs),
-          sandboxRoot,
+          confinement?.root ?? null,
+          confinement?.readOnly ?? null,
         );
         if (!w.active) return;
         const dead = result.exit_code === null &&

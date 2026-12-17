@@ -490,6 +490,7 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     cwd?: string | null,
     timeoutSecs?: number,
     sandboxRoot?: string | null,
+    sandboxReadOnly?: boolean | null,
     envVars?: Record<string, string> | null,
   ) =>
     invoke<CommandOutput>("shell_run_command", {
@@ -498,6 +499,7 @@ export function createNative(getEnv: () => WorkspaceEnv) {
       timeoutSecs: timeoutSecs ?? null,
       workspace: env(),
       sandboxRoot: sandboxRoot ?? null,
+      sandboxReadOnly: sandboxReadOnly ?? null,
       env: envVars ?? null,
     }),
   runElevatedCommand: (
@@ -523,6 +525,7 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     cwd?: string | null,
     timeoutSecs?: number,
     sandboxRoot?: string | null,
+    sandboxReadOnly?: boolean | null,
     envVars?: Record<string, string> | null,
   ) =>
     invoke<{
@@ -540,6 +543,7 @@ export function createNative(getEnv: () => WorkspaceEnv) {
       timeoutSecs: timeoutSecs ?? null,
       workspace: env(),
       sandboxRoot: sandboxRoot ?? null,
+      sandboxReadOnly: sandboxReadOnly ?? null,
       env: envVars ?? null,
     }),
   shellSessionClose: (id: number) =>
@@ -621,6 +625,7 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     owner?: string,
     label?: string,
     sandboxRoot?: string | null,
+    sandboxReadOnly?: boolean | null,
     envVars?: Record<string, string> | null,
     project?: string | null,
   ) =>
@@ -632,6 +637,7 @@ export function createNative(getEnv: () => WorkspaceEnv) {
       project: project ?? null,
       label: label ?? null,
       sandboxRoot: sandboxRoot ?? null,
+      sandboxReadOnly: sandboxReadOnly ?? null,
       env: envVars ?? null,
     }),
   shellBgLogs: (

@@ -7,7 +7,7 @@ import {
   checkShellSandbox,
   invalidateSandboxCache,
   loadSandboxModeForProject,
-  sandboxExecRoot,
+  sandboxConfinement,
   setSandboxRoot,
   splitShellArgs,
 } from "./sandbox";
@@ -147,28 +147,37 @@ describe("checkShellSandbox — per-context override", () => {
   });
 });
 
-describe("sandboxExecRoot — per-context override", () => {
+describe("sandboxConfinement — per-context override (OS layer 2 spec)", () => {
   const SCRATCH = "/home/user/.kai/assistant";
 
-  it("returns the override root when workspaceOnly; null for readOnly or off", async () => {
+  it("returns the override root + readOnly flag; null for off", async () => {
     setSandboxRoot(null);
     __setSandboxModeForTests(null, "off");
     // No override + no global → null (no OS confinement).
-    expect(await sandboxExecRoot()).toBeNull();
+    expect(await sandboxConfinement()).toBeNull();
     // Assistant override → scratch becomes the OS-level confinement.
-    expect(await sandboxExecRoot({ root: SCRATCH, mode: "workspaceOnly" })).toBe(SCRATCH);
-    // readOnly override does NOT OS-confine (mirrors global semantics: an OS
-    // wall would block the reads readOnly explicitly allows).
-    expect(await sandboxExecRoot({ root: SCRATCH, mode: "readOnly" })).toBeNull();
-    // Explicit off via override also disables.
-    expect(await sandboxExecRoot({ root: SCRATCH, mode: "off" })).toBeNull();
+    expect(await sandboxConfinement({ root: SCRATCH, mode: "workspaceOnly" })).toEqual({
+      root: SCRATCH,
+      readOnly: false,
+    });
+    // readOnly CONFINEMENT TOO (2026-12-17 review fix): the OS profile binds
+    // the project read-write over an otherwise read-only view, so writes are
+    // kernel-enforced for every command shape while reads stay allowed.
+    expect(await sandboxConfinement({ root: SCRATCH, mode: "readOnly" })).toEqual({
+      root: SCRATCH,
+      readOnly: true,
+    });
+    // Explicit off via override disables confinement.
+    expect(await sandboxConfinement({ root: SCRATCH, mode: "off" })).toBeNull();
   });
 
   it("null override falls back to the global root (desktop path)", async () => {
     setSandboxRoot(ROOT);
     __setSandboxModeForTests(ROOT, "workspaceOnly");
-    expect(await sandboxExecRoot(null)).toBe(ROOT);
-    expect(await sandboxExecRoot()).toBe(ROOT);
+    expect(await sandboxConfinement(null)).toEqual({ root: ROOT, readOnly: false });
+    expect(await sandboxConfinement()).toEqual({ root: ROOT, readOnly: false });
+    __setSandboxModeForTests(ROOT, "readOnly");
+    expect(await sandboxConfinement()).toEqual({ root: ROOT, readOnly: true });
   });
 });
 

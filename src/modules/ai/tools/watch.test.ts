@@ -28,7 +28,7 @@ vi.mock("../lib/security", () => ({
 }));
 vi.mock("../lib/sandbox", () => ({
   checkShellSandbox: vi.fn(async () => ({ ok: true })),
-  sandboxExecRoot: vi.fn(async () => null),
+  sandboxConfinement: vi.fn(async () => null),
 }));
 
 vi.mock("@/modules/assistant/projectBridge", () => ({

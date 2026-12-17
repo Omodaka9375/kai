@@ -7,12 +7,19 @@
 //!     rw via drvfs, everything else unreachable, commands drop to a non-root
 //!     in-distro user so the agent cannot mount the host disk.
 //!
-//! Only `workspaceOnly` mode routes here — `readOnly` keeps L1 semantics
-//! (an OS wall would also block reads, which readOnly explicitly allows).
+//! BOTH confined modes route here (2026-12-17 review fix):
+//!   - `workspaceOnly`: reads AND writes confined to the project root.
+//!   - `readOnly`: writes confined to the project root, reads allowed
+//!     everywhere (the L1 policy's own contract). The OS wall enforces the
+//!     write half from the kernel, so a write shape the L1 tokenizer cannot
+//!     recognise (`node -e`, encoded commands, quoted interpreters) still
+//!     cannot leave the project.
 //!
-//! When the platform runner is unavailable, `try_wrap` returns `None` and the
-//! caller falls through to the plain command: L1 stays the gate, with a
-//! one-time log so the user knows the OS layer is missing.
+//! FAIL-CLOSED: when no runner is available `try_wrap` returns `Err` and the
+//! command is REFUSED. A sandbox mode the machine cannot actually enforce
+//! must never silently degrade into raw shell execution — the old `Ok(None)`
+//! fall-through turned the untrusted-project read-only default into a no-op
+//! on any box without the runner (Windows without the kai-sandbox distro, ...).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -20,28 +27,19 @@ use std::process::Command;
 use crate::modules::workspace::WorkspaceEnv;
 
 /// What the agent shell is confined to. `root` is the project workspace.
-/// On platforms without a confinement runner (Windows) the field is unused —
-/// gated dead-code allowance keeps cross-platform construction compiling.
+/// `read_only` selects the OS profile: true = reads allowed anywhere, writes
+/// only inside root; false = reads AND writes only inside root.
 #[derive(Debug, Clone)]
 pub struct SandboxSpec {
     #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     pub root: PathBuf,
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+    pub read_only: bool,
 }
 
-/// One-time "runner missing" notices so we don't spam the log per command.
-fn note_once(what: &'static str) {
-    use std::collections::HashSet;
-    use std::sync::{LazyLock, Mutex};
-    static NOTED: LazyLock<Mutex<HashSet<&'static str>>> =
-        LazyLock::new(|| Mutex::new(HashSet::new()));
-    let mut noted = crate::modules::lock::mutex_lock(&NOTED);
-    if noted.insert(what) {
-        log::warn!("sandbox: {what} — OS confinement unavailable, L1 policy only");
-    }
-}
-
-/// Wrap `command` for OS confinement. Returns `Ok(None)` when this platform
-/// has no runner available (caller falls through to the plain command).
+/// Wrap `command` for OS confinement. `Err` means the active sandbox mode
+/// CANNOT be enforced on this platform/workspace — the caller must refuse
+/// the command (fail-closed; there is no silent plain-command fall-through).
 /// The returned Command still needs stdio/cwd set by the caller.
 /// `watchdog_secs` arms an in-runner watchdog where killing the host client
 /// would not kill the confined process (WSL) — None for platforms where the
@@ -54,27 +52,25 @@ pub fn try_wrap(
     cwd: Option<&str>,
     watchdog_secs: Option<u64>,
     pid_file: Option<&str>,
-) -> Result<Option<Command>, String> {
+) -> Result<Command, String> {
     // Consumed only by the Windows (WSL) arm; sink them elsewhere so they
     // don't warn under CI clippy `-D warnings`.
     #[cfg(not(windows))]
     let _ = (watchdog_secs, pid_file);
-    // A WSL repo resolves its paths inside the distro; the host runner
-    // cannot see those. Skip OS confinement there — L1 applies.
+    // A WSL repo resolves its paths inside the user's distro; the host
+    // runner cannot see those paths, so confinement cannot be enforced.
     if workspace.is_wsl() {
-        return Ok(None);
+        return Err(
+            "sandbox: OS confinement is unavailable for WSL workspaces — change the sandbox mode in Settings > Sandbox, or trust the project to turn the sandbox off".to_string(),
+        );
     }
     #[cfg(target_os = "linux")]
     {
-        if let Some(cmd) = wrap_bwrap(command, spec, cwd)? {
-            return Ok(Some(cmd));
-        }
+        wrap_bwrap(command, spec, cwd)
     }
     #[cfg(target_os = "macos")]
     {
-        if let Some(cmd) = wrap_sandbox_exec(command, spec, cwd)? {
-            return Ok(Some(cmd));
-        }
+        wrap_sandbox_exec(command, spec, cwd)
     }
     #[cfg(windows)]
     {
@@ -82,19 +78,21 @@ pub fn try_wrap(
             .root
             .to_str()
             .ok_or_else(|| format!("non-UTF-8 sandbox root: {}", spec.root.display()))?;
-        if let Some(cmd) =
-            crate::modules::sandbox::wsl::wrap_wsl(command, root, cwd, watchdog_secs, pid_file)
+        match crate::modules::sandbox::wsl::wrap_wsl(command, root, cwd, watchdog_secs, pid_file)
         {
-            return Ok(Some(cmd));
+            Some(cmd) => Ok(cmd),
+            None => Err(
+                "sandbox: the kai-sandbox WSL distro is not installed — install it in Settings > Sandbox to run agent shells inside the sandbox, or change the sandbox mode".to_string(),
+            ),
         }
-        note_once("sandbox distro not installed — install it in Settings > Sandbox");
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (command, spec, cwd);
-        note_once("no OS confinement runner on this platform");
+        Err(
+            "sandbox: OS confinement is not available on this platform — change the sandbox mode in Settings > Sandbox".to_string(),
+        )
     }
-    Ok(None)
 }
 
 // ── Linux: bubblewrap ────────────────────────────────────────────────────
@@ -126,19 +124,28 @@ const RO_SYSTEM_DIRS: &[&str] = &[
 ];
 
 /// bwrap argv prefix (without the trailing shell args). Pure — unit-tested.
+/// `read_only = false` (workspaceOnly): only whitelisted system dirs are
+/// ro-bound, the project is the single rw bind, network unshared.
+/// `read_only = true` (readOnly): the WHOLE root is ro-bound (reads anywhere,
+/// the L1 contract), then the project is re-bound rw over it — the kernel
+/// enforces the write half no matter what the shell command looks like.
 #[cfg(target_os = "linux")]
-fn bwrap_args(root: &str) -> Vec<String> {
+fn bwrap_args(root: &str, read_only: bool) -> Vec<String> {
     let mut a = Vec::new();
-    for dir in RO_SYSTEM_DIRS {
-        // Skip symlinks (merged-usr layouts) and missing dirs — binding a
-        // symlink makes bwrap follow it, duplicating the real target.
-        match std::fs::symlink_metadata(dir) {
-            Ok(m) if m.is_dir() => {
-                a.push("--ro-bind".into());
-                a.push((*dir).into());
-                a.push((*dir).into());
+    if read_only {
+        a.extend(["--ro-bind".into(), "/".into(), "/".into()]);
+    } else {
+        for dir in RO_SYSTEM_DIRS {
+            // Skip symlinks (merged-usr layouts) and missing dirs — binding a
+            // symlink makes bwrap follow it, duplicating the real target.
+            match std::fs::symlink_metadata(dir) {
+                Ok(m) if m.is_dir() => {
+                    a.push("--ro-bind".into());
+                    a.push((*dir).into());
+                    a.push((*dir).into());
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
     a.extend([
@@ -150,7 +157,7 @@ fn bwrap_args(root: &str) -> Vec<String> {
         "--proc".into(),
         "/proc".into(),
         "--tmpfs".into(),
-        "/tmp".into(), // private writable tmp
+        "/tmp".into(), // private writable tmp (throwaway, never host-persistent)
         "--tmpfs".into(),
         "/run".into(),
         "--unshare-net".into(), // no network (LLN: no exfil channel)
@@ -181,10 +188,11 @@ fn wrap_bwrap(
     command: &str,
     spec: &SandboxSpec,
     cwd: Option<&str>,
-) -> Result<Option<Command>, String> {
+) -> Result<Command, String> {
     if !bwrap_available() {
-        note_once("bwrap not installed");
-        return Ok(None);
+        return Err(
+            "sandbox: bubblewrap (bwrap) is not installed — install it, or change the sandbox mode in Settings > Sandbox, to run agent shells inside the sandbox".to_string(),
+        );
     }
     let root = spec
         .root
@@ -203,7 +211,7 @@ fn wrap_bwrap(
     for (k, v) in minimal_env(&root) {
         cmd.env(k, v);
     }
-    for arg in bwrap_args(&root) {
+    for arg in bwrap_args(&root, spec.read_only) {
         cmd.arg(arg);
     }
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
@@ -213,7 +221,7 @@ fn wrap_bwrap(
     if let Some(dir) = cwd.filter(|s| !s.is_empty()) {
         cmd.current_dir(dir);
     }
-    Ok(Some(cmd))
+    Ok(cmd)
 }
 
 // ── macOS: sandbox-exec (Seatbelt) ───────────────────────────────────────
@@ -223,13 +231,25 @@ fn sandbox_exec_available() -> bool {
     std::path::Path::new("/usr/bin/sandbox-exec").exists()
 }
 
-/// Generate a Seatbelt profile confining reads+writes to the project and
-/// system read locations, with networking denied. Pure — unit-tested.
+/// Generate a Seatbelt profile. `read_only = false` (workspaceOnly): reads
+/// and writes confined to the project + system read locations, networking
+/// denied. `read_only = true` (readOnly): reads allowed anywhere (the L1
+/// contract), writes confined to the project. Pure — unit-tested.
 #[cfg(target_os = "macos")]
-fn seatbelt_profile(root: &str) -> String {
+fn seatbelt_profile(root: &str, read_only: bool) -> String {
     // Escape the root for embedding inside the profile string literal: a
     // path containing `"` or `\` would otherwise corrupt the profile.
     let esc = root.replace('\\', "\\\\").replace('"', "\\\"");
+    if read_only {
+        return format!(
+            "(version 1)\n\
+             (deny default)\n\
+             (allow file-read*)\n\
+             (allow file-write* (subpath \"{esc}\"))\n\
+             (allow process*)\n\
+             (deny network*)\n"
+        );
+    }
     format!(
         "(version 1)\n\
          (deny default)\n\
@@ -246,10 +266,11 @@ fn wrap_sandbox_exec(
     command: &str,
     spec: &SandboxSpec,
     cwd: Option<&str>,
-) -> Result<Option<Command>, String> {
+) -> Result<Command, String> {
     if !sandbox_exec_available() {
-        note_once("sandbox-exec not present");
-        return Ok(None);
+        return Err(
+            "sandbox: sandbox-exec is not present — change the sandbox mode in Settings > Sandbox to run agent shells without the sandbox".to_string(),
+        );
     }
     let root = spec
         .root
@@ -266,7 +287,7 @@ fn wrap_sandbox_exec(
     for (k, v) in minimal_env(&root) {
         cmd.env(k, v);
     }
-    cmd.arg("-p").arg(seatbelt_profile(&root));
+    cmd.arg("-p").arg(seatbelt_profile(&root, spec.read_only));
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     // `-c`, not `-lc`: login shells source dotfiles, which can rewrite cwd
     // and set proxies inside the confinement.
@@ -274,7 +295,7 @@ fn wrap_sandbox_exec(
     if let Some(dir) = cwd.filter(|s| !s.is_empty()) {
         cmd.current_dir(dir);
     }
-    Ok(Some(cmd))
+    Ok(cmd)
 }
 
 #[cfg(test)]
@@ -284,7 +305,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn bwrap_args_bind_root_rw_and_unshare_net() {
-        let args = bwrap_args("/home/u/proj");
+        let args = bwrap_args("/home/u/proj", false);
         // The whole-root ro-bind is GONE — only whitelisted system dirs are
         // bound, so agent shell reads cannot reach ~/.ssh or sibling projects.
         assert!(!args.windows(3).any(|w| w == ["--ro-bind".to_string(), "/".to_string(), "/".to_string()]),
@@ -299,28 +320,58 @@ mod tests {
         assert_eq!(*args.last().unwrap(), "--".to_string());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bwrap_args_read_only_binds_root_ro_then_project_rw() {
+        let args = bwrap_args("/home/u/proj", true);
+        // readOnly (the untrusted-project default) MUST still get an OS wall:
+        // the whole root read-only, then the project re-bound rw over it —
+        // bwrap applies mounts in order, so a later --bind wins.
+        assert_eq!(args[0], "--ro-bind");
+        assert_eq!(args[1], "/");
+        assert_eq!(args[2], "/");
+        let ro_root = args.windows(3).position(|w| w == ["--ro-bind", "/", "/"]).unwrap();
+        let bind = args.windows(3).position(|w| w == ["--bind", "/home/u/proj", "/home/u/proj"]).unwrap();
+        assert!(bind > ro_root, "the rw project bind must come AFTER the ro root bind");
+        assert!(args.contains(&"--unshare-net".to_string()));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn seatbelt_confines_to_root_and_denies_net() {
-        let p = seatbelt_profile("/Users/u/proj");
+        let p = seatbelt_profile("/Users/u/proj", false);
         assert!(p.contains("(subpath \"/Users/u/proj\")"));
         assert!(p.contains("(deny network*)"));
         assert!(p.contains("(allow file-write* (subpath \"/Users/u/proj\")"));
         // Exotic paths must not corrupt the profile literal.
-        let q = seatbelt_profile("/Users/u/we\"ird");
+        let q = seatbelt_profile("/Users/u/we\"ird", false);
         assert!(q.contains("we\\\"ird"));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn try_wrap_wsl_repo_returns_none() {
-        // WSL repos can't use host runners — plain fallback, not an error.
+    fn seatbelt_read_only_allows_reads_confines_writes() {
+        let p = seatbelt_profile("/Users/u/proj", true);
+        // readOnly: reads anywhere (the L1 contract), writes ONLY the project.
+        assert!(p.contains("(allow file-read*)\n"));
+        assert!(p.contains("(allow file-write* (subpath \"/Users/u/proj\"))"));
+        assert!(!p.contains("(allow file-read* file-write*"));
+        assert!(p.contains("(deny network*)"));
+    }
+
+    #[test]
+    fn try_wrap_wsl_repo_fails_closed() {
+        // WSL repos cannot use the host runners — the sandbox mode cannot be
+        // enforced there, so the command MUST be refused (never silently run
+        // unconfined; 2026-12-17 fail-closed fix).
         let spec = SandboxSpec {
             root: PathBuf::from("/mnt/x"),
+            read_only: false,
         };
         let ws = WorkspaceEnv::Wsl {
             distro: "Ubuntu".into(),
         };
-        let r = try_wrap("echo hi", &spec, &ws, None, None, None).unwrap();
-        assert!(r.is_none());
+        let r = try_wrap("echo hi", &spec, &ws, None, None, None);
+        assert!(r.is_err(), "a WSL repo under an active sandbox must fail closed");
     }
 }

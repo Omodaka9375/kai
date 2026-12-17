@@ -18,7 +18,7 @@ const MODES: { id: SandboxMode; label: string; description: string }[] = [
     id: "readOnly",
     label: "Read-only",
     description:
-      "Reads allowed anywhere the security layer permits; writes are confined to the project directory.",
+      "Reads allowed anywhere the security layer permits; writes are confined to the project directory — enforced by the OS for agent shells.",
   },
   {
     id: "workspaceOnly",
@@ -192,7 +192,7 @@ export function SandboxSection() {
 
       <SettingBlock
         title="OS enforcement (Layer 2)"
-        description="Detected sandboxing mechanisms for this machine. Layer 1 policy applies everywhere; these enable OS-level confinement for agent shells."
+        description="Detected sandboxing mechanisms for this machine. Both read-only and workspace-only modes confine agent shells at the OS level; when no runner is available the shell refuses to run rather than silently run unconfined."
       >
         <div className="flex flex-col gap-1.5">
           {status === null ? (

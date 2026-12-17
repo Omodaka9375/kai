@@ -3,7 +3,7 @@ import { z } from "zod";
 import { native } from "../lib/native";
 import { checkShellCommand, powerShellFileSurgeryHint } from "../lib/security";
 import { IS_WINDOWS } from "@/lib/platform";
-import { checkShellSandbox, sandboxExecRoot } from "../lib/sandbox";
+import { checkShellSandbox, sandboxConfinement } from "../lib/sandbox";
 import { withExclusiveLock } from "../lib/mutationLock";
 import { nativeForContext, sandboxOverrideForContext, type ToolContext } from "./context";
 import { vaultEnvSchema } from "./vault";
@@ -407,7 +407,7 @@ export function buildShellTools(ctx: ToolContext) {
             };
           }
 
-          const sandboxRoot = await sandboxExecRoot(
+          const confinement = await sandboxConfinement(
             await sandboxOverrideForContext(ctx),
           );
           if (cancelled) {
@@ -431,7 +431,8 @@ export function buildShellTools(ctx: ToolContext) {
               command,
               cwd,
               effectiveTimeout,
-              sandboxRoot,
+              confinement?.root ?? null,
+              confinement?.readOnly ?? null,
               env,
             ),
             3_600_000,
@@ -518,12 +519,16 @@ export function buildShellTools(ctx: ToolContext) {
           const label = command.length > 80
             ? command.slice(0, 77) + "..."
             : command;
+          const bgConfinement = await sandboxConfinement(
+            await sandboxOverrideForContext(ctx),
+          );
           const handle = await native.shellBgSpawn(
             command,
             effectiveCwd,
             owner,
             label,
-            await sandboxExecRoot(await sandboxOverrideForContext(ctx)),
+            bgConfinement?.root ?? null,
+            bgConfinement?.readOnly ?? null,
             env,
             ctx.projectId,
           );

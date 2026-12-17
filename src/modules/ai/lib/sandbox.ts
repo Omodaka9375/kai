@@ -535,18 +535,47 @@ export const SANDBOX_LABELS: Record<SandboxMode, string> = {
   workspaceOnly: "Sandbox: workspace only (all IO confined to project)",
 };
 
+/** What the OS-confinement layer (Layer 2) must enforce for an agent shell. */
+export type SandboxConfinement = {
+  /** The project root the wall is anchored at. */
+  root: string;
+  /** true → writes confined to root, reads allowed anywhere (readOnly).
+   *  false → reads AND writes confined to root (workspaceOnly). */
+  readOnly: boolean;
+};
+
 /**
- * The OS-confinement root (Layer 2) for shell commands, or null when the
- * sandbox is off / readOnly. Only `workspaceOnly` OS-confines: an OS wall
- * would also block reads, which readOnly explicitly allows. Passed to the
- * Rust `sandbox_root` param on shell commands; the Rust side falls back to
- * the plain command when the platform runner (bwrap / sandbox-exec) is
- * missing.
+ * The OS-confinement spec (Layer 2) for shell commands, or null when the
+ * sandbox is off. BOTH confined modes OS-confine (2026-12-17 review fix):
+ * readOnly used to skip the OS wall on the reasoning that a wall blocks
+ * reads, but the OS profiles are mode-specific — readOnly binds the project
+ * read-write over an otherwise read-only view, so the kernel enforces the
+ * write half for EVERY command shape (the L1 tokenizer stays a UX filter).
+ * The Rust side FAILS CLOSED when the platform runner is missing.
  */
-export async function sandboxExecRoot(
+export async function sandboxConfinement(
   override?: SandboxOverride | null,
-): Promise<string | null> {
+): Promise<SandboxConfinement | null> {
   const { root, mode } = await effectiveSandbox(override);
+  if (!root || mode === "off") return null;
+  return { root, readOnly: mode === "readOnly" };
+}
+
+/**
+ * Trust-aware confinement for a project ROOT the caller resolved itself (the
+ * autoVerify loop runs from the bridge, not a ToolContext). Unlike
+ * sandboxConfinement it applies the new-project default: an untrusted project
+ * with no explicit config gets readOnly (writes confined), never "off".
+ * Null = no confinement (trusted project with sandbox off, or no root).
+ */
+export async function sandboxConfinementForRoot(
+  root: string | null | undefined,
+  opts?: { projectId?: string | null; trusted?: boolean },
+): Promise<SandboxConfinement | null> {
   if (!root) return null;
-  return mode === "workspaceOnly" ? root : null;
+  const trusted =
+    opts?.trusted ?? isWorkspaceTrusted(opts?.projectId ?? currentProjectId);
+  const mode = await loadSandboxModeForProject(root, { trusted });
+  if (mode === "off") return null;
+  return { root: normPath(root), readOnly: mode === "readOnly" };
 }

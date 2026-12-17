@@ -435,6 +435,13 @@ fn control_token(app: &tauri::AppHandle) -> Option<String> {
     if let Ok(existing) = std::fs::read_to_string(&path) {
         let t = existing.trim().to_string();
         if t.len() >= 32 {
+            // A token file written before the Windows ACL hardening (2026-12-17
+            // review note: the non-unix path used plain fs::write with default
+            // inherited ACLs) gets the owner-only DACL applied on read too.
+            #[cfg(windows)]
+            if !harden_token_file_acl(&path) {
+                log::warn!("control: could not tighten kai-control-token ACL");
+            }
             return Some(t);
         }
     }
@@ -467,8 +474,116 @@ fn control_token(app: &tauri::AppHandle) -> Option<String> {
     #[cfg(not(unix))]
     {
         std::fs::write(&path, &token).ok()?;
+        // The token IS the permission boundary. On Windows the file inherits
+        // the AppData ACL (user + SYSTEM + Administrators) by default; replace
+        // it with a PROTECTED owner-only DACL so no other local principal can
+        // read the token and drive the control socket.
+        if !harden_token_file_acl(&path) {
+            log::warn!("control: could not tighten kai-control-token ACL");
+        }
     }
     Some(token)
+}
+
+/// Windows: replace the token file's DACL with a PROTECTED one granting only
+/// the current user (and SYSTEM) full control. Best-effort — returns false on
+/// any failure (the caller logs; the socket still works behind the default
+/// user-profile ACL). Uses the same "from the first byte" spirit as the unix
+/// 0600 path: the DACL is set immediately after the write, inside this call.
+#[cfg(windows)]
+fn harden_token_file_acl(path: &std::path::Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, GetTokenInformation, TokenUser, DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let to_wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() };
+
+    unsafe {
+        // 1. Current user SID, as the SDDL string form.
+        let mut tok: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) == 0 {
+            return false;
+        }
+        let mut needed: u32 = 0;
+        GetTokenInformation(tok, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        if needed == 0 {
+            CloseHandle(tok);
+            return false;
+        }
+        let mut buf = vec![0u8; needed as usize];
+        let ok = GetTokenInformation(
+            tok,
+            TokenUser,
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            needed,
+            &mut needed,
+        );
+        CloseHandle(tok);
+        if ok == 0 {
+            return false;
+        }
+        let tu = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut sid_ptr: windows_sys::core::PWSTR = std::ptr::null_mut();
+        if ConvertSidToStringSidW(tu.User.Sid, &mut sid_ptr) == 0 {
+            return false;
+        }
+        let mut sid_units: Vec<u16> = Vec::new();
+        {
+            let mut p = sid_ptr;
+            while !p.is_null() && *p != 0 {
+                sid_units.push(*p);
+                p = p.add(1);
+            }
+        }
+        LocalFree(sid_ptr as _);
+        let Ok(sid) = String::from_utf16(&sid_units) else {
+            return false;
+        };
+
+        // 2. Owner-only protected DACL: current user + SYSTEM full control.
+        let sddl = to_wide(&format!("D:P(A;;FA;;;{sid})(A;;FA;;;SY)"));
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return false;
+        }
+        let mut present: i32 = 0;
+        let mut dacl: *mut windows_sys::Win32::Security::ACL = std::ptr::null_mut();
+        let mut defaulted: i32 = 0;
+        if GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) == 0 || present == 0 {
+            LocalFree(sd as _);
+            return false;
+        }
+        let wide_path: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let rc = SetNamedSecurityInfoW(
+            wide_path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null_mut(),
+        );
+        LocalFree(sd as _);
+        rc == 0
+    }
 }
 
 /// The shared submission path: validate + correlate + emit + await. Both
@@ -695,6 +810,42 @@ async fn handle_socket_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-17 hardening: the Windows token file must end up with a
+    /// PROTECTED owner-only DACL (current user + SYSTEM), not the inherited
+    /// AppData ACL that includes Users / Everyone.
+    #[cfg(windows)]
+    #[test]
+    fn harden_token_file_acl_makes_the_file_owner_only() {
+        let path = std::env::temp_dir().join(format!(
+            "kai-acl-test-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&path, "token").expect("write temp file");
+        assert!(harden_token_file_acl(&path), "ACL hardening must succeed");
+        let out = std::process::Command::new("icacls")
+            .arg(&path)
+            .output()
+            .expect("icacls available on Windows");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("SYSTEM"),
+            "SYSTEM should remain in the DACL: {text}"
+        );
+        // Everyone / local Users / Authenticated Users must NOT be present.
+        for forbidden in ["Everyone", "BUILTIN\\Users", "Authenticated Users"] {
+            assert!(
+                !text.contains(forbidden),
+                "inherited group {forbidden} must be gone: {text}"
+            );
+        }
+        // Protected DACL: icacls shows "(protected)" or the inheritance flag is off.
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn action_name_validation_rejects_path_shapes() {

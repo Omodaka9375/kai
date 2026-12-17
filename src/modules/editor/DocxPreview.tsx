@@ -9,27 +9,16 @@
 import { native } from "@/modules/ai/lib/native";
 import { useEffect, useState } from "react";
 
-function sanitizeHtml(html: string): string {
-  // Mammoth output is semantic markup (h1-h6, p, ul/ol/li, table, strong,
-  // em, a, img). We strip scripts/styles/event handlers/frames defensively —
-  // the docx is an untrusted file, and one malformed parse shouldn't get
-  // script execution in the webview.
-  const doc = new DOMParser().parseFromString(
-    `<div id="root">${html}</div>`,
-    "text/html",
-  );
-  const root = doc.getElementById("root");
-  if (!root) return "";
-  root.querySelectorAll("script, style, iframe, object, embed, link").forEach((el) => el.remove());
-  root.querySelectorAll("*").forEach((el) => {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      if (name.startsWith("on") || (name === "href" && attr.value.trim().toLowerCase().startsWith("javascript:"))) {
-        el.removeAttribute(attr.name);
-      }
-    }
-  });
-  return root.innerHTML;
+/**
+ * Sanitize mammoth's HTML with DOMPurify before it reaches dangerouslySetInnerHTML
+ * (2026-12-17 review hardening). The hand-rolled DOMParser stripper this replaces
+ * missed whole URL-scheme classes (src="javascript:", data: URLs, formaction,
+ * xlink:href) — DOMPurify's html profile removes those as a matter of course.
+ * The docx is an untrusted file; this is the last boundary in the webview.
+ */
+export async function sanitizeDocxHtml(html: string): Promise<string> {
+  const { default: DOMPurify } = await import("dompurify");
+  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
 }
 
 export function DocxPreview({ path }: { path: string }) {
@@ -47,7 +36,8 @@ export function DocxPreview({ path }: { path: string }) {
         const result = await mammoth.convertToHtml({
           arrayBuffer: new Uint8Array(bytes).buffer,
         });
-        if (!cancelled) setHtml(sanitizeHtml(result.value));
+        const clean = await sanitizeDocxHtml(result.value);
+        if (!cancelled) setHtml(clean);
       } catch (e) {
         if (!cancelled) setError(String(e));
       }

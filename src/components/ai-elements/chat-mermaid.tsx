@@ -22,6 +22,21 @@ function getMermaid(): Promise<typeof import("mermaid")> {
   return mermaidReady;
 }
 
+/**
+ * Re-sanitize the rendered SVG before it touches the DOM (2026-12-17 review
+ * hardening). Mermaid's `securityLevel: "strict"` already runs DOMPurify on
+ * its output, but this is the LAST boundary before `dangerouslySetInnerHTML`:
+ * diagram source is model-written (chat transcripts, repo files), so a mermaid
+ * upgrade or a config regression that loosens `securityLevel` must not become
+ * an XSS. Same allow-list mermaid itself uses (foreignobject + dominant-baseline
+ * carry htmlLabels/edge-label text).
+ */
+export const MERMAID_SVG_SANITIZE_CONFIG = {
+  ADD_TAGS: ["foreignobject"],
+  ADD_ATTR: ["dominant-baseline"],
+  HTML_INTEGRATION_POINTS: { foreignobject: true },
+};
+
 let renderCounter = 0;
 
 export const MermaidBlock = memo(function MermaidBlock({
@@ -39,9 +54,11 @@ export const MermaidBlock = memo(function MermaidBlock({
 
     getMermaid()
       .then((m) => m.default.render(id, code))
-      .then(({ svg: rendered }) => {
+      .then(async ({ svg: rendered }) => {
+        const { default: DOMPurify } = await import("dompurify");
+        const clean = DOMPurify.sanitize(rendered, MERMAID_SVG_SANITIZE_CONFIG);
         if (!cancelled) {
-          setSvg(rendered);
+          setSvg(clean);
           setError(null);
         }
       })
