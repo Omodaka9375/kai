@@ -1031,6 +1031,7 @@ function CostTrackerBlock() {
           tokens: { input: 0, output: 0 },
           byModel: {},
           tokensByModel: {},
+          savedByModel: {},
         },
       );
     }
@@ -1039,19 +1040,26 @@ function CostTrackerBlock() {
   // RANGE-SCOPED BY-MODEL: aggregate the chart days (which are the scoped
   // calendar window) so the list matches the selector instead of showing
   // all-time totals under a "selected range" label. Per-day buckets carry
-  // per-model USD (byModel) and per-model combined tokens (tokensByModel),
-  // so the scoped list shows USD + total tokens (in/out split stays
-  // all-time when the range does not cover the whole ledger).
+  // per-model USD (byModel), per-model combined tokens (tokensByModel) and
+  // per-model MemoChain savings (savedByModel), so the scoped list shows
+  // USD + total tokens + WHICH model the fold savings came from (in/out
+  // split stays all-time when the range does not cover the whole ledger).
   const scopedByModel = new Map<
     string,
-    { provider: string; spentUsd: number; tokens: { input: number; output: number } }
+    {
+      provider: string;
+      spentUsd: number;
+      savedUsd: number;
+      tokens: { input: number; output: number };
+    }
   >();
   for (const d of chartDays) {
     for (const [modelId, usd] of Object.entries(d.byModel)) {
       const m =
         scopedByModel.get(modelId) ??
-        { provider: modelId, spentUsd: 0, tokens: { input: 0, output: 0 } };
+        { provider: modelId, spentUsd: 0, savedUsd: 0, tokens: { input: 0, output: 0 } };
       m.spentUsd += usd;
+      m.savedUsd += d.savedByModel[modelId] ?? 0;
       m.tokens.input += d.tokensByModel[modelId] ?? 0;
       scopedByModel.set(modelId, m);
     }
@@ -1061,10 +1069,20 @@ function CostTrackerBlock() {
       modelId,
       provider: m.provider,
       spentUsd: m.spentUsd,
+      savedUsd: m.savedUsd,
       tokens: m.tokens,
     }))
     .sort((a, b) => b.spentUsd - a.spentUsd);
   const listModels = scopedModels.length > 0 ? scopedModels : perModel;
+  // Top fold-saver in the selected range (2026-12-17: the Saved card used to
+  // show one lump sum; name the model the savings actually came from).
+  const topSaved = [...listModels]
+    .filter((m) => m.savedUsd > 0)
+    .sort((a, b) => b.savedUsd - a.savedUsd)[0];
+  const topSavedShare =
+    topSaved && scopedTotals.savedUsd > 0
+      ? Math.round((topSaved.savedUsd / scopedTotals.savedUsd) * 100)
+      : 0;
 
   const topModels = listModels.slice(0, 6).map((m) => m.modelId);
   const modelColor = (modelId: string) =>
@@ -1120,6 +1138,13 @@ function CostTrackerBlock() {
                 <span className="text-[10px] text-muted-foreground">
                   est. fold savings, selected range
                 </span>
+                {topSaved && (
+                  <span className="text-[10px] truncate text-muted-foreground" title={`${topSaved.modelId} saved ${formatUsd(topSaved.savedUsd)} in the selected range`}>
+                    {topSavedShare >= 50
+                      ? `mostly ${topSaved.modelId} (${topSavedShare}%)`
+                      : `top: ${topSaved.modelId}`}
+                  </span>
+                )}
               </div>
               <div className="flex flex-col gap-0.5">
                 <span className="text-[10.5px] text-muted-foreground">
@@ -1158,6 +1183,14 @@ function CostTrackerBlock() {
                       <span className="shrink-0 tabular-nums text-muted-foreground">
                         {formatTokens(m.tokens.input)} tokens
                       </span>
+                      {m.savedUsd > 0 && (
+                        <span
+                          className="shrink-0 text-right tabular-nums text-emerald-600 dark:text-emerald-400"
+                          title={`MemoChain saved ${formatUsd(m.savedUsd)} on ${m.modelId} in the selected range`}
+                        >
+                          saved {formatUsd(m.savedUsd)}
+                        </span>
+                      )}
                       <span className="w-16 shrink-0 text-right tabular-nums">
                         {formatUsd(m.spentUsd)}
                       </span>

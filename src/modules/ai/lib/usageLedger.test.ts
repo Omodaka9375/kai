@@ -208,6 +208,14 @@ describe("MemoChain savings arithmetic", () => {
       report.totals.savedUsd,
       12,
     );
+    // Per-model savings inside each day bucket (2026-12-17): the Cost
+    // tracker names the model the range-scoped savings came from.
+    const model = rows[1]!.modelId;
+    expect(report.perDay[0]!.savedByModel[model] ?? 0).toBe(0);
+    expect(report.perDay[1]!.savedByModel[model]).toBeCloseTo(
+      rows[1]!.fold.savedUsd,
+      12,
+    );
   });
 });
 

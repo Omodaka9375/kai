@@ -157,6 +157,10 @@ export type DayBucket = {
    *  KPIs (Saved / Without MemoChain) follow the range selector alongside
    *  spentUsd instead of mixing all-time with range-scoped numbers. */
   savedUsd: number;
+  /** Per-model MemoChain savings for the day (2026-12-17) - lets the Cost
+   *  tracker show WHICH model the range-scoped savings came from, not just a
+   *  single total. */
+  savedByModel: Record<string, number>;
   /** input + output tokens billed that day (cached input counts as input). */
   tokens: { input: number; output: number };
   /** Per-model spend for the day — the stacked-bar segments. */
@@ -235,9 +239,12 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
       tokens: { input: 0, output: 0 },
       byModel: {} as Record<string, number>,
       tokensByModel: {} as Record<string, number>,
+      savedByModel: {} as Record<string, number>,
     };
     bucket.spentUsd += cost;
     bucket.savedUsd += r.fold?.savedUsd ?? 0;
+    bucket.savedByModel[r.modelId] =
+      (bucket.savedByModel[r.modelId] ?? 0) + (r.fold?.savedUsd ?? 0);
     bucket.tokens.input += r.usage.inputTokens;
     bucket.tokens.output += r.usage.outputTokens;
     bucket.byModel[r.modelId] = (bucket.byModel[r.modelId] ?? 0) + cost;
