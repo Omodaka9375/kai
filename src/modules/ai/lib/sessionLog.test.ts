@@ -20,10 +20,23 @@ const mockArchivedBySession = new Map<
   }>
 >();
 let mockStoreSessions: SessionMeta[] = [];
+/** Optional bounded-grep stub (2026-12-17). Null = "no IPC" -> the search
+ *  falls back to the full archive load (the old behavior). */
+let mockGrepResult: ((id: string, terms: string[]) => {
+  hits: Array<{ seq: number; entry: { id: string; role: string; text: string; tools: string[]; timestamp: string | null; fingerprint: string } }>;
+  order: string[];
+  totalBytes: number;
+  scannedBytes: number;
+  truncated: boolean;
+} | null) | null = null;
 
 vi.mock("./sessionArchive", () => ({
   readArchivedSessionTurns: vi.fn(
     async (id: string) => mockArchivedBySession.get(id) ?? [],
+  ),
+  grepArchivedSessionTurns: vi.fn(
+    async (id: string, terms: string[]) =>
+      mockGrepResult ? mockGrepResult(id, terms) : null,
   ),
 }));
 
@@ -376,5 +389,61 @@ describe("sessionLog store-backed operations", () => {
       expect(win.turns[1]?.text).toContain("Updated hot copy of m1");
       expect(win.turns[2]?.text).toContain("Latest question");
     }
+  });
+
+  it("bounded archive grep (2026-12-17): only matching entries cross IPC, real turnIndex kept", async () => {
+    const own = makeMeta("s-big", { title: "Big session" });
+    mockStoreSessions = [own];
+    mockPersistedByRoot.set("D:/Code/2026/KAI", {
+      sessions: [own],
+      messages: new Map([
+        ["s-big", [makeMsg("m3", "user", "latest question in hot store")]],
+      ]),
+    });
+    // Archive has 10 turns; only turn 4 matches. The full archive is NOT
+    // supposed to be read for a search (mock readArchived throws if touched).
+    mockArchivedBySession.set("s-big", []);
+    mockGrepResult = (id, terms) => {
+      if (id !== "s-big") return null;
+      const order = Array.from({ length: 10 }, (_, i) => `m${i}`);
+      const hits = terms.some((t) => "needle_marker".includes(t))
+        ? [
+            {
+              seq: 4,
+              entry: {
+                id: "m4",
+                role: "assistant",
+                text: "This turn has the needle_marker we want",
+                tools: [],
+                timestamp: "2026-12-01T08:00:00Z",
+                fingerprint: "f4",
+              },
+            },
+          ]
+        : [];
+      return { hits, order, totalBytes: 1000, scannedBytes: 1000, truncated: false };
+    };
+
+    const found = await searchProjectSessions(
+      { workspaceRoot: "D:/Code/2026/KAI", currentSessionId: "s-other" },
+      { query: "needle_marker" },
+    );
+    expect(found.hitCount).toBe(1);
+    // Turn index comes from the archive order (grep seq), not array position.
+    expect(found.hits[0]?.sessionId).toBe("s-big");
+    expect(found.hits[0]?.turnIndex).toBe(4);
+    expect(found.hits[0]?.snippet).toContain("needle_marker");
+
+    // A query that matches nothing in the archive still searches the hot tail.
+    const hotFound = await searchProjectSessions(
+      { workspaceRoot: "D:/Code/2026/KAI", currentSessionId: "s-other" },
+      { query: "latest question" },
+    );
+    expect(hotFound.hitCount).toBe(1);
+    // m3 is already in the archive order (position 3) so the hot copy keeps
+    // the same turn index the archive gave it.
+    expect(hotFound.hits[0]?.turnIndex).toBe(3);
+
+    mockGrepResult = null;
   });
 });

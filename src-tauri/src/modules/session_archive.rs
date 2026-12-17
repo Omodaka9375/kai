@@ -25,6 +25,80 @@ use super::audit::scrub;
 
 static ARCHIVE_LOCK: Mutex<()> = Mutex::new(());
 
+/// PER-FILE SEEN-FINGERPRINT CACHE (2026-12-17 perf fix). The append path
+/// used to re-parse the WHOLE archive (up to 32 MB) on every persist flush
+/// (~300 ms during streaming) just to rebuild the id -> fingerprint dedup
+/// map. Now the map is cached per file and reused while the file's
+/// (len, mtime) is unchanged - a repeat flush becomes a stat() + O(incoming)
+/// hash lookups. Any external change (length or mtime differs) invalidates
+/// and reloads.
+#[derive(Clone, PartialEq, Eq)]
+struct SeenStamp {
+    len: u64,
+    mtime_nanos: u128,
+}
+/// Cache entry: file signature + id -> fingerprint map.
+struct SeenEntry {
+    stamp: SeenStamp,
+    map: HashMap<String, String>,
+}
+static SEEN_CACHE: Mutex<Option<HashMap<PathBuf, SeenEntry>>> = Mutex::new(None);
+
+fn file_stamp(path: &PathBuf) -> SeenStamp {
+    let meta = std::fs::metadata(path).ok();
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime_nanos = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    SeenStamp { len, mtime_nanos }
+}
+
+/// Fingerprint map for a path, loaded from disk only when the cached copy is
+/// stale. Caller must hold ARCHIVE_LOCK.
+fn load_seen_map(path: &PathBuf) -> HashMap<String, String> {
+    let stamp = file_stamp(path);
+    if let Ok(guard) = SEEN_CACHE.lock() {
+        if let Some(entry) = guard.as_ref().and_then(|m| m.get(path)) {
+            if entry.stamp == stamp {
+                return entry.map.clone();
+            }
+        }
+    }
+    let existing = load_latest_map(path);
+    let mut seen: HashMap<String, String> = HashMap::with_capacity(existing.len());
+    for e in existing {
+        let fp = if e.fingerprint.is_empty() {
+            format!("{}:{}", e.role, e.text.len())
+        } else {
+            e.fingerprint
+        };
+        seen.insert(e.id, fp);
+    }
+    seen
+}
+
+/// Store the updated fingerprint map after an append (caller holds
+/// ARCHIVE_LOCK, after the write completed so the stamp reflects the file).
+fn store_seen_map(path: &PathBuf, seen: HashMap<String, String>) {
+    if let Ok(mut guard) = SEEN_CACHE.lock() {
+        guard.get_or_insert_with(HashMap::new).insert(
+            path.clone(),
+            SeenEntry { stamp: file_stamp(path), map: seen },
+        );
+    }
+}
+
+/// Drop the cache entry for a path (called on session_archive_clear).
+fn forget_seen_map(path: &PathBuf) {
+    if let Ok(mut guard) = SEEN_CACHE.lock() {
+        if let Some(m) = guard.as_mut() {
+            m.remove(path);
+        }
+    }
+}
+
 /// Per-session hard ceiling (32 MB) to protect disk against runaway loops
 /// while holding tens of thousands of full verbatim turns comfortably.
 const MAX_ARCHIVE_BYTES: u64 = 32 * 1024 * 1024;
@@ -163,17 +237,9 @@ fn session_archive_append_core(
 
     // Track the latest recorded fingerprint per message id so repeat flushes
     // are O(1) no-ops for already-archived turns while finalized edits/tail
-    // updates append once.
-    let existing = load_latest_map(&path);
-    let mut seen: HashMap<String, String> = HashMap::with_capacity(existing.len());
-    for e in existing {
-        let fp = if e.fingerprint.is_empty() {
-            format!("{}:{}", e.role, e.text.len())
-        } else {
-            e.fingerprint
-        };
-        seen.insert(e.id, fp);
-    }
+    // updates append once. CACHED (2026-12-17): the map is only rebuilt from
+    // disk when the file's stamp changed.
+    let mut seen: HashMap<String, String> = load_seen_map(&path);
 
     let mut to_write: Vec<ArchiveEntry> = Vec::new();
     for entry in incoming {
@@ -206,6 +272,8 @@ fn session_archive_append_core(
         let line = serde_json::to_string(entry).map_err(|e| format!("encode archive: {e}"))?;
         writeln!(f, "{line}").map_err(|e| format!("append archive: {e}"))?;
     }
+    // Refresh the cache stamp AFTER the write so the next flush is O(incoming).
+    store_seen_map(&path, seen);
     Ok(to_write.len())
 }
 
@@ -244,7 +312,184 @@ pub fn session_archive_clear(session_id: String) {
     };
     let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
     let path = dir.join(&file_name).with_extension("jsonl");
+    forget_seen_map(&path);
     let _ = std::fs::remove_file(&path);
+}
+
+// ── BOUNDED SEARCH (2026-12-17 perf fix) ───────────────────────────────────
+// `session_search` used to pull the WHOLE archive of every project session
+// across IPC and tokenize it in the webview. One project with a handful of
+// 32 MB archives froze the whole app per search (10k+ turns x full text
+// tokenization on the JS main thread). This command scans the archive in
+// Rust (fast lowercase substring matching, no full-file retention), returns
+// ONLY the matching latest-version entries plus the deduped id order so the
+// caller can rebuild exact turn indices, and honors a byte budget so a huge
+// project can never stall a search.
+
+/// One matched archive entry + its position in the deduped archive order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveGrepHit {
+    /// Index of this entry's id in the deduped archive order (first-seen
+    /// position, matches `load_latest_map` ordering) = the turn index.
+    pub seq: usize,
+    pub entry: ArchiveEntry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveGrepResult {
+    /// Matched entries (latest version per id), sorted by `seq`.
+    pub hits: Vec<ArchiveGrepHit>,
+    /// Deduped id order of the scanned portion (id list = turn index → id).
+    pub order: Vec<String>,
+    /// Total bytes of the archive file.
+    pub total_bytes: u64,
+    /// Bytes actually scanned (may be < total_bytes when truncated).
+    pub scanned_bytes: u64,
+    /// True when the byte budget (or the hit cap) stopped the scan early.
+    pub truncated: bool,
+}
+
+/// Hard cap on matched entries returned per session (a wildcard-ish term on a
+/// huge archive cannot blow the IPC payload).
+const MAX_GREP_HITS: usize = 2_000;
+/// Cap on the TOTAL text of returned hits (2026-12-17): one 34 MB archive has
+/// ~300 turns averaging >100 KB each; a common word like "the" would match
+/// nearly all of them. Stop adding hits past ~4 MB of returned text
+/// (truncated = true) so a single search can never ship a huge payload.
+const MAX_GREP_RETURN_CHARS: usize = 4_000_000;
+
+/// Scan one session archive for entries whose LATEST version contains ANY of
+/// the (already lowercased) terms. Byte-budgeted: `max_bytes` > 0 stops the
+/// scan early (truncated = true). Never returns the whole archive.
+///
+/// No ARCHIVE_LOCK here: the scan is READ-ONLY, and append writes complete
+/// lines under the lock - a torn trailing line just fails to parse and is
+/// skipped. Keeping it lock-free lets a multi-session search run its scans
+/// in parallel instead of serializing behind the append mutex.
+#[tauri::command]
+pub async fn session_archive_grep(
+    session_id: String,
+    terms: Vec<String>,
+    max_bytes: u64,
+) -> Result<ArchiveGrepResult, String> {
+    session_archive_grep_core(session_id, terms, max_bytes)
+}
+
+fn session_archive_grep_core(
+    session_id: String,
+    terms: Vec<String>,
+    max_bytes: u64,
+) -> Result<ArchiveGrepResult, String> {
+    let terms: Vec<String> = terms
+        .into_iter()
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let empty = || ArchiveGrepResult {
+        hits: Vec::new(),
+        order: Vec::new(),
+        total_bytes: 0,
+        scanned_bytes: 0,
+        truncated: false,
+    };
+    if terms.is_empty() {
+        return Ok(empty());
+    }
+    let file_name = safe_session_file(&session_id)?;
+    let dir = archive_dir()?;
+    let path = dir.join(&file_name).with_extension("jsonl");
+    let total_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let Ok(f) = File::open(&path) else {
+        return Ok(empty());
+    };
+
+    let mut order: Vec<String> = Vec::new();
+    let mut index_of: HashMap<String, usize> = HashMap::new();
+    // Only entries whose LATEST version matches are retained (a later
+    // non-matching version of the same id removes the earlier match).
+    let mut matched: HashMap<String, ArchiveEntry> = HashMap::new();
+    let mut returned_chars: usize = 0;
+    let mut scanned: u64 = 0;
+    let mut truncated = false;
+
+    let mut reader = BufReader::new(f);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(n) => n as u64,
+            Err(_) => break,
+        };
+        scanned += n;
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            if let Ok(entry) = serde_json::from_str::<ArchiveEntry>(trimmed) {
+                if !entry.id.is_empty() {
+                    let id = entry.id.clone();
+                    if !index_of.contains_key(&id) {
+                        let i = order.len();
+                        index_of.insert(id.clone(), i);
+                        order.push(id.clone());
+                    }
+                    let is_match = {
+                        let lower = entry.text.to_lowercase();
+                        terms.iter().any(|t| lower.contains(t))
+                    };
+                    if is_match {
+                        let prev_chars = matched
+                            .get(&id)
+                            .map(|e| e.text.len())
+                            .unwrap_or(0);
+                        let next_chars = returned_chars - prev_chars + entry.text.len();
+                        if matched.contains_key(&id)
+                            || (matched.len() < MAX_GREP_HITS
+                                && next_chars <= MAX_GREP_RETURN_CHARS)
+                        {
+                            returned_chars = next_chars;
+                            matched.insert(id.clone(), entry);
+                        } else {
+                            truncated = true;
+                        }
+                    } else {
+                        if let Some(old) = matched.remove(&id) {
+                            returned_chars = returned_chars.saturating_sub(old.text.len());
+                        }
+                    }
+                }
+            }
+        }
+        if max_bytes > 0 && scanned >= max_bytes {
+            truncated = true;
+            break;
+        }
+    }
+
+    let mut hits: Vec<ArchiveGrepHit> = matched
+        .into_iter()
+        .filter_map(|(id, entry)| {
+            index_of.get(&id).map(|&seq| ArchiveGrepHit { seq, entry })
+        })
+        .collect();
+    hits.sort_by_key(|h| h.seq);
+    Ok(ArchiveGrepResult {
+        hits,
+        order,
+        total_bytes,
+        scanned_bytes: scanned.min(total_bytes),
+        truncated,
+    })
+}
+
+#[cfg(test)]
+fn session_archive_grep_blocking(
+    session_id: String,
+    terms: Vec<String>,
+    max_bytes: u64,
+) -> Result<ArchiveGrepResult, String> {
+    session_archive_grep_core(session_id, terms, max_bytes)
 }
 
 #[cfg(test)]
@@ -367,6 +612,74 @@ mod tests {
         let all = session_archive_read_blocking("s-arch-2".into()).unwrap();
         assert_eq!(all.len(), 1);
         assert!(!all[0].text.contains("supersecretvalue123"));
+
+        std::env::remove_var("KAI_TRANSCRIPT_ARCHIVE_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grep_returns_only_matched_latest_entries_with_sequence_order() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let dir = temp_dir("grep");
+        std::env::set_var("KAI_TRANSCRIPT_ARCHIVE_DIR", &dir);
+
+        let mk = |id: &str, text: &str, fp: &str| ArchiveEntry {
+            id: id.into(),
+            role: "user".into(),
+            text: text.into(),
+            tools: vec![],
+            timestamp: None,
+            fingerprint: fp.into(),
+        };
+        let batch = vec![
+            mk("m1", "alpha needle token one", "fp1"),
+            mk("m2", "unrelated filler text", "fp2"),
+            mk("m3", "alpha needle token three", "fp3"),
+        ];
+        session_archive_append_blocking(
+            "s-grep".into(),
+            serde_json::to_string(&batch).unwrap(),
+        )
+        .unwrap();
+
+        // Terms are matched case-insensitively against the LATEST version.
+        let r = session_archive_grep_blocking(
+            "s-grep".into(),
+            vec!["ALPHA".into(), "needle".into()],
+            0,
+        )
+        .unwrap();
+        assert_eq!(r.hits.len(), 2);
+        assert_eq!(r.hits[0].entry.id, "m1");
+        assert_eq!(r.hits[0].seq, 0);
+        assert_eq!(r.hits[1].entry.id, "m3");
+        assert_eq!(r.hits[1].seq, 2);
+        // The full deduped id order is returned (turn index -> id).
+        assert_eq!(r.order, vec!["m1", "m2", "m3"]);
+        assert!(!r.truncated);
+
+        // A later version of m1 that no longer matches REMOVES the old hit.
+        let upd = vec![mk("m1", "rewritten text without the term", "fp1b")];
+        session_archive_append_blocking("s-grep".into(), serde_json::to_string(&upd).unwrap())
+            .unwrap();
+        let r2 = session_archive_grep_blocking(
+            "s-grep".into(),
+            vec!["needle".into()],
+            0,
+        )
+        .unwrap();
+        assert_eq!(r2.hits.len(), 1);
+        assert_eq!(r2.hits[0].entry.id, "m3");
+
+        // Byte budget: tiny max_bytes truncates instead of scanning forever.
+        let r3 = session_archive_grep_blocking(
+            "s-grep".into(),
+            vec!["alpha".into()],
+            64,
+        )
+        .unwrap();
+        assert!(r3.scanned_bytes <= r3.total_bytes);
+        assert!(r3.truncated);
 
         std::env::remove_var("KAI_TRANSCRIPT_ARCHIVE_DIR");
         let _ = std::fs::remove_dir_all(&dir);

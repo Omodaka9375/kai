@@ -198,6 +198,45 @@ export async function readArchivedSessionTurns(
   }
 }
 
+/** Bounded archive search result (Rust `session_archive_grep`). Only the
+ *  matched latest-version entries cross IPC plus the deduped id order. */
+export type ArchivedGrepResult = {
+  hits: Array<{ seq: number; entry: ArchivedTurnEntry }>;
+  order: string[];
+  totalBytes: number;
+  scannedBytes: number;
+  truncated: boolean;
+};
+
+/**
+ * Bounded search over one session's transcript archive WITHOUT pulling the
+ * whole file across IPC (2026-12-17 perf fix). The Rust side scans the JSONL
+ * (byte-budgeted via maxBytes, 0 = unlimited), keeps only the latest version
+ * per message id, and returns just the entries whose latest text contains
+ * ANY of the terms. Returns null when the IPC is unavailable (unit tests,
+ * non-Tauri) so the caller can fall back to the unbounded read path.
+ */
+export async function grepArchivedSessionTurns(
+  sessionId: string,
+  terms: string[],
+  maxBytes = 0,
+): Promise<ArchivedGrepResult | null> {
+  if (!sessionId || !Array.isArray(terms) || terms.length === 0) return null;
+  try {
+    const res = await invoke<ArchivedGrepResult>("session_archive_grep", {
+      sessionId,
+      terms,
+      maxBytes,
+    });
+    if (!res || !Array.isArray(res.hits) || !Array.isArray(res.order)) {
+      return null;
+    }
+    return res;
+  } catch {
+    return null;
+  }
+}
+
 /** Delete a session's archive (call on session deletion). */
 export function clearSessionArchive(sessionId: string): void {
   if (!sessionId) return;

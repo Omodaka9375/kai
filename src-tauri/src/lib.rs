@@ -1043,6 +1043,7 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
             modules::session_archive::session_archive_append,
             modules::session_archive::session_archive_read,
             modules::session_archive::session_archive_clear,
+            modules::session_archive::session_archive_grep,
             modules::usage_ledger::usage_ledger_append,
             modules::usage_ledger::usage_ledger_read,
             modules::usage_ledger::usage_ledger_clear,

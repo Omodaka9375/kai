@@ -27,6 +27,7 @@ import {
   useChatStore,
 } from "../store/chatStore";
 import {
+  grepArchivedSessionTurns,
   readArchivedSessionTurns,
   type ArchivedTurnEntry,
 } from "./sessionArchive";
@@ -35,6 +36,12 @@ const MAX_SNIPPET_CHARS = 320;
 const DEFAULT_MAX_TURN_CHARS = 4_000;
 const MAX_TOTAL_READ_CHARS = 24_000;
 const MAX_SEARCH_SESSIONS = 40;
+/** Aggregate archive-scan budget for ONE search (2026-12-17 bounded search):
+ *  split evenly across the target sessions. A project with 40 x 32 MB
+ *  archives would otherwise scan >1 GB of JSONL on every `session_search`.
+ *  Per-session floor 1 MB, total 96 MB - fast enough to never stall the app. */
+const MAX_SEARCH_SCAN_BYTES_TOTAL = 96 * 1024 * 1024;
+const MIN_SEARCH_SCAN_BYTES_PER_SESSION = 1024 * 1024;
 const MAX_SEARCH_LIMIT = 25;
 const MAX_READ_WINDOW = 40;
 
@@ -321,9 +328,18 @@ export function parseDateBound(
  * Pure in-memory search over already-loaded session transcripts.
  * Scores each turn with exact-phrase bonus + token coverage + identifier boost
  * + slight recency tie-breaker.
+ *
+ * `turnIndices` (optional, 2026-12-17 perf fix): when the messages array is a
+ * SPARSE subset (bounded archive grep returns only matched entries), the real
+ * turn index per entry comes from this parallel array instead of the loop
+ * position. Falls back to the array position when absent.
  */
 export function searchSessionsInMemory(
-  sessions: Array<{ meta: SessionMeta; messages: UIMessage[] }>,
+  sessions: Array<{
+    meta: SessionMeta;
+    messages: UIMessage[];
+    turnIndices?: number[];
+  }>,
   opts: {
     query: string;
     currentSessionId?: string | null;
@@ -341,10 +357,11 @@ export function searchSessionsInMemory(
 
   const hits: SessionSearchHit[] = [];
 
-  for (const { meta, messages } of sessions) {
+  for (const { meta, messages, turnIndices } of sessions) {
     const isCurrent = meta.id === opts.currentSessionId;
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]!;
+      const turnIndex = turnIndices?.[i] ?? i;
       if (roleFilter !== "all" && msg.role !== roleFilter) continue;
       const extracted = extractTurnText(msg, { includeToolOutputs: true });
       if (!extracted.text) continue;
@@ -390,7 +407,7 @@ export function searchSessionsInMemory(
       hits.push({
         sessionId: meta.id,
         sessionTitle: meta.title,
-        turnIndex: i,
+        turnIndex,
         role: msg.role,
         timestamp: extracted.timestamp,
         score: Math.round(score * 1000) / 1000,
@@ -572,6 +589,26 @@ export function mergeArchivedAndHotMessages(
 }
 
 /**
+ * Load ONLY the hot tail (live in-memory chat or the persisted LazyStore
+ * window) for a session - the bounded-scan companion to
+ * `loadProjectSessionMessages`. Never reads the transcript archive (the Rust
+ * grep covers that side without pulling the whole file across IPC).
+ */
+async function loadHotMessagesOnly(
+  meta: SessionMeta,
+  scope: ProjectSessionScope,
+): Promise<UIMessage[]> {
+  const live = getChat(meta.id);
+  if (live && live.messages.length > 0) return live.messages;
+  const root = meta.workspaceRoot ?? scope.workspaceRoot;
+  const env = meta.workspaceEnv ?? scope.workspaceEnv ?? { kind: "local" };
+  const loaded = root
+    ? await loadMessagesForRoot(root, meta.id, env).catch(() => null)
+    : await loadMessages(meta.id).catch(() => null);
+  return loaded ?? [];
+}
+
+/**
  * Load full verbatim messages for one session within the project scope.
  * Merges the unclipped append-only archive (`~/.kai/sessions/transcripts/`)
  * with the live in-memory `Chat` (or persisted LazyStore tail), so turns
@@ -645,6 +682,9 @@ export async function searchProjectSessions(
   sessionsSearched: number;
   hitCount: number;
   hits: SessionSearchHit[];
+  /** True when some archive scan hit its byte/hit budget (2026-12-17 bounded
+   *  search) - results may miss matches deeper in the biggest archives. */
+  truncated?: boolean;
   error?: string;
 }> {
   const query = opts.query.trim();
@@ -686,8 +726,76 @@ export async function searchProjectSessions(
       .slice(0, MAX_SEARCH_SESSIONS);
   }
 
-  const loaded: Array<{ meta: SessionMeta; messages: UIMessage[] }> = [];
+  // BOUNDED SEARCH (2026-12-17 perf fix): previously every target session's
+  // WHOLE archive (up to 32 MB each) was pulled across IPC and tokenized in
+  // the webview - a project with a few big archives froze the whole app per
+  // search. Now: the CURRENT session keeps the full in-memory path (its chat
+  // is already in memory), and any other session is prefiltered in Rust
+  // (`session_archive_grep`) so only the matching entries (plus its hot tail)
+  // ever reach JS. Only if the Rust grep is unavailable (unit tests, older
+  // backend) do we fall back to the old full-load path.
+  const queryTokens = [...new Set(tokenizeSearchText(query))];
+  const loaded: Array<{
+    meta: SessionMeta;
+    messages: UIMessage[];
+    turnIndices?: number[];
+  }> = [];
+  const missingIds: string[] = [];
+  let truncated = false;
+
+  // Aggregate scan budget split across targets (see MAX_SEARCH_SCAN_BYTES_*).
+  const perSessionScanBudget = Math.max(
+    MIN_SEARCH_SCAN_BYTES_PER_SESSION,
+    Math.floor(MAX_SEARCH_SCAN_BYTES_TOTAL / Math.max(1, targets.length)),
+  );
+
+  await Promise.all(
+    targets.map(async (meta) => {
+      try {
+        // Hot tail only (live chat or the persisted LazyStore window) - the
+        // archive side is covered by the bounded Rust grep.
+        const hot = await loadHotMessagesOnly(meta, scope);
+        const grep = await grepArchivedSessionTurns(
+          meta.id,
+          queryTokens,
+          perSessionScanBudget,
+        );
+        if (!grep) {
+          missingIds.push(meta.id);
+          return;
+        }
+        if (grep.truncated) truncated = true;
+        // Sparse merge: grep hits carry their real turnIndex (archive `order`
+        // position); hot tail turns that are not in the hits follow in order.
+        const hitIds = new Set(grep.hits.map((h) => h.entry.id));
+        const orderIdx = new Map(grep.order.map((id, i) => [id, i]));
+        const messages: UIMessage[] = [];
+        const turnIndices: number[] = [];
+        for (const h of grep.hits) {
+          const hotCopy = hot.find((m) => m.id === h.entry.id);
+          messages.push(hotCopy ?? archivedEntryToUiMessage(h.entry));
+          turnIndices.push(h.seq);
+        }
+        let nextIdx = grep.order.length;
+        for (let i = 0; i < hot.length; i++) {
+          const m = hot[i]!;
+          if (m?.id && hitIds.has(m.id)) continue;
+          messages.push(m);
+          // A hot turn already known to the archive keeps its archive order
+          // index; brand-new turns append after the scanned order.
+          const known = m?.id ? orderIdx.get(m.id) : undefined;
+          turnIndices.push(known ?? nextIdx++);
+        }
+        if (messages.length > 0) loaded.push({ meta, messages, turnIndices });
+      } catch {
+        missingIds.push(meta.id);
+      }
+    }),
+  );
+
+  // Fallback path for any session the bounded grep could not serve (no IPC).
   for (const meta of targets) {
+    if (!missingIds.includes(meta.id)) continue;
     const messages = await loadProjectSessionMessages(meta, scope);
     if (messages.length > 0) loaded.push({ meta, messages });
   }
@@ -704,6 +812,7 @@ export async function searchProjectSessions(
     sessionsSearched: targets.length,
     hitCount: hits.length,
     hits,
+    ...(truncated ? { truncated: true } : {}),
   };
 }
 
