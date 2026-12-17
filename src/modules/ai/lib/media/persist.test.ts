@@ -78,6 +78,33 @@ describe("summarizeMediaOutputs", () => {
     const out = summarizeMediaOutputs([err]);
     expect(out[0]).toBe(err); // isMediaResultShape is false — untouched
   });
+
+  it("multi-image results (layers/segments/SVG) expose every savedPath to the model", () => {
+    const msg = toolResultMsg({
+      type: "image",
+      provider: "google",
+      mimeType: "image/png",
+      width: 1024,
+      height: 1024,
+      base64: "QUJD",
+      savedPath: "C:/media/layer-1.png",
+      images: [
+        { savedPath: "C:/media/layer-1.png", mimeType: "image/png" },
+        { savedPath: "C:/media/layer-2.png", mimeType: "image/png" },
+        { savedPath: "C:/media/layer-3.svg", mimeType: "image/svg+xml" },
+      ],
+    });
+    const out = summarizeMediaOutputs([msg]);
+    const part = (out[0]! as { content: { output: Record<string, unknown> }[] }).content[0]!;
+    expect(part.output.summary).toContain("(3 images)");
+    expect(part.output.savedPaths).toEqual([
+      "C:/media/layer-1.png", "C:/media/layer-2.png", "C:/media/layer-3.svg",
+    ]);
+    expect(String(part.output.note)).toContain("C:/media/layer-2.png");
+    // SVG-last note surfaces the layered SVG path.
+    expect(String(part.output.note)).toContain("layered SVG");
+    expect(JSON.stringify(out).length).toBeLessThan(2000);
+  });
 });
 
 // ── Behavioral: isMediaResultShape edge cases ─────────────────────────────

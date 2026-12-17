@@ -8,6 +8,9 @@ export type MediaResultShape = {
   height?: number;
   durationSeconds?: number;
   savedPath?: string;
+  /** Multi-image results (count > 1, NB3 layer decomposition / object
+   *  segmentation / SVG + preview): one entry per returned image. */
+  images?: Array<{ savedPath?: string; mimeType?: string; width?: number; height?: number }>;
   url?: string;
   error?: string;
   prompt?: string;
@@ -33,15 +36,34 @@ export function mediaSummary(o: MediaResultShape): Record<string, unknown> {
     bits.push(`${o.durationSeconds}s`);
   }
   if (o.provider) bits.push(`provider: ${o.provider}`);
+  // Multi-image results (count > 1, NB3 layer decomposition / object
+  // segmentation / SVG + preview): give the model EVERY saved path, in
+  // order, so it can pass a specific layer or cutout to a follow-up tool.
+  const entries = Array.isArray(o.images) ? o.images : [];
+  const savedPaths = entries
+    .map((e) => e?.savedPath)
+    .filter((p): p is string => typeof p === "string" && p.length > 0);
+  const svgPaths = entries
+    .filter((e) => typeof e?.mimeType === "string" && e.mimeType.includes("svg"))
+    .map((e) => e.savedPath)
+    .filter((p): p is string => typeof p === "string" && p.length > 0);
+  const multi = savedPaths.length > 1;
+  const svgNote = svgPaths.length > 0
+    ? ` The last file(s) are layered SVG (${svgPaths.length}): ${svgPaths.join(", ")}.`
+    : "";
+  const note = o.savedPath
+    ? o.type === "image"
+      ? multi
+        ? `All ${savedPaths.length} images are saved at savedPaths (in order): ${savedPaths.join(", ")}. Pass one of those paths to generate_image (imagePath) to EDIT it or generate_video (imagePath) to ANIMATE it.${svgNote}`
+        : `The image is saved at savedPath. Pass that path to generate_image (imagePath) to EDIT it or generate_video (imagePath) to ANIMATE it.`
+      : "The video is saved at savedPath."
+    : "The media is displayed in the chat card only (not saved to disk).";
   return {
     type: o.type,
-    summary: `generated ${bits.join(", ")}`,
+    summary: `generated ${bits.join(", ")}${multi ? ` (${savedPaths.length} images)` : ""}`,
     ...(o.savedPath ? { savedPath: o.savedPath } : {}),
-    note: o.savedPath
-      ? o.type === "image"
-        ? "The image is saved at savedPath. Pass that path to generate_image (imagePath) to EDIT it or generate_video (imagePath) to ANIMATE it."
-        : "The video is saved at savedPath."
-      : "The media is displayed in the chat card only (not saved to disk).",
+    ...(multi ? { savedPaths } : {}),
+    note,
   };
 }
 

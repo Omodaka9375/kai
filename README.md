@@ -85,7 +85,7 @@ Kai is a fast, cross-platform terminal built on **Tauri 2 + Rust** and **React 1
 ### Image & Video Generation
 
 - Generate directly from chat, with inline rendering, lightbox, and download
-- **Image:** OpenAI GPT Image 2.6 Flare · Google Nano Banana 3 · xAI Grok Imagine Image 2.0
+- **Image:** OpenAI GPT Image 2.6 Flare · Google Nano Banana 3 (up to 8K, transparent PNG, layer decomposition, object segmentation, layered SVG, mask edits, upscaling) · xAI Grok Imagine Image 2.0
 - **Video:** Google Gemini Omni Flash · xAI Grok Imagine Video 1.5 Lite (Kling, Seedance & others available via their official MCP servers)
 
 ### Git

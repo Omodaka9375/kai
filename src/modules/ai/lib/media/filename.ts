@@ -11,6 +11,7 @@
 
 /** Shared with the media save-dialog helper (extension filter). */
 export const MIME_EXT: Record<string, string> = {
+  "image/svg+xml": "svg",
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/jpg": "jpg",

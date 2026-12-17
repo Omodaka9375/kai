@@ -3,7 +3,7 @@ import { z } from "zod";
 import { fingerprintBase64 } from "../lib/media/bytes";
 import { useChatStore } from "../store/chatStore";
 import { generateOpenAIImage } from "../lib/media/openai-image";
-import { generateGoogleImage } from "../lib/media/google-image";
+import { generateGoogleImages } from "../lib/media/google-image";
 import { generateXAIImage } from "../lib/media/xai-image";
 import {
   IMAGE_PROVIDERS,
@@ -22,6 +22,43 @@ const PROVIDER_LABEL: Record<ImageProvider, string> = {
   xai: "xAI Grok Imagine",
 };
 
+/** Read a file path (relative to cwd) and return its base64. */
+async function readFileBase64(
+  native: { readFileBytes: (p: string) => Promise<number[] | Uint8Array> },
+  path: string,
+  cwd: string | null,
+): Promise<string> {
+  const abs = resolvePath(path, cwd);
+  const bytes = await native.readFileBytes(abs);
+  // Chunked btoa — large images would blow the call stack.
+  let bin = "";
+  const CHUNK = 8192;
+  const u8 = new Uint8Array(bytes);
+  for (let i = 0; i < u8.length; i += CHUNK) {
+    bin += String.fromCharCode(...u8.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
+
+/** Feature-combination refusals the API itself would 400 on — answer with a
+ *  clear message before paying for the round-trip. */
+function refusedForTask(
+  task: string | undefined,
+  referenceImage: string | undefined,
+  maskImage: string | undefined,
+): string | null {
+  if (task === "upscale" && !referenceImage) {
+    return "task 'upscale' needs an image to upscale — pass imagePath.";
+  }
+  if (maskImage && !referenceImage) {
+    return "maskPath needs imagePath (the base image the mask applies to).";
+  }
+  if (task === "svg_layering" && referenceImage) {
+    return "task 'svg_layering' is text-to-SVG only — omit imagePath.";
+  }
+  return null;
+}
+
 export function buildImageGenTools(ctx: ToolContext) {
   const native = nativeForContext(ctx);
   return {
@@ -30,7 +67,7 @@ export function buildImageGenTools(ctx: ToolContext) {
       description: `Generate an image from a text prompt using AI. Returns the image inline in the conversation.
 
 Providers:
-- google: Nano Banana 3 (Gemini, fast, native image editing via imagePath; supports up to 8K and transparent backgrounds)
+- google: Nano Banana 3 (Gemini): generation/editing, up to 8K, transparent PNG backgrounds, layer decomposition, object segmentation, layered SVG, mask-based editing, direct upscaling
 - openai: GPT Image 2.6 Flare (fast generation and native image editing)
 - xai: Grok Imagine Image 2.0 (generation and native image editing)
 
@@ -44,12 +81,19 @@ when the user explicitly names one — never ask, and never assume OpenAI.
 ONE GENERATION PER REQUEST. Generate exactly count images (default 1) in a
 single call. Do NOT call this tool again for the same prompt to "retry", and
 do NOT call it repeatedly to produce several images: set count instead.
-Only call it again if the user asks for a NEW, different picture.`,
+Only call it again if the user asks for a NEW, different picture.
+
+NANO BANANA 3 (google) extras — optional, Google-only:
+- background: "transparent" returns a true RGBA PNG (icons/stickers, alpha-preserving edits); "opaque" forces opaque.
+- maskPath: binary PNG mask (white = editable) applied to imagePath for hard mask-based editing.
+- task: "upscale" upscales imagePath only (prompt unused; quality sets 2K/4K/8K), or "svg_layering" returns a layered SVG plus a flattened PNG preview.
+- thinking: "minimal" | "medium" (default) | "high" — high helps dense layouts and multi-object scenes.`,
       inputSchema: z.object({
         prompt: z
           .string()
+          .optional()
           .describe(
-            "Detailed description of the image to generate. Be specific about style, composition, lighting, and subject.",
+            "Detailed description of the image to generate. Be specific about style, composition, lighting, and subject. Not needed for task 'upscale'.",
           ),
         provider: z
           .enum(IMAGE_PROVIDERS)
@@ -82,31 +126,53 @@ Only call it again if the user asks for a NEW, different picture.`,
           .describe(
             "Path to an existing image to EDIT. Google Nano Banana 3, OpenAI GPT Image 2.6 Flare, and xAI Grok Imagine Image 2.0 accept it alongside the prompt. Optional - omit for pure text-to-image.",
           ),
+        png: z
+          .boolean()
+          .optional()
+          .describe("Google only: return a lossless PNG instead of JPEG (also makes layer-decomposition layer 0 PNG)."),
+        background: z
+          .enum(["auto", "opaque", "transparent"])
+          .optional()
+          .describe("Google only: transparent returns an RGBA PNG; opaque forces an opaque background."),
+        maskPath: z
+          .string()
+          .optional()
+          .describe("Google only: path to a binary PNG mask (white = editable area) for hard mask-based editing of imagePath."),
+        task: z
+          .enum(["upscale", "svg_layering"])
+          .optional()
+          .describe("Google only: 'upscale' upscales imagePath (no prompt); 'svg_layering' returns a layered SVG plus a PNG preview."),
+        thinking: z
+          .enum(["minimal", "medium", "high"])
+          .optional()
+          .describe("Google only: thinking budget. high helps dense layouts and multi-object scenes."),
       }),
-      execute: async ({ prompt, provider, size, quality, count, imagePath }, options) => {
+      execute: async (
+        { prompt, provider, size, quality, count, imagePath, png, background, maskPath, task, thinking },
+        options,
+      ) => {
         const keys = useChatStore.getState().apiKeys;
+        const text = prompt ?? "";
         // Exactly one unless the user asked for more. Clamped so a model
         // hallucinating count: 20 cannot run up a bill.
         const wanted = Math.min(4, Math.max(1, Math.round(count ?? 1)));
+        const cwd = ctx.getCwd();
 
-        // Read the reference image once. Every current provider supports
-        // editing; its own module selects the documented edit endpoint.
+        // Read the reference image + optional mask once.
         let referenceImage: string | undefined;
         if (imagePath) {
           try {
-            const cwd = ctx.getCwd();
-            const abs = resolvePath(imagePath, cwd);
-            const bytes = await native.readFileBytes(abs);
-            // Chunked btoa — large images would blow the call stack.
-            let bin = "";
-            const CHUNK = 8192;
-            const u8 = new Uint8Array(bytes);
-            for (let i = 0; i < u8.length; i += CHUNK) {
-              bin += String.fromCharCode(...u8.subarray(i, i + CHUNK));
-            }
-            referenceImage = btoa(bin);
+            referenceImage = await readFileBase64(native, imagePath, cwd);
           } catch (e) {
             return { error: `could not read image at "${imagePath}" (${String(e).slice(0, 160)})` };
+          }
+        }
+        let maskImage: string | undefined;
+        if (maskPath) {
+          try {
+            maskImage = await readFileBase64(native, maskPath, cwd);
+          } catch (e) {
+            return { error: `could not read mask at "${maskPath}" (${String(e).slice(0, 160)})` };
           }
         }
 
@@ -124,12 +190,23 @@ Only call it again if the user asks for a NEW, different picture.`,
           // key) — kept as a type narrowing guard.
           return { error: `No API key configured for ${engine}.` };
         }
+        const apiKey: string = key;
+
+        // Google-only extras (Nano Banana 3 features).
+        const googleOnly = Boolean(png || background || maskPath || task || thinking);
+        if (googleOnly && engine !== "google") {
+          return {
+            error: `background/maskPath/task/thinking are Google Nano Banana 3 features — the "${engine}" engine picked has no such option. Add a Google (Gemini) key in Settings → Models, or drop those options.`,
+          };
+        }
+        const refusal = refusedForTask(task, referenceImage, maskImage);
+        if (refusal) return { error: refusal };
 
         // Same engine + same prompt + same options = the same picture. A
         // retry (the model re-calling because it read "generating" as a
         // failure) attaches to the in-flight job instead of paying for and
         // displaying a second generation.
-        const dedupeKey = `image:${engine}:${wanted}:${size ?? ""}:${quality ?? ""}:${referenceImage ? fingerprintBase64(referenceImage) : "new"}:${prompt}`;
+        const dedupeKey = `image:${engine}:${wanted}:${size ?? ""}:${quality ?? ""}:${png ? "png" : ""}:${background ?? ""}:${task ?? ""}:${thinking ?? ""}:${referenceImage ? fingerprintBase64(referenceImage) : "new"}:${maskImage ? fingerprintBase64(maskImage) : ""}:${text}`;
 
         spawnMediaTask(
           ctx.getSessionId(),
@@ -138,7 +215,17 @@ Only call it again if the user asks for a NEW, different picture.`,
             // Sequential, not parallel: image endpoints rate-limit hard and a
             // burst of 4 concurrent requests is what produces spurious 429s.
             generateMany(wanted, () =>
-              callProvider(engine, key, { prompt, size, quality, referenceImage }),
+              callProvider(engine, apiKey, {
+                prompt: text,
+                size,
+                quality,
+                referenceImage,
+                maskImage,
+                background,
+                task,
+                thinkingLevel: thinking,
+                ...(png ? { png } : {}),
+              }),
             ).then(async (results) => {
               // Persist to ~/.kai/media/ — follow-up tools (edit / animate)
               // need a PATH, and the model-bound summary references this
@@ -147,11 +234,12 @@ Only call it again if the user asks for a NEW, different picture.`,
                 results.map((r, i) =>
                   persistGeneratedMedia(native, {
                     kind: "image",
-                    prompt,
+                    prompt: text || "image",
                     mimeType: r.mimeType,
                     base64: r.base64 ?? "",
                     index: i,
-                  })),
+                  }),
+                ),
               );
               return {
                 type: "image" as const,
@@ -172,10 +260,10 @@ Only call it again if the user asks for a NEW, different picture.`,
                   height: r.height,
                   savedPath: savedPaths[i],
                 })),
-                prompt,
+                prompt: text,
               };
             }),
-          wanted * 3 * 60_000,
+          wanted * (task === "svg_layering" ? 6 : 3) * 60_000,
           dedupeKey,
         );
 
@@ -194,7 +282,7 @@ Only call it again if the user asks for a NEW, different picture.`,
           // the bare placeholder as a failure and call the tool again, which
           // produced duplicate/looping generations.
           next: `The ${wanted === 1 ? "image" : `${wanted} images`} will appear in this card when ready, usually 10-60 seconds. Do NOT call generate_image again for this prompt: wait for the card to update. Only retry if the card reports an error.`,
-          prompt,
+          prompt: text,
         };
       },
     }),
@@ -203,13 +291,15 @@ Only call it again if the user asks for a NEW, different picture.`,
 
 /** Run `gen` `n` times in sequence, stopping at the first failure. Partial
  *  success is deliberately NOT returned: a half-populated grid with no error
- *  reads as "the missing ones are still coming". */
+ *  reads as "the missing ones are still coming". One call can return several
+ *  images (layer decomposition / object segmentation / SVG + preview), so
+ *  results are flattened in order. */
 async function generateMany(
   n: number,
-  gen: () => Promise<ImageResult>,
+  gen: () => Promise<ImageResult[]>,
 ): Promise<ImageResult[]> {
   const out: ImageResult[] = [];
-  for (let i = 0; i < n; i++) out.push(await gen());
+  for (let i = 0; i < n; i++) out.push(...(await gen()));
   return out;
 }
 
@@ -221,14 +311,19 @@ async function callProvider(
     size?: string;
     quality?: string;
     referenceImage?: string;
+    maskImage?: string;
+    png?: boolean;
+    background?: "auto" | "opaque" | "transparent";
+    task?: "upscale" | "svg_layering";
+    thinkingLevel?: "minimal" | "medium" | "high";
   },
-): Promise<ImageResult> {
+): Promise<ImageResult[]> {
   switch (provider) {
     case "openai":
-      return generateOpenAIImage(key, opts);
+      return [await generateOpenAIImage(key, opts)];
     case "google":
-      return generateGoogleImage(key, opts);
+      return generateGoogleImages(key, opts);
     case "xai":
-      return generateXAIImage(key, opts);
+      return [await generateXAIImage(key, opts)];
   }
 }

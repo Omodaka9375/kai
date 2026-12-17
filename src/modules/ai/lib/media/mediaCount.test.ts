@@ -32,7 +32,9 @@ describe("image count contract", () => {
   });
 
   it("generates sequentially so a burst cannot trip the rate limiter", () => {
-    expect(imageToolSrc).toMatch(/async function generateMany[\s\S]*for \(let i = 0; i < n; i\+\+\) out\.push\(await gen\(\)\)/);
+    // One request can return SEVERAL images (layer decomposition / object
+    // segmentation / SVG + preview), so each generation's results are spread.
+    expect(imageToolSrc).toMatch(/async function generateMany[\s\S]*for \(let i = 0; i < n; i\+\+\) out\.push\(\.\.\.\(await gen\(\)\)\)/);
   });
 
   it("keeps the single-image fields as entry 0 for existing consumers", () => {

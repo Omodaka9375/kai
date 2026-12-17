@@ -26,15 +26,39 @@ export type VideoResult = {
   savedPath?: string;
 };
 
+/** Nano Banana 3 background policy (Google only). "transparent" forces a
+ * true RGBA PNG (and requires image/png output); "opaque" forces an opaque
+ * image even when editing an RGBA input; "auto" lets the model decide. */
+export type ImageBackground = "auto" | "opaque" | "transparent";
+
+/** NB3 image_config.task modes: "upscale" = direct upsampling (image-only
+ * input, size 2K/4K/8K), "svg_layering" = layered SVG + PNG preview. */
+export type ImageTask = "upscale" | "svg_layering";
+
+export type ImageThinkingLevel = "minimal" | "medium" | "high";
+
 /** Normalized image generation interface. */
 export type ImageGenerateOpts = {
   prompt: string;
+  /** Lossless PNG output instead of JPEG (Nano Banana 3 accepts image/png).
+   *  Layer decomposition wants PNG so layer 0 (the inpainted background) is
+   *  PNG too rather than a JPEG. */
+  png?: boolean;
   size?: string;
   quality?: string;
   /** Base64 of a reference image for editing. */
   referenceImage?: string;
   /** Aborts an in-flight generation (best-effort; poll loops honor it). */
   signal?: AbortSignal;
+  /** Nano Banana 3 only: background transparency (transparent → PNG). */
+  background?: ImageBackground;
+  /** Nano Banana 3 only: binary PNG mask (white = editable) applied to the
+   * reference image (hard mask-based editing). */
+  maskImage?: string;
+  /** Nano Banana 3 only: an explicit image_config.task (upscale / svg_layering). */
+  task?: ImageTask;
+  /** Nano Banana 3 only: thinking budget. */
+  thinkingLevel?: ImageThinkingLevel;
 };
 
 /** Normalized video generation interface. */

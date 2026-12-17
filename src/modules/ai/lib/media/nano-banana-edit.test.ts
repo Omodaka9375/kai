@@ -126,7 +126,9 @@ describe("Telegram assistant edit/animate wiring", () => {
 describe("Nano Banana 3 image editing wiring", () => {
   it("sends the reference image as an Interactions image content part", () => {
     expect(googleSrc).toContain('const MODEL = "gemini-nano-banana-3";');
-    expect(googleSrc).toContain("data: opts.referenceImage, mime_type: sniffImageMime(opts.referenceImage)");
+    // The image part is built in imageParts (mask/base_image paths add annotations).
+    expect(googleSrc).toContain("data: opts.referenceImage,");
+    expect(googleSrc).toContain("mime_type: sniffImageMime(opts.referenceImage),");
     expect(googleSrc).toContain('{ type: "text", text: opts.prompt }');
     expect(googleSrc).toContain("response_format: responseFormat");
   });
@@ -139,12 +141,12 @@ describe("Nano Banana 3 image editing wiring", () => {
 
   it("tool schema exposes imagePath and threads it through", () => {
     expect(toolSrc).toContain("imagePath: z");
+    expect(toolSrc).toContain("maskPath: z");
     expect(toolSrc).toMatch(
-      /execute: async \(\{ prompt, provider, size, quality, count, imagePath \}, options\)/,
+      /execute: async \(\s*\{[^}]*imagePath[^}]*\},\s*options/,
     );
-    // The reference image must reach the provider call (the call object is
-    // inline now that the tool also threads count/engine).
-    expect(toolSrc).toMatch(/callProvider\(engine, key, \{[\s\S]*?referenceImage[\s\S]*?\}\)/);
+    // The reference image must reach the provider call.
+    expect(toolSrc).toMatch(/callProvider\(engine, apiKey, \{[\s\S]*?referenceImage[\s\S]*?\}\)/);
   });
 
   it("preserves a configured provider for editing instead of forcing Google", () => {
@@ -153,7 +155,9 @@ describe("Nano Banana 3 image editing wiring", () => {
   });
 
   it("the tool reads the image bytes via the native fs bridge", () => {
+    // readFileBase64 resolves the path and reads bytes for imagePath AND maskPath.
     expect(toolSrc).toContain("native.readFileBytes(abs)");
-    expect(toolSrc).toContain("resolvePath(imagePath, cwd)");
+    expect(toolSrc).toContain("resolvePath(path, cwd)");
+    expect(toolSrc).toContain("readFileBase64(native, imagePath, cwd)");
   });
 });
