@@ -153,6 +153,10 @@ export type ModelBreakdown = {
 export type DayBucket = {
   day: string;
   spentUsd: number;
+  /** MemoChain fold savings for this day (2026-12-17) - lets range-scoped
+   *  KPIs (Saved / Without MemoChain) follow the range selector alongside
+   *  spentUsd instead of mixing all-time with range-scoped numbers. */
+  savedUsd: number;
   /** input + output tokens billed that day (cached input counts as input). */
   tokens: { input: number; output: number };
   /** Per-model spend for the day — the stacked-bar segments. */
@@ -227,11 +231,13 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
     const bucket = byDay.get(key) ?? {
       day: key,
       spentUsd: 0,
+      savedUsd: 0,
       tokens: { input: 0, output: 0 },
       byModel: {} as Record<string, number>,
       tokensByModel: {} as Record<string, number>,
     };
     bucket.spentUsd += cost;
+    bucket.savedUsd += r.fold?.savedUsd ?? 0;
     bucket.tokens.input += r.usage.inputTokens;
     bucket.tokens.output += r.usage.outputTokens;
     bucket.byModel[r.modelId] = (bucket.byModel[r.modelId] ?? 0) + cost;

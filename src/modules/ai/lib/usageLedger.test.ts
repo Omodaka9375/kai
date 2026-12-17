@@ -199,6 +199,15 @@ describe("MemoChain savings arithmetic", () => {
     expect(report.perModel[0]!.tokens.input).toBe(320_000);
     expect(report.perDay.map((d) => d.day)).toEqual(["1970-01-01", "2026-11-27"]);
     expect(report.perDay[0]!.spentUsd).toBeCloseTo(rows[0]!.costUsd!, 10);
+    // Per-day savedUsd (2026-12-17): the range-scoped KPIs (Saved, Without
+    // MemoChain) read these buckets so they follow the range selector
+    // alongside spentUsd. Row 0 has no fold, row 1 carries the savings.
+    expect(report.perDay[0]!.savedUsd).toBe(0);
+    expect(report.perDay[1]!.savedUsd).toBeCloseTo(rows[1]!.fold.savedUsd, 12);
+    expect(report.perDay.reduce((a, d) => a + d.savedUsd, 0)).toBeCloseTo(
+      report.totals.savedUsd,
+      12,
+    );
   });
 });
 

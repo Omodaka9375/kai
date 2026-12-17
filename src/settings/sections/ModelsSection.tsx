@@ -1004,8 +1004,13 @@ function CostTrackerBlock() {
   });
   const scopedTotals = {
     spentUsd: scopedRowsDays.reduce((a, d) => a + d.spentUsd, 0),
+    savedUsd: scopedRowsDays.reduce((a, d) => a + d.savedUsd, 0),
     requests: scopedRowsDays.reduce((a, d) => a + d.tokens.input + d.tokens.output, 0),
   };
+  // Without MemoChain = spent + savings over the SAME range-scoped rows the
+  // other two cards use (2026-12-17 scope fix: Saved/Without were all-time
+  // while Spent obeyed the range selector).
+  const scopedWithoutMemoChainUsd = scopedTotals.spentUsd + scopedTotals.savedUsd;
 
   // CALENDAR-DAY WINDOW: take the last N CALENDAR days (not last N active
   // days), filling inactive days with empty buckets so gaps show as gaps.
@@ -1022,6 +1027,7 @@ function CostTrackerBlock() {
         byDay.get(key) ?? {
           day: key,
           spentUsd: 0,
+          savedUsd: 0,
           tokens: { input: 0, output: 0 },
           byModel: {},
           tokensByModel: {},
@@ -1109,10 +1115,10 @@ function CostTrackerBlock() {
                   Saved (MemoChain)
                 </span>
                 <span className="text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {formatUsd(report.totals.savedUsd)}
+                  {formatUsd(scopedTotals.savedUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  est. fold savings, all time
+                  est. fold savings, selected range
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">
@@ -1120,7 +1126,7 @@ function CostTrackerBlock() {
                   Without MemoChain
                 </span>
                 <span className="text-lg font-semibold tabular-nums">
-                  {formatUsd(report.totals.withoutMemoChainUsd)}
+                  {formatUsd(scopedWithoutMemoChainUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
                   spent plus savings
