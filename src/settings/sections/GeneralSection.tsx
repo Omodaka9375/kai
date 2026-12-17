@@ -140,7 +140,7 @@ export function GeneralSection() {
               type="button"
               onClick={() => setTheme(o.id)}
               className={cn(
-                "group flex h-20 flex-col items-center justify-center gap-1.5 rounded-lg border bg-card transition-all",
+                "group flex h-20 flex-col items-center justify-center gap-1.5 rounded-lg border bg-card transition-colors",
                 theme === o.id
                   ? "border-foreground/60 ring-1 ring-foreground/20"
                   : "border-border/60 hover:border-border",
@@ -162,7 +162,7 @@ export function GeneralSection() {
               type="button"
               onClick={() => setUiThemeId(t.id)}
               className={cn(
-                "group flex h-14 flex-col items-center justify-center gap-1.5 rounded-lg border transition-all",
+                "group flex h-14 flex-col items-center justify-center gap-1.5 rounded-lg border transition-colors",
                 uiThemeId === t.id
                   ? "border-foreground/60 ring-1 ring-foreground/20"
                   : "border-border/60 hover:border-border",

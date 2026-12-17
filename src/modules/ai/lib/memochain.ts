@@ -188,7 +188,7 @@ export function estimateHotWindowTokens(messages: ModelMessage[]): number {
   const start = leadingSystemCount(messages);
   let total = 0;
   for (let i = start; i < messages.length; i++) {
-    total += estimateTokens(messageWeightText(messages[i]));
+    total += messageTokenWeight(messages[i]!);
   }
   return total;
 }
@@ -781,6 +781,28 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.floor(text.length / 4));
 }
 
+/** Per-message token WEIGHT memo (2026-12-17 main-thread fix):
+ *  `estimateHotWindowTokens` / `decideFold` walk the whole history and call
+ *  `messageWeightText` per message - which JSON.stringifies every tool-call
+ *  input and every tool-result output. On a 50 MB history (bench: ~130 ms)
+ *  that ran on EVERY prepareStep and every pre-run budget check. Message
+ *  objects are immutable (phases build NEW message objects when they rewrite
+ *  content), so a WeakMap keyed on the message object is exact and makes
+ *  repeat walks O(1) per already-seen message. */
+const messageTokenWeightCache = new WeakMap<object, number>();
+
+export function messageTokenWeight(msg: ModelMessage): number {
+  if (msg && typeof msg === "object") {
+    const hit = messageTokenWeightCache.get(msg as object);
+    if (hit !== undefined) return hit;
+  }
+  const w = estimateTokens(messageWeightText(msg));
+  if (msg && typeof msg === "object") {
+    messageTokenWeightCache.set(msg as object, w);
+  }
+  return w;
+}
+
 /** Stable content hash of one message (role, text, tool ids) — SHA-256 of the
  *  same JSON payload Python `message_hash` builds, so a message hashed in KAI
  *  lands in the same bucket as one hashed by the standalone proxy. */
@@ -1021,7 +1043,7 @@ export async function foldMessages(
   const res = await native.memochainFold(sessionId, entries);
   return {
     foldedMessages: msgs.length,
-    foldedTokens: msgs.reduce((acc, m) => acc + estimateTokens(messageWeightText(m)), 0),
+    foldedTokens: msgs.reduce((acc, m) => acc + messageTokenWeight(m), 0),
     step: res.step,
     stateDigest: res.stateDigest,
     receiptRows: res.receiptRows,
@@ -1120,10 +1142,7 @@ export function decideFold(
   // messageWeightText (not messageText): the hot window must reflect what
   // the REQUEST actually carries - tool-call args and tool results included
   // - or a tool-heavy session undercounts forever and never folds.
-  const total = messages.reduce(
-    (acc, m) => acc + estimateTokens(messageWeightText(m)),
-    0,
-  );
+  const total = messages.reduce((acc, m) => acc + messageTokenWeight(m), 0);
   const keepFloor = Math.min(keepMin, hotLimit);
   if (total <= hotLimit || groups.length <= 1) {
     return { foldStart: 0, foldEnd: 0, hotTokens: total, overflow: false };
@@ -1136,7 +1155,7 @@ export function decideFold(
     if (lastUserIdx >= 0 && end > lastUserIdx) break;
     const groupTokens = messages
       .slice(start, end)
-      .reduce((acc, m) => acc + estimateTokens(messageWeightText(m)), 0);
+      .reduce((acc, m) => acc + messageTokenWeight(m), 0);
     if (remaining - groupTokens < keepFloor) break;
     remaining -= groupTokens;
     evictEnd = end;
@@ -1160,7 +1179,7 @@ export function decideFold(
     for (const [start, end] of groups.slice(1, -1)) {
       const groupTokens = messages
         .slice(start, end)
-        .reduce((acc, m) => acc + estimateTokens(messageWeightText(m)), 0);
+        .reduce((acc, m) => acc + messageTokenWeight(m), 0);
       if (intraRemaining - groupTokens < keepFloor) break;
       intraRemaining -= groupTokens;
       intraEnd = end;

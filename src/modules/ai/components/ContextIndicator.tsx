@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { useContextEstimate } from "@/lib/contextEstimateBus";
 import type { UIMessage } from "@ai-sdk/react";
 import {
   Context,
@@ -18,7 +19,6 @@ import {
   subscribeSessionPreferences,
 } from "../store/sessionPreferences";
 import { effectiveContextLimit } from "../lib/compact";
-import { estimateContextTokens } from "../lib/media/contextTokens";
 import { getOrCreateChat, useChatStore } from "../store/chatStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 
@@ -60,22 +60,12 @@ export function ContextIndicator() {
     subscribeSessionPreferences,
     () => isMemoChainActiveForSession(sessionId),
   );
-  // estimateTokens is WeakMap-cached per historical message, and this effect
-  // only recomputes immediately when the message COUNT changes (new turn /
-  // session switch) plus once per second while streaming — never on every
-  // 50ms token flush.
-  const [estimated, setEstimated] = useState(() => estimateContextTokens(messages));
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
-  useEffect(() => {
-    setEstimated(estimateContextTokens(messagesRef.current));
-  }, [messages.length]);
-  useEffect(() => {
-    const t = setInterval(() => {
-      setEstimated(estimateContextTokens(messagesRef.current));
-    }, 1000);
-    return () => clearInterval(t);
-  }, []);
+  // estimateTokens is WeakMap-cached per historical message; the SHARED 1s
+  // ticker (contextEstimateBus, 2026-12-17) recomputes on message-count change
+  // + once per second while streaming — never on every 50ms token flush, one
+  // timer per window for every ring, paused while hidden, and setState is a
+  // no-op when the number is unchanged.
+  const estimated = useContextEstimate(messages);
   // The provider reports the size of the request it actually received —
   // AFTER compaction elided/truncated tool results. A huge raw history can
   // trip compaction while `lastInput` stays small, which made the ring look

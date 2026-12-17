@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import {
   foldLimitsFor,
   getHotWindowTokens,
@@ -38,26 +39,32 @@ export function useMemoChainSessionInfo(
   sessionId: string | null,
 ): MemoChainSessionInfo | null {
   const [info, setInfo] = useState<MemoChainSessionInfo | null>(null);
+  const cancelledRef = useRef(false);
+  const sidRef = useRef(sessionId);
+  sidRef.current = sessionId;
   useEffect(() => {
-    if (!sessionId) return;
-    let cancelled = false;
-    const load = () => {
-      native
-        .memochainSessionInfo(sessionId)
-        .then((i) => {
-          if (!cancelled) setInfo(i);
-        })
-        .catch(() => {
-          // fail-open: the rows just show "no capsule yet"
-        });
-    };
-    void load();
-    const t = setInterval(load, 5_000);
+    cancelledRef.current = false;
     return () => {
-      cancelled = true;
-      clearInterval(t);
+      cancelledRef.current = true;
     };
   }, [sessionId]);
+  const load = useCallback(() => {
+    const sid = sidRef.current;
+    if (!sid) return;
+    native
+      .memochainSessionInfo(sid)
+      .then((i) => {
+        if (!cancelledRef.current) setInfo(i);
+      })
+      .catch(() => {
+        // fail-open: the rows just show "no capsule yet"
+      });
+  }, []);
+  useEffect(() => {
+    if (sessionId) load();
+  }, [sessionId, load]);
+  // Visibility-aware 5s poll (2026-12-17): no poll while hidden, no leak.
+  useVisibleInterval(load, 5_000, { paused: !sessionId });
   return info;
 }
 

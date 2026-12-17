@@ -153,7 +153,7 @@ function TableCopyDropdown({
     <div className={cn("relative", className)} ref={btnRef}>
       <button
         type="button"
-        className="cursor-pointer rounded p-1 text-muted-foreground transition-all hover:text-foreground"
+        className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
         onClick={() => setOpen(!open)}
         title="Copy table"
       >
@@ -216,7 +216,7 @@ function TableDownloadDropdown({ className }: { className?: string }) {
     <div className={cn("relative", className)} ref={btnRef}>
       <button
         type="button"
-        className="cursor-pointer rounded p-1 text-muted-foreground transition-all hover:text-foreground"
+        className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
         onClick={() => setOpen(!open)}
         title="Download table"
       >
@@ -277,7 +277,7 @@ function TableFullscreenButton({
       <button
         type="button"
         className={cn(
-          "cursor-pointer rounded p-1 text-muted-foreground transition-all hover:text-foreground",
+          "cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground",
           className,
         )}
         onClick={() => setFs(true)}
@@ -309,7 +309,7 @@ function TableFullscreenButton({
                   {ctx.showDownload ? <TableDownloadDropdown /> : null}
                   <button
                     type="button"
-                    className="rounded-md p-1 text-muted-foreground transition-all hover:bg-muted hover:text-foreground"
+                    className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     onClick={() => setFs(false)}
                     title="Exit fullscreen"
                   >

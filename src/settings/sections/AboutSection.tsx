@@ -11,6 +11,7 @@ import { homeDir } from "@tauri-apps/api/path";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { arch, platform } from "@tauri-apps/plugin-os";
 import { useEffect, useState } from "react";
+import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { SectionHeader } from "../components/SectionHeader";
 import {
   MAX_ISSUE_URL_BYTES,
@@ -54,12 +55,14 @@ export function AboutSection() {
       }).catch(() => {});
     };
     refresh();
-    const t = setInterval(refresh, 60_000);
     return () => {
       alive = false;
-      clearInterval(t);
     };
   }, []);
+  // Visibility-aware 60s uptime refresh (2026-12-17): pauses while hidden.
+  useVisibleInterval(() => {
+    health.counts().then(setHc).catch(() => {});
+  }, 60_000);
 
   useEffect(() => {
     void getVersion().then(setVersion);

@@ -105,7 +105,7 @@ function ForkButton({ messageIndex }: { messageIndex: number }) {
       onClick={onClick}
       disabled={forking}
       title="Fork: branch the conversation from this message into a new chat — same project files. (To isolate FILES, use Shadow mode in the session menu.)"
-      className="shrink-0 size-6 flex items-center justify-center rounded-md border border-border/40 bg-background/50 text-muted-foreground opacity-0 group-hover/msg:opacity-100 transition-all hover:bg-accent hover:text-foreground shadow-sm"
+      className="shrink-0 size-6 flex items-center justify-center rounded-md border border-border/40 bg-background/50 text-muted-foreground opacity-0 group-hover/msg:opacity-100 transition-[opacity,color,background-color] hover:bg-accent hover:text-foreground shadow-sm"
     >
       <HugeiconsIcon icon={GitForkIcon} size={13} strokeWidth={1.75} />
     </button>
@@ -130,7 +130,7 @@ function CopyButton({ getText }: { getText: () => string }) {
       type="button"
       onClick={onClick}
       title="Copy message content"
-      className="shrink-0 size-6 flex items-center justify-center rounded-md border border-border/40 bg-background/50 text-muted-foreground opacity-0 group-hover/msg:opacity-100 transition-all hover:bg-accent hover:text-foreground shadow-sm"
+      className="shrink-0 size-6 flex items-center justify-center rounded-md border border-border/40 bg-background/50 text-muted-foreground opacity-0 group-hover/msg:opacity-100 transition-[opacity,color,background-color] hover:bg-accent hover:text-foreground shadow-sm"
     >
       {copied ? (
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
@@ -1402,64 +1402,103 @@ export function buildPartGroups(
 const GOL_WIDTH = 24;
 const GLIDER_PATTERN = [[0, 0], [1, 1], [2, 1], [0, 2], [1, 0]];
 
+function seedGolRow(): number[] {
+  const arr = Array(GOL_WIDTH).fill(0);
+  const startX = Math.floor(Math.random() * (GOL_WIDTH - 4));
+  for (const [dx] of GLIDER_PATTERN) {
+    arr[(startX + dx) % GOL_WIDTH] = 1;
+  }
+  for (let i = 0; i < GOL_WIDTH / 6; i++) {
+    arr[Math.floor(Math.random() * GOL_WIDTH)] = 1;
+  }
+  return arr;
+}
+
+function stepGol(prev: number[]): number[] {
+  const next = Array(GOL_WIDTH).fill(0);
+  const w = GOL_WIDTH;
+  for (let x = 0; x < w; x++) {
+    const n =
+      prev[(x - 1 + w) % w] + prev[x] + prev[(x + 1) % w] +
+      prev[(x - 1 + w) % w] + prev[(x + 1) % w] +
+      prev[(x - 1 + w) % w] + prev[x] + prev[(x + 1) % w];
+    const cur = prev[x];
+    next[x] = (cur && (n === 2 || n === 3)) || (!cur && n === 3) ? 1 : 0;
+  }
+  const sum = next.reduce((a, b) => a + b, 0);
+  if (sum === 0 || next.every((v, i) => v === prev[i])) return seedGolRow();
+  return next;
+}
+
+/** Game-of-Life thinking spinner. 2026-12-17 perf pass: drives the DOM
+ *  DIRECTLY (refs) on a 10 Hz self-scheduling timer instead of setState per
+ *  tick - the old version re-rendered the whole AiChat subtree 10 times a
+ *  second while thinking. Pauses while the window is hidden and always stops
+ *  on unmount (no main-thread leak, no idle timer in the background). */
 export function GameOfLifeSpinner() {
-  const [row, setRow] = useState<number[]>(() => {
-    const arr = Array(GOL_WIDTH).fill(0);
-    const startX = Math.floor(Math.random() * (GOL_WIDTH - 4));
-    for (const [dx] of GLIDER_PATTERN) {
-      arr[(startX + dx) % GOL_WIDTH] = 1;
-    }
-    for (let i = 0; i < GOL_WIDTH / 6; i++) {
-      arr[Math.floor(Math.random() * GOL_WIDTH)] = 1;
-    }
-    return arr;
-  });
+  const containerRef = useRef<HTMLSpanElement | null>(null);
+  const cellsRef = useRef<Array<HTMLSpanElement | null>>([]);
 
   useEffect(() => {
-    const step = () => {
-      setRow((prev) => {
-        const next = Array(GOL_WIDTH).fill(0);
-        const w = GOL_WIDTH;
-        for (let x = 0; x < w; x++) {
-          const n =
-            prev[(x - 1 + w) % w] + prev[x] + prev[(x + 1) % w] +
-            prev[(x - 1 + w) % w]           + prev[(x + 1) % w] +
-            prev[(x - 1 + w) % w] + prev[x] + prev[(x + 1) % w];
-          const cur = prev[x];
-          next[x] = (cur && (n === 2 || n === 3)) || (!cur && n === 3) ? 1 : 0;
-        }
-
-        const sum = next.reduce((a, b) => a + b, 0);
-        if (sum === 0 || next.every((v, i) => v === prev[i])) {
-          const arr = Array(GOL_WIDTH).fill(0);
-          const startX = Math.floor(Math.random() * (GOL_WIDTH - 4));
-          for (const [dx] of GLIDER_PATTERN) {
-            arr[(startX + dx) % GOL_WIDTH] = 1;
-          }
-          for (let i = 0; i < GOL_WIDTH / 6; i++) {
-            arr[Math.floor(Math.random() * GOL_WIDTH)] = 1;
-          }
-          return arr;
-        }
-        return next;
-      });
+    const cells = cellsRef.current;
+    const paint = (row: number[]) => {
+      for (let i = 0; i < row.length; i++) {
+        const el = cells[i];
+        if (!el) continue;
+        const on = row[i] === 1;
+        el.textContent = on ? "█" : "\u00A0";
+        el.className = cn(
+          "transition-colors duration-100",
+          on ? "text-primary" : "text-muted-foreground/35",
+        );
+      }
     };
+    let row = seedGolRow();
+    paint(row);
 
-    const interval = setInterval(step, 100);
-    return () => clearInterval(interval);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (typeof document !== "undefined" && document.hidden) return;
+        row = stepGol(row);
+        paint(row);
+        schedule();
+      }, 100);
+    };
+    const onVis = () => {
+      if (typeof document === "undefined") return;
+      if (document.hidden) {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      } else {
+        schedule();
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 
   return (
-    <span className="inline-flex items-center gap-[1px] font-mono text-[10px] text-muted-foreground/60 select-none tracking-normal">
-      {row.map((val, idx) => (
+    <span
+      ref={containerRef}
+      className="inline-flex items-center gap-[1px] font-mono text-[10px] text-muted-foreground/60 select-none tracking-normal"
+    >
+      {Array.from({ length: GOL_WIDTH }, (_, idx) => (
         <span
           key={idx}
-          className={cn(
-            "transition-colors duration-100",
-            val === 1 ? "text-primary" : "text-muted-foreground/35"
-          )}
+          ref={(el) => {
+            cellsRef.current[idx] = el;
+          }}
         >
-          {val === 1 ? "█" : "\u00A0"}
+          {"\u00A0"}
         </span>
       ))}
     </span>

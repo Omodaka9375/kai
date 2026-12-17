@@ -250,7 +250,7 @@ export function AiMiniWindow() {
         "rounded-2xl border border-border/60 bg-card text-[12px]",
         "shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset,0_24px_48px_-12px_rgba(0,0,0,0.45),0_8px_16px_-8px_rgba(0,0,0,0.3)]",
         "ring-1 ring-black/5 dark:ring-white/5",
-        "transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
+        "transition-[bottom,height,width,right,top,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
         // EXPANDED CONSISTENCY (2026-11-14): a live group pill below lifts
         // the EXPANDED window too, not just the docked one. The pill band
         // is 42..74px above the input bar; the plain expanded bottom edge

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { HugeiconsIcon } from "@hugeicons/react";
 import MusicNote01Icon from "@hugeicons/core-free-icons/MusicNote01Icon";
 import PlayIcon from "@hugeicons/core-free-icons/PlayIcon";
@@ -155,24 +156,38 @@ export function RadioMarquee({
   // hook's stationId reflects the live player, not just the picker
   // selection). Fail-safe: a failed poll just keeps the previous text.
   const liveStationId = player.stationId;
+  const cancelledRef = useRef(false);
+  useEffect(() => {
+    cancelledRef.current = false;
+    return () => {
+      cancelledRef.current = true;
+    };
+  }, [liveStationId]);
+
+  const pullNowPlaying = useCallback(() => {
+    if (!liveStationId) return;
+    void radioFetchNowPlaying(liveStationId)
+      .then((t) => {
+        if (!cancelledRef.current) setTrack(t);
+      })
+      .catch(() => {
+        // A failed poll keeps the previous text - retry on the next tick.
+      });
+  }, [liveStationId]);
+
   useEffect(() => {
     if (!playing || !liveStationId) {
       setTrack(null);
       return;
     }
-    let cancelled = false;
-    const pull = () => {
-      void radioFetchNowPlaying(liveStationId).then((t) => {
-        if (!cancelled) setTrack(t);
-      });
-    };
-    pull();
-    const iv = window.setInterval(pull, NOW_PLAYING_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(iv);
-    };
-  }, [playing, liveStationId]);
+    pullNowPlaying();
+  }, [playing, liveStationId, pullNowPlaying]);
+
+  // Visibility-aware 20s now-playing poll (2026-12-17): paused while hidden,
+  // no wake-ups in a minimised window, cleared on unmount.
+  useVisibleInterval(pullNowPlaying, NOW_PLAYING_POLL_MS, {
+    paused: !playing || !liveStationId,
+  });
   // Volume slider is hidden until the group (icon + slider) is hovered or
   // the thumb is being dragged — collapsed to zero width, not display:none,
   // so the reveal can transition smoothly and the status bar never janks.

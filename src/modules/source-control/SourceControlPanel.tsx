@@ -1454,7 +1454,7 @@ const EntryRow = memo(function EntryRow({
       aria-selected={isSelected}
       onMouseDown={() => onFocusRow(row.key)}
       className={cn(
-        "group relative flex h-[30px] items-center gap-2 rounded-md pl-2 pr-1.5 transition-all duration-100",
+        "group relative flex h-[30px] items-center gap-2 rounded-md pl-2 pr-1.5 transition-colors duration-100",
         focused
           ? "bg-accent/60"
           : isSelected
@@ -1573,7 +1573,7 @@ const StashRow = memo(function StashRow({
   return (
     <div
       id={`scm-row-${row.key}`}
-      className="group relative flex h-[30px] items-center gap-2 rounded-md pl-2 pr-1.5 transition-all duration-100 hover:bg-accent/30"
+      className="group relative flex h-[30px] items-center gap-2 rounded-md pl-2 pr-1.5 transition-colors duration-100 hover:bg-accent/30"
     >
       <span
         className="pointer-events-none absolute inset-y-1 left-0 w-[2px] rounded-full bg-sky-500/70 opacity-55 group-hover:opacity-95"
@@ -1720,7 +1720,7 @@ function CommitFeedback({
   return (
     <div
       className={cn(
-        "mt-1 flex min-w-0 items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug shadow-sm backdrop-blur transition-all duration-200",
+        "mt-1 flex min-w-0 items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug shadow-sm backdrop-blur transition-[opacity,transform,color] duration-200",
         isVisible ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0",
         isError
           ? "border-destructive/30 bg-destructive/5 text-destructive"

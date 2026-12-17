@@ -32,7 +32,16 @@ import {
   type ArchivedTurnEntry,
 } from "./sessionArchive";
 
-const MAX_SNIPPET_CHARS = 320;
+import { scoreCandidatesInWorker } from "./searchWorkerClient";
+import {
+  buildSnippet,
+  parseSearchQuery,
+  scoreCandidateText,
+  tokenizeSearchText,
+  type SearchCandidateResult,
+} from "./searchScoring";
+
+export { tokenizeSearchText };
 const DEFAULT_MAX_TURN_CHARS = 4_000;
 const MAX_TOTAL_READ_CHARS = 24_000;
 const MAX_SEARCH_SESSIONS = 40;
@@ -127,70 +136,6 @@ export function filterProjectSessions(
   });
 }
 
-/**
- * Identifier-aware tokenizer matching `chunks.rs` spirit: preserves paths,
- * snake_case, hyphenated IDs, host:port pairs, and word#number pairs so exact
- * symbols, error codes, and ports rank above generic prose overlap.
- */
-export function tokenizeSearchText(text: string): string[] {
-  const spans: string[] = [];
-  let cur = "";
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!.toLowerCase();
-    const ok =
-      (ch >= "a" && ch <= "z") ||
-      (ch >= "0" && ch <= "9") ||
-      ch === "_" ||
-      ch === "." ||
-      ch === "/" ||
-      ch === ":" ||
-      ch === "-";
-    if (ok) {
-      cur += ch;
-    } else if (cur.length > 0) {
-      spans.push(cur);
-      cur = "";
-    }
-  }
-  if (cur.length > 0) spans.push(cur);
-
-  const trimPunct = (s: string) => s.replace(/^[._:/-]+|[._:/-]+$/g, "");
-  const hasDigit = (s: string) => /[0-9]/.test(s);
-  const allDigits = (s: string) => /^[0-9]+$/.test(s);
-
-  const out: string[] = [];
-  const stripped: string[] = [];
-  for (const raw of spans) {
-    const s = trimPunct(raw);
-    if (!s) continue;
-    if (s.length >= 2 || hasDigit(s)) {
-      stripped.push(s);
-      out.push(s);
-      // Split composite identifiers (paths, snake_case, host:port, kebab-case)
-      // so both the full identifier AND its sub-tokens match.
-      if (/[_./:-]/.test(s)) {
-        for (const piece of s.split(/[_./:-]+/)) {
-          if (piece.length >= 2 || hasDigit(piece)) {
-            out.push(piece);
-          }
-        }
-      }
-    }
-  }
-
-  for (let i = 0; i + 1 < stripped.length; i++) {
-    const a = stripped[i]!;
-    const b = stripped[i + 1]!;
-    if (allDigits(a) && !allDigits(b)) out.push(`${b}#${a}`);
-    else if (allDigits(b) && !allDigits(a)) out.push(`${a}#${b}`);
-  }
-  return out;
-}
-
-function isIdentToken(tok: string): boolean {
-  return /[0-9_./:#-]/.test(tok);
-}
-
 /** Extract compact, human-readable text + invoked tool names from a UIMessage. */
 export function extractTurnText(
   msg: UIMessage,
@@ -275,40 +220,6 @@ function compactSerialize(val: unknown, maxChars: number): string {
     : single;
 }
 
-/** Build a centered snippet around the strongest query match in `text`. */
-function buildSnippet(
-  text: string,
-  queryLower: string,
-  queryTokens: string[],
-  maxChars = MAX_SNIPPET_CHARS,
-): string {
-  if (text.length <= maxChars) return text;
-  const lower = text.toLowerCase();
-  let matchPos = lower.indexOf(queryLower);
-  if (matchPos < 0) {
-    // Prefer identifier tokens first so the snippet lands on the exact symbol.
-    const ordered = [...queryTokens].sort(
-      (a, b) => Number(isIdentToken(b)) - Number(isIdentToken(a)) || b.length - a.length,
-    );
-    for (const tok of ordered) {
-      const idx = lower.indexOf(tok);
-      if (idx >= 0) {
-        matchPos = idx;
-        break;
-      }
-    }
-  }
-  if (matchPos < 0) {
-    return `${text.slice(0, maxChars)}…`;
-  }
-  const half = Math.floor(maxChars / 2);
-  const start = Math.max(0, matchPos - Math.floor(half * 0.6));
-  const end = Math.min(text.length, start + maxChars);
-  const prefix = start > 0 ? "…" : "";
-  const suffix = end < text.length ? "…" : "";
-  return `${prefix}${text.slice(start, end).trim()}${suffix}`;
-}
-
 export function parseDateBound(
   raw: string | undefined,
   endOfDay: boolean,
@@ -349,14 +260,12 @@ export function searchSessionsInMemory(
 ): SessionSearchHit[] {
   const query = opts.query.trim();
   if (!query) return [];
-  const queryLower = query.toLowerCase();
-  const queryTokens = [...new Set(tokenizeSearchText(query))];
-  const identTokens = queryTokens.filter(isIdentToken);
   const limit = Math.max(1, Math.min(opts.limit ?? 10, MAX_SEARCH_LIMIT));
   const roleFilter = opts.role ?? "all";
 
   const hits: SessionSearchHit[] = [];
 
+  const parsed = parseSearchQuery(query);
   for (const { meta, messages, turnIndices } of sessions) {
     const isCurrent = meta.id === opts.currentSessionId;
     for (let i = 0; i < messages.length; i++) {
@@ -366,43 +275,8 @@ export function searchSessionsInMemory(
       const extracted = extractTurnText(msg, { includeToolOutputs: true });
       if (!extracted.text) continue;
 
-      const lower = extracted.text.toLowerCase();
-      const exactPhrase = lower.includes(queryLower);
-
-      const docTokens = new Set(tokenizeSearchText(extracted.text));
-      let matchedTokens = 0;
-      let matchedIdents = 0;
-      for (const tok of queryTokens) {
-        if (docTokens.has(tok) || lower.includes(tok)) {
-          matchedTokens++;
-          if (isIdentToken(tok)) matchedIdents++;
-        }
-      }
-
-      if (!exactPhrase && matchedTokens === 0) continue;
-      // Multi-word queries with no phrase match and only 1 weak non-ident hit
-      // are usually noise when >=3 query terms exist; still allow if ident hit.
-      const coverage =
-        queryTokens.length > 0 ? matchedTokens / queryTokens.length : 1;
-      if (
-        !exactPhrase &&
-        queryTokens.length >= 3 &&
-        matchedIdents === 0 &&
-        coverage < 0.4
-      ) {
-        continue;
-      }
-
-      const identScore =
-        identTokens.length > 0 ? matchedIdents / identTokens.length : 0;
-      // Length damping keeps giant tool outputs from swamping concise turns.
-      const lenNorm = 1 / (1 + Math.log10(1 + extracted.text.length / 800));
-      const score =
-        (exactPhrase ? 2.0 : 0) +
-        coverage * 1.5 +
-        identScore * 1.2 +
-        lenNorm * 0.25 +
-        (isCurrent ? 0.05 : 0);
+      const score = scoreCandidateText(extracted.text, parsed, isCurrent);
+      if (score === null) continue;
 
       hits.push({
         sessionId: meta.id,
@@ -410,8 +284,8 @@ export function searchSessionsInMemory(
         turnIndex,
         role: msg.role,
         timestamp: extracted.timestamp,
-        score: Math.round(score * 1000) / 1000,
-        snippet: buildSnippet(extracted.text, queryLower, queryTokens),
+        score,
+        snippet: buildSnippet(extracted.text, parsed.queryLower, parsed.queryTokens),
         currentSession: isCurrent,
       });
     }
@@ -800,7 +674,11 @@ export async function searchProjectSessions(
     if (messages.length > 0) loaded.push({ meta, messages });
   }
 
-  const hits = searchSessionsInMemory(loaded, {
+  // WORKER SCORING (2026-12-17 perf pass): the tokenize + coverage scoring
+  // loop was pure main-thread CPU. Extract the candidate texts here (cheap
+  // per-message record building), ship them to the search worker, fall back
+  // to the synchronous scorer when the worker is unavailable/failed.
+  const hits = await searchLoadedSessions(loaded, {
     query,
     currentSessionId: scope.currentSessionId,
     role: opts.role,
@@ -814,6 +692,105 @@ export async function searchProjectSessions(
     hits,
     ...(truncated ? { truncated: true } : {}),
   };
+}
+
+/**
+ * Async scoring path for the loaded session set (2026-12-17 perf pass).
+ * Builds lightweight candidates once, scores them in the worker when the
+ * candidate volume is worth it, and mirrors the synchronous
+ * `searchSessionsInMemory` results exactly (same gates, same sort, same
+ * snippet) - a worker failure simply falls back to the sync scorer, so a
+ * broken worker can never break search.
+ */
+async function searchLoadedSessions(
+  sessions: Array<{ meta: SessionMeta; messages: UIMessage[]; turnIndices?: number[] }>,
+  opts: {
+    query: string;
+    currentSessionId?: string | null;
+    role?: "user" | "assistant" | "all";
+    limit?: number;
+  },
+): Promise<SessionSearchHit[]> {
+  const query = opts.query.trim();
+  if (!query) return [];
+  const roleFilter = opts.role ?? "all";
+  const limit = Math.max(1, Math.min(opts.limit ?? 10, MAX_SEARCH_LIMIT));
+
+  type Row = {
+    key: number;
+    meta: SessionMeta;
+    turnIndex: number;
+    role: string;
+    timestamp: string | null;
+    current: boolean;
+    text: string;
+  };
+  const rows: Row[] = [];
+  let totalChars = 0;
+  for (const { meta, messages, turnIndices } of sessions) {
+    const isCurrent = meta.id === opts.currentSessionId;
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i]!;
+      if (roleFilter !== "all" && msg.role !== roleFilter) continue;
+      const extracted = extractTurnText(msg, { includeToolOutputs: true });
+      if (!extracted.text) continue;
+      totalChars += extracted.text.length;
+      rows.push({
+        key: rows.length,
+        meta,
+        turnIndex: turnIndices?.[i] ?? i,
+        role: msg.role,
+        timestamp: extracted.timestamp,
+        current: isCurrent,
+        text: extracted.text,
+      });
+    }
+  }
+  if (rows.length === 0) return [];
+
+  // Worker threshold: below this the structured-clone round trip costs more
+  // than scoring inline (and unit tests keep the sync path deterministic).
+  const WORKER_MIN_CHARS = 512 * 1024;
+  let scored: SearchCandidateResult[] | null = null;
+  if (totalChars >= WORKER_MIN_CHARS) {
+    scored = await scoreCandidatesInWorker(
+      query,
+      rows.map((r) => ({ key: r.key, text: r.text, isCurrent: r.current })),
+    );
+  }
+  if (scored === null) {
+    // Sync fallback (or small volume): reuse the exact same scoring module.
+    const parsed = parseSearchQuery(query);
+    scored = [];
+    for (const r of rows) {
+      const score = scoreCandidateText(r.text, parsed, r.current);
+      if (score !== null) scored.push({ key: r.key, score });
+    }
+  }
+
+  const parsed = parseSearchQuery(query);
+  const hits: SessionSearchHit[] = [];
+  for (const { key, score } of scored) {
+    const r = rows[key];
+    if (!r) continue;
+    hits.push({
+      sessionId: r.meta.id,
+      sessionTitle: r.meta.title,
+      turnIndex: r.turnIndex,
+      role: r.role,
+      timestamp: r.timestamp,
+      score,
+      snippet: buildSnippet(r.text, parsed.queryLower, parsed.queryTokens),
+      currentSession: r.current,
+    });
+  }
+  hits.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (b.currentSession ? 1 : 0) - (a.currentSession ? 1 : 0) ||
+      b.turnIndex - a.turnIndex,
+  );
+  return hits.slice(0, limit);
 }
 
 /** Read a verbatim turn range from a session belonging to the owning project. */

@@ -45,7 +45,7 @@ function Progress({ ev }: { ev: ReflexSetupEvent }) {
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-border">
           <div
-            className="h-full bg-primary transition-all"
+            className="h-full bg-primary transition-[width]"
             style={{ width: `${pct}%` }}
           />
         </div>

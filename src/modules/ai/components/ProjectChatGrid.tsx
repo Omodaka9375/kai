@@ -61,7 +61,7 @@ import {
   type ModelId,
 } from "../config";
 import { effectiveContextLimit } from "../lib/compact";
-import { estimateContextTokens } from "../lib/media/contextTokens";
+import { useContextEstimate } from "@/lib/contextEstimateBus";
 import type { SandboxMode } from "../lib/native";
 import {
   loadSandboxModeForProject,
@@ -1166,16 +1166,11 @@ const CardContextRing = memo(function CardContextRing({
   const lastInput = meta.lastInputTokens;
 
   const chat = useMemo(() => getOrCreateChat(sessionId), [sessionId]);
-  const [estimated, setEstimated] = useState(() =>
-    estimateContextTokens(chat.messages),
-  );
-  useEffect(() => {
-    setEstimated(estimateContextTokens(chat.messages));
-    const t = setInterval(() => {
-      setEstimated(estimateContextTokens(chat.messages));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [chat]);
+  // Shared 1s ticker + no-op setState (2026-12-17): one timer per window for
+  // ALL cards, paused while hidden; a ring whose estimate did not change does
+  // not re-render. Was one setInterval per card re-walking the transcript
+  // every second unconditionally.
+  const estimated = useContextEstimate(chat.messages as unknown as UIMessage[]);
 
   const used = lastInput > 0 ? Math.max(lastInput, estimated) : estimated;
   const reported = tokens.inputTokens + tokens.outputTokens;

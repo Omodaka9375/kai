@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useVisibleInterval } from "@/lib/useVisibleInterval";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,9 +69,12 @@ export function ExternalSection() {
       if (t) setToken(t.slice(0, 4) + "…" + t.slice(-4));
     });
     void telegramNative.status().then((s) => setBotUsername(s.botUsername));
-    const iv = setInterval(() => void refreshOwner(), 3000);
-    return () => clearInterval(iv);
+    return () => {};
   }, [refreshOwner]);
+
+  // Visibility-aware 3s owner poll (2026-12-17): pauses while hidden, never
+  // leaks on unmount.
+  useVisibleInterval(() => void refreshOwner(), 3000);
 
   const patch = useCallback(async (next: Partial<AssistantPrefs>) => {
     setPrefs((current) => current ? { ...current, ...next } : current);

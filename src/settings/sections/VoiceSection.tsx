@@ -124,7 +124,7 @@ function Progress({ ev }: { ev: VoiceSetupEvent }) {
       <div className="flex flex-col gap-1">
         <div className="h-1 w-56 overflow-hidden rounded-full bg-border">
           <div
-            className="h-full bg-primary transition-all"
+            className="h-full bg-primary transition-[width]"
             style={{ width: `${Math.round((ev.downloaded / ev.total) * 100)}%` }}
           />
         </div>
