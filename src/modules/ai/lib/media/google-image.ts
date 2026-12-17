@@ -39,12 +39,15 @@ const interactionResponseSchema = z.object({
 }).passthrough();
 
 // Google's current high-efficiency image generation and editing model.
-// gemini-3.1-flash-image is the previous generation; Google's image guide
-// recommends this Nano Banana 2.1 successor for all new projects.
-const MODEL = "gemini-nano-banana-2.1";
+// gemini-nano-banana-2.1 is the previous generation; the image guide
+// recommends this Nano Banana 3 successor for all new projects (1K-8K,
+// alpha transparency, layer decomposition, 14 aspect ratios).
+const MODEL = "gemini-nano-banana-3";
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions";
+// The 14 ratios Nano Banana 3 accepts (official aspect-ratio table).
 const ASPECT_RATIOS = [
-  "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "5:2",
+  "1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5",
+  "5:4", "8:1", "9:16", "16:9", "21:9",
 ] as const;
 
 /** Sniff image/jpeg|png|webp|gif from magic bytes (base64-decoded head).
@@ -73,9 +76,16 @@ export async function generateGoogleImage(
   if (opts.signal?.aborted) throw new Error("Generation cancelled.");
 
   const aspectRatio = aspectRatioForSize(opts.size, ASPECT_RATIOS);
-  // Quality maps to the supported resolution enum. Do not silently discard
-  // it, but do not invent an unsupported "high" tier either.
-  const imageSize = opts.quality === "high" ? "2K" : "1K";
+  // Quality maps to the Nano Banana 3 resolution tiers WITHOUT changing
+  // what existing callers pay: auto/low/medium -> 1K (default, ~$0.034),
+  // high -> 2K (~$0.050). "max" -> 8K (~$0.34) is the new top tier, and an
+  // explicit tier string ("1K"/"2K"/"4K"/"8K") passes straight through so
+  // 4K (~$0.11) is reachable too.
+  const QUALITY_TIERS: Record<string, "1K" | "2K" | "4K" | "8K"> = {
+    low: "1K", medium: "1K", auto: "1K", high: "2K", max: "8K",
+    "1k": "1K", "2k": "2K", "4k": "4K", "8k": "8K",
+  };
+  const imageSize = QUALITY_TIERS[(opts.quality ?? "").toLowerCase()] ?? "1K";
   const responseFormat = {
     type: "image",
     // The Interactions API only accepts image/jpeg here (400 invalid_request

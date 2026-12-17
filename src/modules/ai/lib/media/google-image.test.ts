@@ -17,7 +17,7 @@ function sentBody(): Record<string, unknown> {
 describe("generateGoogleImage current Interactions contract", () => {
   beforeEach(() => mockedInvoke.mockReset());
 
-  it("uses Nano Banana 2.1 and forwards editing, ratio, and resolution", async () => {
+  it("uses Nano Banana 3 and forwards editing, ratio, and resolution", async () => {
     mockedInvoke.mockResolvedValue(response({
       steps: [{ type: "model_output", content: [{ type: "image", data: "aW1hZ2U=", mime_type: "image/png" }] }],
     }));
@@ -35,7 +35,7 @@ describe("generateGoogleImage current Interactions contract", () => {
       }),
     }));
     const body = sentBody();
-    expect(body.model).toBe("gemini-nano-banana-2.1");
+    expect(body.model).toBe("gemini-nano-banana-3");
     expect(body.input).toMatchObject([
       { type: "image", data: "aW1hZ2U=", mime_type: "image/png" },
       { type: "text", text: "restyle this" },
@@ -75,5 +75,31 @@ describe("generateGoogleImage current Interactions contract", () => {
       candidates: [{ finishReason: "PROHIBITED_CONTENT", content: { parts: [{ text: "I cannot create that image." }] } }],
     }));
     await expect(generateGoogleImage("test-key", { prompt: "blocked" })).rejects.toThrow("PROHIBITED_CONTENT");
+  });
+
+  it("maps quality tiers to Nano Banana 3 resolutions without changing the old cost points", async () => {
+    mockedInvoke.mockResolvedValue(response({
+      steps: [{ type: "model_output", content: [{ type: "image", data: "aW1hZ2U=", mime_type: "image/png" }] }],
+    }));
+    for (const [quality, expected] of [
+      ["low", "1K"], ["auto", "1K"], ["medium", "1K"],
+      ["high", "2K"], ["max", "8K"],
+      ["4K", "4K"], ["2k", "2K"], ["bogus", "1K"],
+    ] as const) {
+      mockedInvoke.mockClear();
+      await generateGoogleImage("test-key", { prompt: "x", quality });
+      expect(sentBody().response_format).toMatchObject({ image_size: expected });
+    }
+  });
+
+  it("maps the new Nano Banana 3 aspect ratios from WIDTHxHEIGHT", async () => {
+    mockedInvoke.mockResolvedValue(response({
+      steps: [{ type: "model_output", content: [{ type: "image", data: "aW1hZ2U=", mime_type: "image/png" }] }],
+    }));
+    for (const [size, expected] of [["512x2048", "1:4"], ["2048x512", "4:1"], ["352x2816", "1:8"], ["2816x352", "8:1"]] as const) {
+      mockedInvoke.mockClear();
+      await generateGoogleImage("test-key", { prompt: "x", size });
+      expect(sentBody().response_format).toMatchObject({ aspect_ratio: expected });
+    }
   });
 });

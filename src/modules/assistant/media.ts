@@ -109,7 +109,7 @@ export function buildAssistantMediaTools(
     inputSchema: z.object({
       prompt: z.string().describe("Detailed description of the image: subject, style, composition, lighting. When edit_attached_image is true, describe the EDITS (restyle, add/remove objects), not the scene."),
       size: z.string().optional().describe("Dimensions like '1024x1024' or '1536x1024'."),
-      quality: z.string().optional().describe("Quality: low, medium, high, or auto."),
+      quality: z.string().optional().describe("Quality: low, medium, high, max, or auto. Google maps auto/low/medium to 1K, high to 2K, max to 8K (or pass an explicit tier: 1K, 2K, 4K, 8K)."),
       edit_attached_image: z.boolean().optional().describe("Edit the photo attached to this message instead of generating from scratch. Only meaningful when the user attached an image."),
     }),
     execute: async ({ prompt, size, quality, edit_attached_image }) => {

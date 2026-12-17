@@ -18,7 +18,7 @@ import { nativeForContext, type ToolContext } from "./context";
 
 const PROVIDER_LABEL: Record<ImageProvider, string> = {
   openai: "OpenAI GPT Image 2.6 Flare",
-  google: "Google Nano Banana 2.1",
+  google: "Google Nano Banana 3",
   xai: "xAI Grok Imagine",
 };
 
@@ -30,7 +30,7 @@ export function buildImageGenTools(ctx: ToolContext) {
       description: `Generate an image from a text prompt using AI. Returns the image inline in the conversation.
 
 Providers:
-- google: Nano Banana 2.1 (Gemini, fast, native image editing via imagePath)
+- google: Nano Banana 3 (Gemini, fast, native image editing via imagePath; supports up to 8K and transparent backgrounds)
 - openai: GPT Image 2.6 Flare (fast generation and native image editing)
 - xai: Grok Imagine Image 2.0 (generation and native image editing)
 
@@ -66,7 +66,7 @@ Only call it again if the user asks for a NEW, different picture.`,
         quality: z
           .string()
           .optional()
-          .describe("Quality: 'low', 'medium', 'high', or 'auto'. Defaults to auto. Google uses 1K (auto/low/medium) or 2K (high); xAI maps high to its supported medium tier."),
+          .describe("Quality: 'low', 'medium', 'high', 'max', or 'auto'. Defaults to auto. Google (Nano Banana 3) maps auto/low/medium to 1K, high to 2K, max to 8K, and also accepts an explicit tier ('1K', '2K', '4K', '8K'); xAI maps high to its supported medium tier."),
         count: z
           .number()
           .int()
@@ -80,7 +80,7 @@ Only call it again if the user asks for a NEW, different picture.`,
           .string()
           .optional()
           .describe(
-            "Path to an existing image to EDIT. Google Nano Banana 2.1, OpenAI GPT Image 2.6 Flare, and xAI Grok Imagine Image 2.0 accept it alongside the prompt. Optional - omit for pure text-to-image.",
+            "Path to an existing image to EDIT. Google Nano Banana 3, OpenAI GPT Image 2.6 Flare, and xAI Grok Imagine Image 2.0 accept it alongside the prompt. Optional - omit for pure text-to-image.",
           ),
       }),
       execute: async ({ prompt, provider, size, quality, count, imagePath }, options) => {

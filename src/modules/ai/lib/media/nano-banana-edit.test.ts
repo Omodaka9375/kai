@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * Source-contract pins: Nano Banana 2.1 (Gemini image) EDITING.
+ * Source-contract pins: Nano Banana 3 (Gemini image) EDITING.
  *
  * All current image providers accept one reference image. Google's current
- * Nano Banana 2.1 path uses the Interactions API; the request body itself is
+ * Nano Banana 3 path uses the Interactions API; the request body itself is
  * behavior-tested in google-image.test.ts. These source pins cover the tool,
  * video, and Telegram wiring that must not silently drop the reference.
  *   1. google-image.ts sends an image content part before the text.
@@ -123,9 +123,9 @@ describe("Telegram assistant edit/animate wiring", () => {
   });
 });
 
-describe("Nano Banana 2.1 image editing wiring", () => {
+describe("Nano Banana 3 image editing wiring", () => {
   it("sends the reference image as an Interactions image content part", () => {
-    expect(googleSrc).toContain('const MODEL = "gemini-nano-banana-2.1";');
+    expect(googleSrc).toContain('const MODEL = "gemini-nano-banana-3";');
     expect(googleSrc).toContain("data: opts.referenceImage, mime_type: sniffImageMime(opts.referenceImage)");
     expect(googleSrc).toContain('{ type: "text", text: opts.prompt }');
     expect(googleSrc).toContain("response_format: responseFormat");
