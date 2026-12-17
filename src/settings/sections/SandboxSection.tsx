@@ -137,6 +137,10 @@ export function SandboxSection() {
     onEvent.onmessage = (e) => setWslProgress(e);
     try {
       await native.sandboxWslSetup(onEvent);
+      // The runner readiness flipped: drop every window's sandbox cache so
+      // the untrusted-project readOnly seed re-evaluates against the now-
+      // installed runner (2026-12-17).
+      notifySandboxConfigChanged();
       void native.sandboxStatus().then((s) => setStatus(s));
     } catch (e) {
       setWslError(String(e));
@@ -151,6 +155,7 @@ export function SandboxSection() {
     setWslError("");
     try {
       await native.sandboxWslRemove();
+      notifySandboxConfigChanged();
       void native.sandboxStatus().then((s) => setStatus(s));
     } catch (e) {
       setWslError(String(e));

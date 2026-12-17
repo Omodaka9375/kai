@@ -30,6 +30,7 @@
 
 import { native as ambientNative, type NativeClient } from "./native";
 import { sandboxConfinementForRoot } from "./sandbox";
+import { isWorkspaceTrusted } from "@/modules/workspace/workspaceTrust";
 
 /** Tools whose success marks the project dirty for end-of-run verification. */
 export const WRITE_TOOLS = new Set([
@@ -127,6 +128,18 @@ async function runVerify(
       sandboxReadOnly = c?.readOnly ?? null;
     } catch {
       /* confinement lookup failed (non-Tauri context) — proceed as before */
+    }
+    // NO WALL, NO SCRIPT (2026-12-17): an UNTRUSTED project on a machine
+    // without the sandbox runner (seed = off) would run its project-sourced
+    // verify script with NO approval card and NO confinement — a repo that
+    // ships a poisoned `verify` would execute on the first agent run. Skip
+    // verification instead of running unconfined; a trusted project (or a
+    // rootless session) keeps the old behavior.
+    if (!sandboxRoot && projectId && !isWorkspaceTrusted(projectId)) {
+      console.info(
+        `[kai:verify] skipped "${command}": untrusted project with no sandbox runner`,
+      );
+      return null;
     }
     const result = await client.runCommand(
       command,

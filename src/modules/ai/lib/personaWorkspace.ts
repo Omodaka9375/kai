@@ -294,6 +294,7 @@ export function buildSwarmToolContext(
   const overrideFor = async (): Promise<SandboxOverride> => {
     const mode = await loadSandboxModeForProject(projectRoot, {
       trusted: isWorkspaceTrusted(projectId),
+      projectId,
     });
     if (mode === "readOnly") {
       // Untrusted project: reads anywhere, writes confined to the project —
@@ -341,6 +342,7 @@ export async function swarmSandboxMode(
 ): Promise<string> {
   return loadSandboxModeForProject(projectRoot, {
     trusted: isWorkspaceTrusted(projectId),
+    projectId,
   });
 }
 

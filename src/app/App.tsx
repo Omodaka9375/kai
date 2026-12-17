@@ -1749,7 +1749,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
     setSandboxProjectId(projectRuntime.id);
     void refreshEffectiveSandboxCache(
       explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null,
-      { trusted: isWorkspaceTrusted(projectRuntime.id) },
+      { trusted: isWorkspaceTrusted(projectRuntime.id), projectId: projectRuntime.id },
     );
     setLiveRef.current?.();
   }, [explorerRoot, launchCwd, home, projectRuntime]);
@@ -1786,7 +1786,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
       setSandboxProjectId(projectRuntime.id);
       void refreshEffectiveSandboxCache(
         explorerRoot ?? launchCwd ?? projectRuntime.root ?? home ?? null,
-        { trusted: isWorkspaceTrusted(projectRuntime.id) },
+        { trusted: isWorkspaceTrusted(projectRuntime.id), projectId: projectRuntime.id },
       );
     }
 

@@ -1,7 +1,8 @@
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useProjectRailItems } from "@/app/projectsMenu";
+import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import {
   getWorkspaceTrustVersion,
   isWorkspaceTrustHydrated,
@@ -9,6 +10,7 @@ import {
   subscribeWorkspaceTrust,
   trustWorkspace,
 } from "@/modules/workspace/workspaceTrust";
+import { sandboxRunnerAvailable, subscribeSandboxChanged } from "../lib/sandbox";
 
 /**
  * Untrusted-project banner (2026-11-25 per-project trust toggle): the AI
@@ -19,11 +21,46 @@ import {
  * Vocabulary: "Trust this project" - not "Allow" (that is the Ask/Allow
  * pill's word) and not "Verify" (that implies KAI checked the repo; trust
  * is the USER's call).
+ *
+ * NO-SANDBOX HINT (2026-12-17): on a machine without the L2 runner (e.g. a
+ * fresh Windows install without the kai-sandbox distro) an untrusted project
+ * is NOT seeded read-only - the sandbox cannot be enforced there, so the
+ * untrusted gate applies in full and the strip explains the two ways out:
+ * trust the project (everything allowed) or install the sandbox.
  */
+
+/** null = probing, false = no runner for this project, true = ready. */
+function useSandboxRunnerAvailable(projectId: string | null): boolean | null {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!projectId) return;
+    let alive = true;
+    let unlisten: (() => void) | null = null;
+    const resolve = () => {
+      void sandboxRunnerAvailable(projectId).then((ok) => {
+        if (alive) setAvailable(ok);
+      });
+    };
+    resolve();
+    // Installing/removing the sandbox distro broadcasts the change - drop
+    // the cached probe and re-resolve so the hint disappears live.
+    void subscribeSandboxChanged(resolve).then((u) => {
+      if (alive) unlisten = u;
+      else u();
+    });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [projectId]);
+  return available;
+}
+
 export function TrustStrip() {
   const items = useProjectRailItems();
   const activeItem = items.find((i) => i.active) ?? null;
   useSyncExternalStore(subscribeWorkspaceTrust, getWorkspaceTrustVersion);
+  const noSandbox = useSandboxRunnerAvailable(activeItem?.id ?? null) === false;
   const hydrated = isWorkspaceTrustHydrated();
   // Defer until the registry loads so the strip never flashes on boot for
   // already-trusted projects.
@@ -41,8 +78,19 @@ export function TrustStrip() {
         Untrusted project
       </span>
       <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
-        Ask mode is enforced; rules files from this repo are treated as untrusted.
+        {noSandbox
+          ? "Ask mode is enforced. Trust this project to allow everything, or install the sandbox to confine its commands."
+          : "Ask mode is enforced; rules files from this repo are treated as untrusted. Trust this project to allow everything."}
       </span>
+      {noSandbox && (
+        <button
+          type="button"
+          onClick={() => void openSettingsWindow("sandbox")}
+          className="shrink-0 rounded border border-border bg-background px-2 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          Install sandbox
+        </button>
+      )}
       <button
         type="button"
         onClick={() => trustWorkspace(activeItem.id)}
@@ -64,6 +112,7 @@ export function TrustStrip() {
  */
 export function CardTrustStrip({ projectId }: { projectId: string }) {
   useSyncExternalStore(subscribeWorkspaceTrust, getWorkspaceTrustVersion);
+  const noSandbox = useSandboxRunnerAvailable(projectId) === false;
   const hydrated = isWorkspaceTrustHydrated();
   if (!hydrated) return null;
   if (isWorkspaceTrusted(projectId)) return null;
@@ -79,7 +128,7 @@ export function CardTrustStrip({ projectId }: { projectId: string }) {
         Untrusted
       </span>
       <span className="min-w-0 flex-1 truncate text-[9.5px] leading-none text-muted-foreground">
-        Ask mode is enforced
+        {noSandbox ? "Trust to allow everything" : "Ask mode is enforced"}
       </span>
       <button
         type="button"

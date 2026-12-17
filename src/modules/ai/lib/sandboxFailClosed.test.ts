@@ -78,5 +78,26 @@ describe("sandbox L2 fail-closed contract (Rust + TS)", () => {
     expect(autoVerifyTs).toContain("sandboxConfinementForRoot(root, { projectId })");
     expect(autoVerifyTs).toContain("sandboxRoot,");
     expect(autoVerifyTs).toContain("sandboxReadOnly,");
+    // ...and it never runs that script unconfined for an untrusted project.
+    expect(autoVerifyTs).toMatch(/!sandboxRoot && projectId && !isWorkspaceTrusted\(projectId\)/);
+  });
+
+  it("the untrusted readOnly SEED requires an actual runner (no wall = Ask, not a dead refusal)", () => {
+    // 2026-12-17: seeding readOnly where the runner is missing turned every
+    // shell command into a refusal under a badge that could not enforce.
+    expect(sandboxTs).toMatch(/await sandboxRunnerAvailable\(opts\?\.projectId\)/);
+    expect(sandboxTs).toMatch(/\? DEFAULT_UNTRUSTED_SANDBOX_MODE\s*\n?\s*: "off"/);
+    expect(sandboxTs).toContain("export async function sandboxRunnerAvailable(");
+    // A WSL workspace can never be host-confined -> never seeded readOnly.
+    expect(sandboxTs).toContain("projectId.startsWith(\"wsl:\")");
+    // The TrustStrip points an untrusted user at the two exits.
+    const strip = readFileSync(
+      new URL("../components/TrustStrip.tsx", here),
+      "utf8",
+    );
+    expect(strip).toContain("sandboxRunnerAvailable");
+    expect(strip).toContain("Trust this project to allow everything");
+    expect(strip).toContain("Install sandbox");
+    expect(strip).toContain("openSettingsWindow(\"sandbox\")");
   });
 });

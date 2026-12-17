@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { IS_WINDOWS } from "@/lib/platform";
 import {
   __setSandboxModeForTests,
+  __setSandboxRunnerAvailableForTests,
   checkSandbox,
   checkShellSandbox,
+  hostSandboxRunnerAvailable,
   invalidateSandboxCache,
   loadSandboxModeForProject,
   sandboxConfinement,
@@ -18,6 +20,8 @@ beforeEach(() => {
   invalidateSandboxCache();
   __setSandboxModeForTests(null, "off");
   setSandboxRoot(null);
+  // Test default: a runner exists (the seeded readOnly default applies).
+  __setSandboxRunnerAvailableForTests(true);
 });
 
 describe("checkSandbox - fs tool confinement", () => {
@@ -382,12 +386,62 @@ describe("loadSandboxModeForProject - new-project read-only default", () => {
     sandboxLoadConfig: async () => ({ mode, explicit }),
   });
 
-  it("untrusted project + no config file = seeded read-only default", async () => {
+  it("untrusted project + no config file = seeded read-only default (runner present)", async () => {
     const m = await loadSandboxModeForProject("/proj/x", {
       trusted: false,
       client: probe(false),
     });
     expect(m).toBe("readOnly");
+  });
+
+  it("untrusted project with NO runner is seeded off (Ask, not a dead refusal) - 2026-12-17", async () => {
+    // Fail-closed L2 refuses every sandboxed shell when the runner is
+    // missing (Windows without the kai-sandbox distro). Seeding readOnly
+    // there would kill the agent's shell while the badge claimed read-only;
+    // with no wall the untrusted gate applies in full (Ask) until the user
+    // trusts the project or installs the sandbox.
+    __setSandboxRunnerAvailableForTests(false);
+    const m = await loadSandboxModeForProject("/proj/no-runner", {
+      trusted: false,
+      client: probe(false),
+    });
+    expect(m).toBe("off");
+  });
+
+  it("a WSL project is never seeded readOnly (host runners cannot see into the distro)", async () => {
+    __setSandboxRunnerAvailableForTests(true); // host runner present
+    const m = await loadSandboxModeForProject("/proj/wsl", {
+      trusted: false,
+      client: probe(false),
+      projectId: "wsl:Ubuntu:/home/u/proj",
+    });
+    expect(m).toBe("off");
+  });
+
+  it("hostSandboxRunnerAvailable mirrors the Rust probes per platform", () => {
+    const base = {
+      landlock: true,
+      bwrap: false,
+      sandboxExec: false,
+      wsl: false,
+      wslDistro: false,
+      kaiSandboxDistro: false,
+      kernel: null as string | null,
+    };
+    // Windows: the kai-sandbox distro is the only L2 vehicle.
+    expect(hostSandboxRunnerAvailable("windows", base)).toBe(false);
+    expect(
+      hostSandboxRunnerAvailable("windows", { ...base, kaiSandboxDistro: true }),
+    ).toBe(true);
+    // macOS: sandbox-exec.
+    expect(hostSandboxRunnerAvailable("macos", base)).toBe(false);
+    expect(hostSandboxRunnerAvailable("macos", { ...base, sandboxExec: true })).toBe(true);
+    // Linux: bwrap.
+    expect(hostSandboxRunnerAvailable("linux", base)).toBe(false);
+    expect(hostSandboxRunnerAvailable("linux", { ...base, bwrap: true })).toBe(true);
+    // Unknown status / platform = never claim a wall.
+    expect(hostSandboxRunnerAvailable("windows", null)).toBe(false);
+    expect(hostSandboxRunnerAvailable("", { ...base, bwrap: true, sandboxExec: true })).toBe(false);
   });
 
   it("untrusted project + EXPLICIT config (even off) wins over the default", async () => {

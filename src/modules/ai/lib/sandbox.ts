@@ -7,9 +7,9 @@
  * IPC on every render.
  */
 
-import type { SandboxMode } from "./native";
+import type { SandboxMode, SandboxStatus } from "./native";
 import { native } from "./native";
-import { IS_WINDOWS } from "@/lib/platform";
+import { IS_LINUX, IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 // Deep import (NOT the workspace barrel): workspaceTrust pulls no React and
 // is safe here; the barrel would drag ProjectRail into every tool module.
@@ -125,6 +125,7 @@ async function effectiveSandbox(
     root: currentRoot,
     mode: await loadSandboxModeForProject(currentRoot, {
       trusted: isWorkspaceTrusted(currentProjectId),
+      projectId: currentProjectId,
     }),
   };
 }
@@ -377,6 +378,9 @@ export async function loadSandboxModeForProject(
   opts?: {
     trusted?: boolean;
     client?: Pick<typeof native, "sandboxLoadConfig">;
+    /** The owning project id (projectIdFor form) — WSL projects can never
+     *  be host-confined, so the seeded default must not claim they are. */
+    projectId?: string | null;
   },
 ): Promise<SandboxMode> {
   if (!root) return "off";
@@ -398,8 +402,67 @@ export async function loadSandboxModeForProject(
   } catch {
     // Probe failed (non-Tauri test context): fall through to the default.
   }
-  seededModes.set(norm, DEFAULT_UNTRUSTED_SANDBOX_MODE);
-  return DEFAULT_UNTRUSTED_SANDBOX_MODE;
+  // Seed the read-only default ONLY when this machine can actually enforce
+  // it (a runner exists and the workspace is host-visible). Since the L2
+  // fail-closed change a sandboxed shell is REFUSED when the runner is
+  // missing (Windows without the kai-sandbox distro, WSL workspaces) —
+  // seeding readOnly there would refuse every shell command under a
+  // "read-only" badge that does not exist. Without a runner the seed is
+  // "off": the untrusted project asks before each action until the user
+  // trusts it (TrustStrip), and trusting makes everything allowed.
+  const seeded: SandboxMode = (await sandboxRunnerAvailable(opts?.projectId))
+    ? DEFAULT_UNTRUSTED_SANDBOX_MODE
+    : "off";
+  seededModes.set(norm, seeded);
+  return seeded;
+}
+
+// ── L2 runner availability ────────────────────────────────────────────────
+//
+// Mirrors the probes exec.rs's try_wrap relies on (sandbox_status): a
+// mismatch between the badge and the runner is an un-runnable shell.
+
+/** Pure: does this host have the runner try_wrap would use? */
+export function hostSandboxRunnerAvailable(
+  platform: string,
+  status: SandboxStatus | null,
+): boolean {
+  if (!status) return false;
+  if (platform === "windows") return status.kaiSandboxDistro;
+  if (platform === "macos") return status.sandboxExec;
+  if (platform === "linux") return status.bwrap;
+  return false;
+}
+
+const HOST_PLATFORM = IS_WINDOWS ? "windows" : IS_MAC ? "macos" : IS_LINUX ? "linux" : "";
+
+let runnerProbe: Promise<boolean> | null = null;
+/** Test seam: force the runner-available answer; null = use the real probe. */
+let runnerOverrideForTests: boolean | null = null;
+export function __setSandboxRunnerAvailableForTests(v: boolean | null): void {
+  runnerOverrideForTests = v;
+  runnerProbe = null;
+}
+
+/**
+ * Can THIS project's workspace be OS-confined on this machine? A WSL
+ * workspace is never host-confined (exec.rs try_wrap rejects it: the host
+ * runner cannot see inside the distro), so it answers false regardless of
+ * the host status. Null/unknown status (probe failed) = false — never claim
+ * a wall that may not exist.
+ */
+export async function sandboxRunnerAvailable(
+  projectId?: string | null,
+): Promise<boolean> {
+  if (projectId && projectId.startsWith("wsl:")) return false;
+  if (runnerOverrideForTests !== null) return runnerOverrideForTests;
+  if (!runnerProbe) {
+    runnerProbe = native
+      .sandboxStatus()
+      .then((s) => hostSandboxRunnerAvailable(HOST_PLATFORM, s))
+      .catch(() => false);
+  }
+  return runnerProbe;
 }
 
 /** Drop a seeded default (Settings write or trust change re-reads fresh). */
@@ -432,12 +495,13 @@ export function getCachedEffectiveSandboxMode(
  *  invalidate the cache: root switch, sandbox-change broadcast). */
 export async function refreshEffectiveSandboxCache(
   root: string | null | undefined,
-  opts?: { trusted?: boolean },
+  opts?: { trusted?: boolean; projectId?: string | null },
 ): Promise<void> {
   if (!root) return;
   const norm = normPath(root);
   const mode = await loadSandboxModeForProject(root, {
     trusted: opts?.trusted ?? isWorkspaceTrusted(currentProjectId),
+    projectId: opts?.projectId ?? currentProjectId,
   });
   effectiveModeCache.set(norm, mode);
 }
@@ -448,6 +512,7 @@ export function invalidateSandboxCache(): void {
   rootModesCache.clear();
   seededModes.clear();
   effectiveModeCache.clear();
+  runnerProbe = null;
 }
 
 // ── Cross-window invalidation ────────────────────────────────────────────
@@ -575,7 +640,10 @@ export async function sandboxConfinementForRoot(
   if (!root) return null;
   const trusted =
     opts?.trusted ?? isWorkspaceTrusted(opts?.projectId ?? currentProjectId);
-  const mode = await loadSandboxModeForProject(root, { trusted });
+  const mode = await loadSandboxModeForProject(root, {
+    trusted,
+    projectId: opts?.projectId ?? currentProjectId,
+  });
   if (mode === "off") return null;
   return { root: normPath(root), readOnly: mode === "readOnly" };
 }

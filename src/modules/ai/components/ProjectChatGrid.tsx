@@ -1091,6 +1091,7 @@ const CardSandboxIcon = memo(function CardSandboxIcon({
     const resolve = () => {
       void loadSandboxModeForProject(root, {
         trusted: isWorkspaceTrusted(projectId),
+        projectId,
       }).then((m) => {
         if (alive) setMode(m);
       });
