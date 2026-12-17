@@ -2,6 +2,7 @@ import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useProjectRailItems } from "@/app/projectsMenu";
+import { IS_LINUX } from "@/lib/platform";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import {
   getWorkspaceTrustVersion,
@@ -27,6 +28,11 @@ import { sandboxRunnerAvailable, subscribeSandboxChanged } from "../lib/sandbox"
  * is NOT seeded read-only - the sandbox cannot be enforced there, so the
  * untrusted gate applies in full and the strip explains the two ways out:
  * trust the project (everything allowed) or install the sandbox.
+ *
+ * LINUX: there is no KAI-managed install for bwrap (Settings > Sandbox only
+ * shows a read-only capability row), so the button is hidden and the message
+ * names the actual step instead: install bubblewrap with your package
+ * manager (apt/pacman/zypper).
  */
 
 /** null = probing, false = no runner for this project, true = ready. */
@@ -79,10 +85,12 @@ export function TrustStrip() {
       </span>
       <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
         {noSandbox
-          ? "Ask mode is enforced. Trust this project to allow everything, or install the sandbox to confine its commands."
+          ? IS_LINUX
+            ? "Ask mode is enforced. Trust this project to allow everything, or install bubblewrap with your package manager to confine its commands."
+            : "Ask mode is enforced. Trust this project to allow everything, or install the sandbox to confine its commands."
           : "Ask mode is enforced; rules files from this repo are treated as untrusted. Trust this project to allow everything."}
       </span>
-      {noSandbox && (
+      {noSandbox && !IS_LINUX && (
         <button
           type="button"
           onClick={() => void openSettingsWindow("sandbox")}
@@ -128,7 +136,11 @@ export function CardTrustStrip({ projectId }: { projectId: string }) {
         Untrusted
       </span>
       <span className="min-w-0 flex-1 truncate text-[9.5px] leading-none text-muted-foreground">
-        {noSandbox ? "Trust to allow everything" : "Ask mode is enforced"}
+        {noSandbox
+          ? IS_LINUX
+            ? "Trust to allow everything, or install bubblewrap"
+            : "Trust to allow everything"
+          : "Ask mode is enforced"}
       </span>
       <button
         type="button"

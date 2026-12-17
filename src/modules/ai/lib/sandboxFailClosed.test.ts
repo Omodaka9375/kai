@@ -99,5 +99,10 @@ describe("sandbox L2 fail-closed contract (Rust + TS)", () => {
     expect(strip).toContain("Trust this project to allow everything");
     expect(strip).toContain("Install sandbox");
     expect(strip).toContain("openSettingsWindow(\"sandbox\")");
+    // Linux has no KAI-managed bwrap install: the button is hidden there and
+    // the message names the package-manager step instead.
+    expect(strip).toContain("IS_LINUX");
+    expect(strip).toContain("install bubblewrap with your package manager");
+    expect(strip).toContain("noSandbox && !IS_LINUX");
   });
 });
