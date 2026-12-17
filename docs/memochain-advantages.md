@@ -10,7 +10,7 @@ KAI
   |  per-model toggle: Settings → Models → Durable memory
   v
 MemoChain handler (in-process, Rust + TS)
-  - Hot window: recent ~125k tokens kept verbatim at the cap (scaled for the model's real context limit)
+  - Hot window: recent ~125k tokens kept verbatim at the cap (scaled for the model's real context limit; the 125k ceiling is tunable in Settings -> Models -> MemoChain, 20k-500k)
   - Fact sheet: locally-derived digest of the folded turns
   - Top-K recall: verbatim chunks recalled per-turn, injected before the latest user message
   - 22 KB capsule: fixed-size integer state + SHA-256 receipt chain

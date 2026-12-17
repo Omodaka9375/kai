@@ -2,6 +2,7 @@ import {
   setCodeModeDefault,
   setCustomContextLimit,
   setMemoChainDefault,
+  setMemoChainHotCeiling,
 } from "@/modules/ai/config";
 import { create } from "zustand";
 import {
@@ -25,6 +26,12 @@ function syncContextOverrides(prefs: Preferences) {
  *  `isMemoChainEnabledForSession` answers for the CURRENT preference state. */
 function syncMemoChainDefault(prefs: Preferences) {
   setMemoChainDefault(prefs.memoChainEnabled === true);
+}
+
+/** Push the tunable MemoChain fold ceiling into the config module so
+ *  `foldLimitsFor` answers with the CURRENT preference state. */
+function syncMemoChainCeiling(prefs: Preferences) {
+  setMemoChainHotCeiling(prefs.memoChainHotCeiling);
 }
 
 /** Push the global Code-mode default into the config module so
@@ -63,6 +70,8 @@ export const usePreferencesStore = create<State>((set) => ({
     syncContextOverrides(prefs);
     // Push the global MemoChain default into the config module.
     syncMemoChainDefault(prefs);
+    // Push the tunable MemoChain fold ceiling into the config module.
+    syncMemoChainCeiling(prefs);
     // Push the global Code-mode default into the config module.
     syncCodeModeDefault(prefs);
     if (prefs.groupNamePool) syncGroupNamePool(prefs.groupNamePool);
@@ -78,6 +87,12 @@ export const usePreferencesStore = create<State>((set) => ({
         syncMemoChainDefault({
           ...usePreferencesStore.getState(),
           memoChainEnabled: value === true,
+        });
+      }
+      if (key === "memoChainHotCeiling") {
+        syncMemoChainCeiling({
+          ...usePreferencesStore.getState(),
+          memoChainHotCeiling: value as number,
         });
       }
       if (key === "codeModeEnabled") {

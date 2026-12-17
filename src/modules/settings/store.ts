@@ -1,5 +1,8 @@
 import {
   DEFAULT_MODEL_ID,
+  MEMOCHAIN_HOT_CEILING_DEFAULT as CONFIG_MEMOCHAIN_HOT_CEILING_DEFAULT,
+  MEMOCHAIN_HOT_CEILING_MAX as CONFIG_MEMOCHAIN_HOT_CEILING_MAX,
+  MEMOCHAIN_HOT_CEILING_MIN as CONFIG_MEMOCHAIN_HOT_CEILING_MIN,
   OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
   type ModelId,
   type ThinkingMode,
@@ -59,6 +62,11 @@ export type Preferences = {
    *  former per-model `memoChainModelIds` picker (auto-migrated on load: any
    *  non-empty legacy list seeds `memoChainEnabled: true`). */
   memoChainEnabled: boolean;
+  /** MemoChain hot-window fold ceiling in tokens (2026-12-17): the absolute
+   *  cap for the capped fold policies (custom local override + no-discount
+   *  cloud), hot = min(ceiling, 60% of the model context window). Default
+   *  125,000. Tunable from Settings -> Models -> MemoChain. */
+  memoChainHotCeiling: number;
   /** Global default for Code mode (2026-12-03): when true, new and
    *  non-overridden sessions run the /code token diet (coding-core tools
    *  + slim prompt). Individual sessions override with /code or /code off. */
@@ -200,6 +208,7 @@ const KEY_RESTORE_WINDOW = "restoreWindowState";
 const KEY_OPENAI_COMPAT_BASE_URL = "openaiCompatibleBaseURL";
 const KEY_OPENAI_COMPAT_MODEL_ID = "openaiCompatibleModelId";
 const KEY_MEMOCHAIN_ENABLED = "memoChainEnabled";
+const KEY_MEMOCHAIN_HOT_CEILING = "memoChainHotCeiling";
 const KEY_CODE_MODE_ENABLED = "codeModeEnabled";
 const LEGACY_KEY_MEMOCHAIN_MODELS = "memoChainModelIds";
 const KEY_FAVORITE_MODELS = "favoriteModelIds";
@@ -301,6 +310,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openaiCompatibleBaseURL: OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
   openaiCompatibleModelId: "",
     memoChainEnabled: false,
+  memoChainHotCeiling: CONFIG_MEMOCHAIN_HOT_CEILING_DEFAULT,
     codeModeEnabled: false,
   favoriteModelIds: [],
   recentModelIds: [],
@@ -414,6 +424,10 @@ export async function loadPreferences(): Promise<Preferences> {
       }
       return DEFAULT_PREFERENCES.memoChainEnabled;
     })(),
+    memoChainHotCeiling: clampMemoChainHotCeiling(
+      get<number>(KEY_MEMOCHAIN_HOT_CEILING) ??
+        DEFAULT_PREFERENCES.memoChainHotCeiling,
+    ),
     favoriteModelIds:
       get<string[]>(KEY_FAVORITE_MODELS) ??
       DEFAULT_PREFERENCES.favoriteModelIds,
@@ -794,6 +808,10 @@ export async function setMemoChainEnabled(value: boolean): Promise<void> {
   await writePref(KEY_MEMOCHAIN_ENABLED, value);
 }
 
+export async function setMemoChainHotCeiling(value: number): Promise<void> {
+  await writePref(KEY_MEMOCHAIN_HOT_CEILING, clampMemoChainHotCeiling(value));
+}
+
 export async function setCodeModeEnabled(value: boolean): Promise<void> {
   await writePref(KEY_CODE_MODE_ENABLED, value);
 }
@@ -850,6 +868,21 @@ export function clampSidebarWidth(value: number): number {
   return Math.min(
     SIDEBAR_WIDTH_MAX,
     Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)),
+  );
+}
+
+// Single source of truth: the ceiling bounds live in the config module
+// (models.ts) next to getMemoChainHotCeiling; re-exported here for the
+// settings UI + clamp.
+export const MEMOCHAIN_HOT_CEILING_DEFAULT = CONFIG_MEMOCHAIN_HOT_CEILING_DEFAULT;
+export const MEMOCHAIN_HOT_CEILING_MIN = CONFIG_MEMOCHAIN_HOT_CEILING_MIN;
+export const MEMOCHAIN_HOT_CEILING_MAX = CONFIG_MEMOCHAIN_HOT_CEILING_MAX;
+
+export function clampMemoChainHotCeiling(value: number): number {
+  if (!Number.isFinite(value)) return MEMOCHAIN_HOT_CEILING_DEFAULT;
+  return Math.min(
+    MEMOCHAIN_HOT_CEILING_MAX,
+    Math.max(MEMOCHAIN_HOT_CEILING_MIN, Math.round(value)),
   );
 }
 
@@ -1026,6 +1059,7 @@ export async function onPreferencesChange(
     [KEY_COMPAT_THINKING]: "openaiCompatibleThinkingMode",
     [KEY_COMPAT_VISION]: "openaiCompatibleVision",
     [KEY_MEMOCHAIN_ENABLED]: "memoChainEnabled",
+    [KEY_MEMOCHAIN_HOT_CEILING]: "memoChainHotCeiling",
     [KEY_CODE_MODE_ENABLED]: "codeModeEnabled",
     [KEY_UI_THEME]: "uiThemeId",
     projectModelIds: "projectModelIds",

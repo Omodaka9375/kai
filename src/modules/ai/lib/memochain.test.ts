@@ -32,6 +32,10 @@ vi.mock("./native", () => ({
 }));
 
 import {
+  getMemoChainHotCeiling,
+  setMemoChainHotCeiling,
+} from "../config/models";
+import {
   MEMOCHAIN_HOT_CEILING,
   MEMOCHAIN_HOT_LIMIT,
   MEMOCHAIN_KEEP_MIN,
@@ -340,6 +344,29 @@ describe("foldLimitsFor (ablation-tuned thresholds, 2026-12-01)", () => {
     // Custom override WINS over the cache policy (local endpoints never
     // consult pricing; their capped rule is the same min(125k, 60%)).
     expect(foldLimitsFor(1_048_576, { customOverride: true, noCacheDiscount: true })).toEqual({ hotLimit: 125_000, keepMin: 62_500 });
+  });
+
+  it("the ceiling is tunable (Settings -> Models -> MemoChain) and clamps out-of-range values", () => {
+    // Default 125k; a pushed preference moves the capped fold limit live.
+    expect(getMemoChainHotCeiling()).toBe(125_000);
+    expect(MEMOCHAIN_HOT_CEILING).toBe(125_000);
+    setMemoChainHotCeiling(200_000);
+    expect(getMemoChainHotCeiling()).toBe(200_000);
+    expect(foldLimitsFor(1_048_576, { customOverride: true })).toEqual({ hotLimit: 200_000, keepMin: 100_000 });
+    expect(foldLimitsFor(1_048_576, { noCacheDiscount: true })).toEqual({ hotLimit: 200_000, keepMin: 100_000 });
+    // Missing/negative/NaN falls back to the default; high clamps to the max
+    // (500k), low clamps to the min (20k).
+    setMemoChainHotCeiling(-5);
+    expect(getMemoChainHotCeiling()).toBe(125_000);
+    setMemoChainHotCeiling(Number.NaN);
+    expect(getMemoChainHotCeiling()).toBe(125_000);
+    setMemoChainHotCeiling(9_999_999);
+    expect(getMemoChainHotCeiling()).toBe(500_000);
+    setMemoChainHotCeiling(1_000);
+    expect(getMemoChainHotCeiling()).toBe(20_000);
+    // Restore the default for any later test in this file.
+    setMemoChainHotCeiling(125_000);
+    expect(getMemoChainHotCeiling()).toBe(125_000);
   });
 
   it("keepMin never exceeds hotLimit and floors protect degenerate windows", () => {

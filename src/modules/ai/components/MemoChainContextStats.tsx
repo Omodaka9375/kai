@@ -110,6 +110,9 @@ export function MemoChainContextRows({
   // in Settings immediately updates the Hot window denominator without waiting
   // for a 5s poll or remount.
   usePreferencesStore((s) => s.openaiCompatibleContextSize);
+  // Same for the tunable fold ceiling (Settings -> Models -> MemoChain) so
+  // changing it updates the Hot-window denominator immediately.
+  usePreferencesStore((s) => s.memoChainHotCeiling);
   // Mirrors agent.ts's memoFoldOpts (2026-12-10, ceiling 2026-12-17) so the
   // Hot-window row shows the limit the fold actually enforces: custom override
   // and no-discount cache (cacheRead >= 80% of input, e.g. OpenRouter GLM 5.3)

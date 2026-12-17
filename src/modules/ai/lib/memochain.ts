@@ -43,7 +43,13 @@ import {
   type MemoChainRecalledChunk,
   type MemoChainStoredFact,
 } from "./native";
-import { getModel, isKnownModelId, type ModelId } from "../config/models";
+import {
+  getMemoChainHotCeiling,
+  getModel,
+  isKnownModelId,
+  MEMOCHAIN_HOT_CEILING_DEFAULT,
+  type ModelId,
+} from "../config/models";
 import type { FenceState } from "./fence";
 import { fence } from "./fence";
 import { appendUsageRows, buildUsageRow } from "./usageLedger";
@@ -86,13 +92,16 @@ export const MEMOCHAIN_HOT_LIMIT = 80_000;
 export const MEMOCHAIN_KEEP_MIN = 40_000;
 
 /** Absolute hot-window ceiling for the CAPPED fold policies (custom local
- *  override and no-discount cloud) — 125k (2026-12-17). On a big-context
- *  model a 60% proportional rule would let a 1M window keep 600k verbatim;
- *  the ceiling is the ablation-tuned sweet spot instead: local 1M models
- *  fold at 125k (more context preserved before folding than the old 80k
- *  floor, which made models forget too often), cloud no-discount models
- *  get the same ceiling unless their 60% share is smaller. */
-export const MEMOCHAIN_HOT_CEILING = 125_000;
+ *  override and no-discount cloud) — default 125k (2026-12-17). On a
+ *  big-context model a 60% proportional rule would let a 1M window keep 600k
+ *  verbatim; the ceiling is the ablation-tuned sweet spot instead: local 1M
+ *  models fold at 125k (more context preserved before folding than the old
+ *  80k floor, which made models forget too often), cloud no-discount models
+ *  get the same ceiling unless their 60% share is smaller. TUNABLE from
+ *  Settings -> Models -> MemoChain ("Fold ceiling", 20k–500k, default 125k):
+ *  the live value comes from getMemoChainHotCeiling(), this constant is the
+ *  default. */
+export const MEMOCHAIN_HOT_CEILING = MEMOCHAIN_HOT_CEILING_DEFAULT;
 
 /** Fold budgets derived from the model's CONTEXT LIMIT — ABLATION-TUNED
  *  (2026-12-01, 40-turn kai_ab sweep, tools/ablation_fold_threshold.py):
@@ -104,18 +113,19 @@ export const MEMOCHAIN_HOT_CEILING = 125_000;
  *    it must fire late and rarely; cache passthrough carries the savings.
  *    1M model -> 891k hot / 445k keep; 200k -> 170k / 85k.
  *  - Custom local windows (`customOverride = true`, Settings -> Models ->
- *    Context (tokens)): hot = min(125k, 60% of the window) — the small-window
- *    sweet spot (24k on a 40k model kept 12/12 recall and saved 31-54% tokens
- *    with zero cache penalty on self-hosted hardware), capped for big local
- *    windows so a 1M model folds at 125k instead of 629k. 40k -> 24k hot /
- *    12k keep; 1M -> 125k hot / 62.5k keep.
+ *    Context (tokens)): hot = min(ceiling, 60% of the window) — the
+ *    small-window sweet spot (24k on a 40k model kept 12/12 recall and saved
+ *    31-54% tokens with zero cache penalty on self-hosted hardware), capped
+ *    for big local windows so a 1M model folds at the ceiling instead of
+ *    629k. 40k -> 24k hot / 12k keep; 1M -> 125k hot / 62.5k keep (default
+ *    ceiling 125k; tunable Settings -> Models -> MemoChain, 20k–500k).
  *  - NO-DISCOUNT CACHE (2026-12-10, live GLM 5.3 OpenRouter evidence): when
  *    the provider's cacheRead price is >= 80% of the input price, the
  *    "protect the cheap prefix" rationale is void — a fold resets a prefix
  *    that costs nearly the same as a fresh prefill, so late folding only
  *    delays trimming while every request re-prefills the whole window at
  *    full price anyway (z-ai/glm-5.3: 0.069 vs 0.07 = 99%). Such models use
- *    the same capped rule: hot = min(125k, 60% of window) (raised from the
+ *    the same capped rule: hot = min(ceiling, 60% of window) (raised from the
  *    original 80k absolute cap, 2026-12-17 — 80k made long cloud sessions
  *    forget too much). Small windows keep the 60% proportional behavior
  *    (128k -> 76.8k). Unknown/missing cacheRead price FAILS SAFE to the 85%
@@ -135,10 +145,12 @@ export function foldLimitsFor(
   const ratio = capped ? 0.6 : 0.85;
   const proportional = Math.floor(contextLimit * ratio);
   // Capped policies (local override, no-discount cloud) converge on the
-  // absolute 125k ceiling for big windows; small windows keep the 60% share.
+  // live ceiling (Settings -> Models -> MemoChain, default 125k) for big
+  // windows; small windows keep the 60% share.
+  const ceiling = getMemoChainHotCeiling();
   const hotLimit = Math.max(
     1_000,
-    capped ? Math.min(MEMOCHAIN_HOT_CEILING, proportional) : proportional,
+    capped ? Math.min(ceiling, proportional) : proportional,
   );
   const keepMin = Math.max(500, Math.floor(hotLimit * 0.5));
   // keepMin can never exceed hotLimit (decideFold clamps too, but the

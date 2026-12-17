@@ -952,6 +952,36 @@ export function getMemoChainDefault(): boolean {
   return memoChainDefault;
 }
 
+/** Tunable MemoChain hot-window ceiling (2026-12-17): the absolute token cap
+ *  for the CAPPED fold policies (custom local override and no-discount cloud)
+ *  — hot = min(ceiling, 60% of the model's context window). Pushed from the
+ *  preferences store by `preferences.ts syncMemoChainCeiling`. Default 125k
+ *  (see MEMOCHAIN_HOT_CEILING in lib/memochain.ts). */
+export const MEMOCHAIN_HOT_CEILING_DEFAULT = 125_000;
+export const MEMOCHAIN_HOT_CEILING_MIN = 20_000;
+export const MEMOCHAIN_HOT_CEILING_MAX = 500_000;
+
+let memoChainHotCeiling = MEMOCHAIN_HOT_CEILING_DEFAULT;
+
+/** Push the persisted ceiling into the config module. Out-of-range or
+ *  non-finite values fall back to the default (same clamp contract as the
+ *  preferences store's clampMemoChainHotCeiling). */
+export function setMemoChainHotCeiling(value: number | null | undefined): void {
+  const n = Number(value);
+  memoChainHotCeiling =
+    Number.isFinite(n) && n > 0
+      ? Math.min(
+          MEMOCHAIN_HOT_CEILING_MAX,
+          Math.max(MEMOCHAIN_HOT_CEILING_MIN, Math.round(n)),
+        )
+      : MEMOCHAIN_HOT_CEILING_DEFAULT;
+}
+
+/** Read the current fold-ceiling override (non-reactive). */
+export function getMemoChainHotCeiling(): number {
+  return memoChainHotCeiling;
+}
+
 /** Resolve whether MemoChain durable memory is active for a session:
  *  - Explicit per-session override (`true` / `false`) always wins.
  *  - `undefined` (unset) inherits the global default (`memoChainDefault`). */

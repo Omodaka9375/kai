@@ -99,6 +99,20 @@ describe("isMemoChainEnabled (global default + per-session override)", () => {
     expect(src).toContain('key === "memoChainEnabled"');
   });
 
+  it("the fold ceiling is tunable from Settings (store + preferences wiring)", () => {
+    // 2026-12-17: default 125k, tunable via Settings -> Models -> MemoChain.
+    const prefs = read("modules/settings/preferences.ts");
+    expect(prefs).toContain("syncMemoChainCeiling(prefs)");
+    expect(prefs).toContain('key === "memoChainHotCeiling"');
+    const store = read("modules/settings/store.ts");
+    expect(store).toContain('const KEY_MEMOCHAIN_HOT_CEILING = "memoChainHotCeiling"');
+    expect(store).toContain("export async function setMemoChainHotCeiling");
+    expect(store).toContain("memoChainHotCeiling: CONFIG_MEMOCHAIN_HOT_CEILING_DEFAULT");
+    const section = read("settings/sections/ModelsSection.tsx");
+    expect(section).toContain("Hot ceiling");
+    expect(section).toContain("setMemoChainHotCeiling");
+  });
+
   it("settings/store.ts migrates non-empty legacy memoChainModelIds to memoChainEnabled=true", () => {
     const src = read("modules/settings/store.ts");
     expect(src).toContain('const KEY_MEMOCHAIN_ENABLED = "memoChainEnabled"');

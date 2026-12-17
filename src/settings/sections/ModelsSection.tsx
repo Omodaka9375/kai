@@ -40,9 +40,12 @@ import {
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   emitKeysChanged,
+  MEMOCHAIN_HOT_CEILING_MAX,
+  MEMOCHAIN_HOT_CEILING_MIN,
   setCodeModeEnabled,
   setDefaultModel,
   setMemoChainEnabled,
+  setMemoChainHotCeiling,
   setOpenaiCompatibleBaseURL,
   setOpenaiCompatibleContextSize,
   setOpenaiCompatibleModelId,
@@ -745,9 +748,32 @@ function Label({ children }: { children: React.ReactNode }) {
  *  plus per-session override (context-ring dropdown or `/memo`). Capsules are
  *  per-session and model-agnostic, so switching models mid-chat preserves
  *  capsule continuity without per-model configuration. */
+const MEMOCHAIN_CEILING_PRESETS = [
+  { label: "80K", value: 80_000 },
+  { label: "125K", value: 125_000 },
+  { label: "200K", value: 200_000 },
+  { label: "320K", value: 320_000 },
+] as const;
+
 function MemoChainBlock() {
   const enabled = usePreferencesStore((s) => s.memoChainEnabled);
+  const ceiling = usePreferencesStore((s) => s.memoChainHotCeiling);
+  const [ceilingDraft, setCeilingDraft] = useState(String(ceiling));
   const [status, setStatus] = useState<string | null>(null);
+  useEffect(() => setCeilingDraft(String(ceiling)), [ceiling]);
+  const commitCeiling = (raw: string) => {
+    const v = parseInt(raw.trim(), 10);
+    if (Number.isFinite(v)) {
+      const clamped = Math.min(
+        MEMOCHAIN_HOT_CEILING_MAX,
+        Math.max(MEMOCHAIN_HOT_CEILING_MIN, v),
+      );
+      setCeilingDraft(String(clamped));
+      void setMemoChainHotCeiling(clamped);
+    } else {
+      setCeilingDraft(String(ceiling));
+    }
+  };
 
   useEffect(() => {
     void invoke<{ available: boolean; error: string | null; weightsDigest: string | null; sessionCount: number }>("memochain_status").then((s) => {
@@ -788,6 +814,56 @@ function MemoChainBlock() {
                 void setMemoChainEnabled(checked);
               }}
             />
+          </div>
+        </FieldRow>
+        <FieldRow label="Hot ceiling">
+          <div className="flex flex-1 flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <Input
+                type="number"
+                min={MEMOCHAIN_HOT_CEILING_MIN}
+                max={MEMOCHAIN_HOT_CEILING_MAX}
+                step={5000}
+                value={ceilingDraft}
+                onChange={(e) => setCeilingDraft(e.target.value)}
+                onBlur={(e) => commitCeiling(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    commitCeiling(e.currentTarget.value);
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="h-8 w-28 font-mono text-[11.5px]"
+              />
+              <div className="flex flex-wrap items-center gap-1">
+                {MEMOCHAIN_CEILING_PRESETS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    title={`${p.value.toLocaleString()} tokens`}
+                    onClick={() => {
+                      setCeilingDraft(String(p.value));
+                      void setMemoChainHotCeiling(p.value);
+                    }}
+                    className={cn(
+                      "rounded-full border px-1.5 py-0.5 text-[10px] transition-colors",
+                      ceiling === p.value
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border/60 text-muted-foreground hover:border-border hover:text-foreground",
+                    )}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <span className="text-[10px] text-muted-foreground">
+              Absolute hot-window ceiling for the capped fold rules (local
+              models with a custom Context size, and cloud models whose prompt
+              cache has no discount). Fold fires at min(ceiling, 60% of the
+              model context). Default 125k — higher keeps more verbatim
+              context before folding (less forgetting), lower folds sooner.
+            </span>
           </div>
         </FieldRow>
       </div>
