@@ -166,7 +166,7 @@ Security posture: every call audited (`control.exec` webview / `control.external
 
 ### Window styling
 
-- macOS: `titleBarStyle: Overlay` + `hiddenTitle: true` in `tauri.conf.json` (native traffic lights via overlay).
+- macOS: `titleBarStyle: Overlay` + `hiddenTitle: true` in `tauri.conf.json` (native traffic lights via overlay). Traffic lights: main window `trafficLightPosition {x:62,y:22}` centers them in the 40px header (tao inset makes center = y-2 on macOS 26/27); the settings window (built in Rust, not from config) uses `.traffic_light_position(62, 24)` for its 44px header. Header padding: `pl-22` (normal mode, header starts past the 48px rail) or `pl-34` (Workspaces mode, rail collapsed) so content starts 14px after the lights at 136px.
 - Linux: `decorations: false` + `transparent: true` from `tauri.linux.conf.json`; re-asserted post-realize for GNOME/Mutter CSD.
 - Windows: same as Linux via `tauri.windows.conf.json`. React renders custom `WindowControls`.
 

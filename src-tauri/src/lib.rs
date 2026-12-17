@@ -469,7 +469,13 @@ async fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Res
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
+        .hidden_title(true)
+        // Same x as the main window's config trafficLightPosition (62), y=24
+        // centres the lights in THIS window's 44px header (tao's inset makes
+        // centre = y - 2 on macOS 26/27: container = buttonH + y, buttons sit
+        // a fixed gap above its bottom). The main window uses y=22 for its
+        // 40px header (tauri.conf.json).
+        .traffic_light_position(tauri::LogicalPosition::new(62.0, 24.0));
 
     // On Linux/Windows we render our own titlebar, so drop native chrome
     // and make the window transparent.

@@ -480,12 +480,14 @@ export function Header({
       ref={rootRef}
       data-tauri-drag-region
       className={`flex h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-card select-none ${
-        // macOS: the native traffic lights sit over this bar (config x=52 ->
-        // lights span ~57..137). The rail (48px) occupies the left edge in
-        // normal mode, so its own padding adds up; Workspaces collapses the
-        // rail to w-0, so the lights then sit over OUR padding. pl-38 (152px)
-        // clears the lights in BOTH modes with a comfortable gap.
-        IS_MAC ? "pr-2 pl-38" : "pr-0 pl-2"
+        // macOS traffic lights (2026-12-17): config puts them at x=62, y=22 -
+        // vertically centered in this 40px bar (centre y=20) and 14px clear of
+        // the rail's right edge (rail is 48px wide). The three lights span
+        // 62..~122, so content starts 14px after them at 136px. Normal mode:
+        // the header begins at the rail edge (48) -> 136-48 = 88 = pl-22.
+        // Workspaces collapses the rail to w-0, so the header begins at 0 ->
+        // the full 136 = pl-34 (otherwise the lights would sit ON the icons).
+        IS_MAC ? (chatGridOpen ? "pr-2 pl-34" : "pr-2 pl-22") : "pr-0 pl-2"
       }`}
     >
       <div className="flex shrink-0 items-center gap-0.5">

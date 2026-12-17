@@ -129,8 +129,12 @@ export function SettingsApp() {
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground select-none">
       <header
         data-tauri-drag-region
-        className={`flex h-11 shrink-0 items-center border-b border-border/60 bg-card/60 ${IS_MAC ? "pr-3 pl-38" : "pr-0 pl-3"
-          }`}
+        className={`flex h-11 shrink-0 items-center border-b border-border/60 bg-card/60 ${
+          // macOS traffic lights span ~64..124 CSS px (config x=62); the
+          // settings window has no rail, so the title starts 14px after them
+          // (pl-34 = 136px, matching the main header's Workspaces mode).
+          IS_MAC ? "pr-3 pl-34" : "pr-0 pl-3"
+        }`}
       >
         <div className="flex-1 px-3 text-[12.5px] font-semibold text-foreground tracking-tight" data-tauri-drag-region>
           {TABS.find((t) => t.id === active)?.label ?? "Settings"}
