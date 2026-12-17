@@ -944,12 +944,14 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const resolvedModelId = getModel(modelId).id;
   const contextLimit = getModelContextLimit(resolvedModelId);
   const customContextOverride = hasCustomContextLimit(resolvedModelId);
-  // Fold-budget policy (2026-12-10): custom local windows use their own 60%
-  // rule. REGISTRY/cloud models additionally consult the cache-discount ratio:
-  // when cacheRead >= 80% of input price (no meaningful discount - OpenRouter
-  // z-ai/glm-5.3 is 99%), the 85% "protect the cheap prefix" overflow guard
-  // protects nothing and the fold fires early instead (80k cap). Cheap or
-  // unknown caches keep the 85% guard (cacheHasNoDiscount fails safe).
+  // Fold-budget policy (2026-12-10, ceiling raised 2026-12-17): custom local
+  // windows and no-discount cloud models share the capped rule hot =
+  // min(125k, 60% of window). REGISTRY/cloud models additionally consult the
+  // cache-discount ratio: when cacheRead >= 80% of input price (no meaningful
+  // discount - OpenRouter z-ai/glm-5.3 is 99%), the 85% "protect the cheap
+  // prefix" overflow guard protects nothing and the capped rule fires
+  // instead. Cheap or unknown caches keep the 85% guard (cacheHasNoDiscount
+  // fails safe).
   const memoFoldOpts = customContextOverride
     ? { customOverride: true }
     : cacheHasNoDiscount(resolvedModelId)
@@ -1008,9 +1010,9 @@ export async function runAgentStream(opts: RunAgentOptions) {
       : false;
   // PASSTHROUGH BUDGET GUARD: passthrough may skip folding only while the
   // hot window still FITS the model's MemoChain fold budget (hotLimit).
-  // Using `foldLimitsFor` (80k cap for cloud, uncapped 80% for custom local)
-  // ensures 1M cloud models fold at 80k instead of staying in passthrough up
-  // to 800k.
+  // Using `foldLimitsFor` (capped policies at "min(125k, 60%)", cloud
+  // overflow guard at 85%) ensures 1M cloud models fold at the ceiling
+  // instead of staying in passthrough up to 800k.
   const hotTokens = estimateHotWindowTokens(history);
   const memoHotLimit = foldLimitsFor(contextLimit, memoFoldOpts).hotLimit;
   const passthroughSafe =
@@ -1028,7 +1030,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
   if (memoChain && memoSessionId && !passthroughSafe) {
     // contextLimit carries the custom-endpoint context-size override, so a
     // toggled local model with a small window folds at ITS limit, not the
-    // 80k cloud default (foldLimitsFor).
+    // 125k ceiling (foldLimitsFor).
     // FAIL-OPEN GUARD (2026-11-29): a fold crash (Rust IPC error, capsule
     // write failure, local-endpoint hiccup) must never kill the request -
     // the run proceeds with the FULL window, exactly the pre-MemoChain

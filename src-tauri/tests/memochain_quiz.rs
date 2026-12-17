@@ -292,8 +292,10 @@ fn run_memory_quiz_benchmark() {
     let mut raw_entries_inserted = 0usize;
     let mut total_untrimmed_tokens = 0usize;
     let mut total_trimmed_tokens = 0usize;
-    let hot_limit = 80_000usize;
-    let keep_min = 40_000usize;
+    // Mirrors foldLimitsFor's capped ceiling (2026-12-17): min(125k, 60% of
+    // the modelled 1M window) = 125k hot, keep floor 62.5k.
+    let hot_limit = 125_000usize;
+    let keep_min = 62_500usize;
 
     // Realistic long agentic session: 150 turns, where each turn emits a user
     // message + 18 tool/assistant messages (2,700+ total chunks across the

@@ -925,9 +925,10 @@ export function setCustomContextLimit(modelId: string, size: number): void {
 
 /** True when the user explicitly configured a custom context size for this
  *  model (Settings -> Models -> Context (tokens) for local/compat endpoints).
- *  Distinguishes an explicit user override (which MemoChain honors uncapped)
- *  from a cloud registry limit (which caps at the 80k/40k MemoChain hot
- *  window so 1M-context cloud models still fold). */
+ *  Distinguishes an explicit user override (which MemoChain honors at the
+ *  capped min(125k, 60%) rule)
+ *  from a cloud registry limit (which follows the cached overflow-guard or
+ *  the 125k capped ceiling for MemoChain's hot window). */
 export function hasCustomContextLimit(modelId: string | undefined): boolean {
   if (!modelId) return false;
   const override = customContextOverrides[modelId];
@@ -1089,8 +1090,8 @@ export function getModelPricing(modelId: string | undefined): ModelPricing | nul
  *  (DeepSeek 0.03, Anthropic 0.10, Gemini 0.10) and — deliberately — for
  *  UNKNOWN pricing: "no price reported" must fail safe to the 85% guard,
  *  because some providers cache without publishing prices. Local custom
- *  endpoints never consult this (their 60% uncapped rule already fires
- *  early); the caller gates on customOverride before using this. */
+ *  endpoints never consult this (their min(125k, 60%) capped rule already
+ *  fires early); the caller gates on customOverride before using this. */
 export function cacheHasNoDiscount(modelId: string | undefined): boolean {
   const p = getModelPricing(modelId);
   if (!p || !p.cacheRead || !p.input || p.input <= 0) return false;

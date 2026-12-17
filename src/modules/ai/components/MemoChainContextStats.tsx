@@ -110,10 +110,10 @@ export function MemoChainContextRows({
   // in Settings immediately updates the Hot window denominator without waiting
   // for a 5s poll or remount.
   usePreferencesStore((s) => s.openaiCompatibleContextSize);
-  // Mirrors agent.ts's memoFoldOpts (2026-12-10) so the Hot-window row shows
-  // the limit the fold actually enforces: custom override -> 60% uncapped;
-  // no-discount cache (cacheRead >= 80% of input, e.g. OpenRouter GLM 5.3)
-  // -> 80k absolute cap; otherwise the 85% overflow-guard default.
+  // Mirrors agent.ts's memoFoldOpts (2026-12-10, ceiling 2026-12-17) so the
+  // Hot-window row shows the limit the fold actually enforces: custom override
+  // and no-discount cache (cacheRead >= 80% of input, e.g. OpenRouter GLM 5.3)
+  // -> min(125k, 60% of window); otherwise the 85% overflow-guard default.
   const hot = foldLimitsFor(getModelContextLimit(modelId), {
     customOverride: hasCustomContextLimit(modelId),
     noCacheDiscount: !hasCustomContextLimit(modelId) && cacheHasNoDiscount(modelId),

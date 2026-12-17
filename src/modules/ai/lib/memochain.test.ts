@@ -32,6 +32,7 @@ vi.mock("./native", () => ({
 }));
 
 import {
+  MEMOCHAIN_HOT_CEILING,
   MEMOCHAIN_HOT_LIMIT,
   MEMOCHAIN_KEEP_MIN,
   MEMOCHAIN_MAX_DOC_CHARS,
@@ -306,23 +307,39 @@ describe("foldLimitsFor (ablation-tuned thresholds, 2026-12-01)", () => {
     expect(foldLimitsFor(16_384, { customOverride: true })).toEqual({ hotLimit: 9_830, keepMin: 4_915 });
   });
 
-  it("no-discount caches fold EARLY at an absolute 80k cap (2026-12-10)", () => {
+  it("custom local big windows cap at the 125k ceiling (2026-12-17)", () => {
+    // Local 1M models: fold at 125k instead of 60% (629k). More context is
+    // preserved verbatim before folding - the old uncapped 60% rule let big
+    // local windows ride 600k+ and the 80k floor made cloud forget too often.
+    expect(MEMOCHAIN_HOT_CEILING).toBe(125_000);
+    expect(foldLimitsFor(1_048_576, { customOverride: true })).toEqual({ hotLimit: 125_000, keepMin: 62_500 });
+    expect(foldLimitsFor(500_000, { customOverride: true })).toEqual({ hotLimit: 125_000, keepMin: 62_500 });
+    // 200k window: 60% = 120k < 125k - small windows keep their share.
+    expect(foldLimitsFor(200_000, { customOverride: true })).toEqual({ hotLimit: 120_000, keepMin: 60_000 });
+    // 128k: 60% = 76.8k (unchanged).
+    expect(foldLimitsFor(128_000, { customOverride: true })).toEqual({ hotLimit: 76_800, keepMin: 38_400 });
+  });
+
+  it("no-discount caches fold at the 125k ceiling (2026-12-10 policy, ceiling raised 2026-12-17)", () => {
     // Live evidence: OpenRouter z-ai/glm-5.3 (1M native window, cacheRead 0.069
     // vs input 0.07 = 99%) sat at ~300k hot for days and never folded - the 85%
     // guard waited for 850k while every request re-prefilled the full window
-    // at full price. With no discount to protect, big windows converge on the
-    // design's tuned 80k floor instead of a proportional share.
-    expect(foldLimitsFor(1_048_576, { noCacheDiscount: true })).toEqual({ hotLimit: 80_000, keepMin: 40_000 });
-    // 500k window -> same 80k cap.
-    expect(foldLimitsFor(500_000, { noCacheDiscount: true })).toEqual({ hotLimit: 80_000, keepMin: 40_000 });
-    // 256k window -> 60% of 256k = 153.6k, still capped at 80k.
-    expect(foldLimitsFor(256_000, { noCacheDiscount: true })).toEqual({ hotLimit: 80_000, keepMin: 40_000 });
-    // 128k window: 60% = 76.8k < 80k - small windows keep the proportional
+    // at full price. With no discount to protect, big windows converge on an
+    // absolute ceiling instead of a proportional share. The ceiling was 80k
+    // until 2026-12-17 - 80k made long cloud sessions forget too much, so the
+    // same value now serves both capped policies (local override + no-discount
+    // cloud): min(125k, 60% of window).
+    expect(foldLimitsFor(1_048_576, { noCacheDiscount: true })).toEqual({ hotLimit: 125_000, keepMin: 62_500 });
+    // 500k window -> same 125k ceiling.
+    expect(foldLimitsFor(500_000, { noCacheDiscount: true })).toEqual({ hotLimit: 125_000, keepMin: 62_500 });
+    // 256k window -> 60% of 256k = 153.6k, capped at 125k.
+    expect(foldLimitsFor(256_000, { noCacheDiscount: true })).toEqual({ hotLimit: 125_000, keepMin: 62_500 });
+    // 128k window: 60% = 76.8k < 125k - small windows keep the proportional
     // behavior, the cap never pushes the limit UP.
     expect(foldLimitsFor(128_000, { noCacheDiscount: true })).toEqual({ hotLimit: 76_800, keepMin: 38_400 });
     // Custom override WINS over the cache policy (local endpoints never
-    // consult pricing; their 60% uncapped rule is unchanged).
-    expect(foldLimitsFor(1_048_576, { customOverride: true, noCacheDiscount: true })).toEqual({ hotLimit: 629_145, keepMin: 314_572 });
+    // consult pricing; their capped rule is the same min(125k, 60%)).
+    expect(foldLimitsFor(1_048_576, { customOverride: true, noCacheDiscount: true })).toEqual({ hotLimit: 125_000, keepMin: 62_500 });
   });
 
   it("keepMin never exceeds hotLimit and floors protect degenerate windows", () => {

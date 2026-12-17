@@ -10,7 +10,7 @@ KAI
   |  per-model toggle: Settings → Models → Durable memory
   v
 MemoChain handler (in-process, Rust + TS)
-  - Hot window: recent ~80k tokens kept verbatim (scaled for the model's real context limit)
+  - Hot window: recent ~125k tokens kept verbatim at the cap (scaled for the model's real context limit)
   - Fact sheet: locally-derived digest of the folded turns
   - Top-K recall: verbatim chunks recalled per-turn, injected before the latest user message
   - 22 KB capsule: fixed-size integer state + SHA-256 receipt chain
@@ -29,14 +29,14 @@ MemoChain is not a proxy and does not sit in front of your client. It runs insid
 
 Standard chat apps resend the full conversation history on every single request. A 500k-token session means you pay for hundreds of thousands of repeated input tokens over and over.
 
-When MemoChain is toggled for a model, the overflow is folded out once and replaced by a small fact sheet plus top-K retrieved verbatim chunks for the current question. The active hot window is capped at 80k tokens (and at 80% of the model's real context limit, whichever is smaller), so a long-running agent never sees a history of hundreds of thousands of tokens.
+When MemoChain is toggled for a model, the overflow is folded out once and replaced by a small fact sheet plus top-K retrieved verbatim chunks for the current question. The active hot window is capped at 125k tokens (and at 60% of the model's real context limit when that is smaller), so a long-running agent never sees a history of hundreds of thousands of tokens.
 
 | Session length | Without MemoChain (input sent) | With MemoChain (input sent) | Input token reduction |
 | --- | --- | --- | --- |
 | 40k tokens | 40k | 40k (no fold yet) | 0% |
-| 200k tokens | 200k | ~42k to 82k | ~60% to 79% |
-| 500k tokens | 500k | ~42k to 82k | ~84% to 92% |
-| 1M tokens | 1,000k | ~42k to 82k | ~92% to 96% |
+| 200k tokens | 200k | ~60k to 120k | ~40% to 70% |
+| 500k tokens | 500k | ~62k to 125k | ~75% to 87% |
+| 1M tokens | 1,000k | ~62k to 125k | ~87% to 94% |
 
 Savings compound on every turn after the first fold. You never pay for the same old history twice. The context dropdown shows the cumulative tokens avoided and an estimated dollar saving for the current session.
 
