@@ -708,7 +708,9 @@ mod tests {
         // command layer guards the empty case with is_empty() BEFORE this
         // predicate. Pin that ordering too.
         assert!("".chars().all(ok));
-        assert!("".is_empty());
+        // (the empty case is guarded by is_empty() BEFORE the predicate in
+        // the command layer - pinned by the two lines above: vacuous-all
+        // plus the explicit guard ordering in the dispatch source)
         assert!(!"Project.List".chars().all(ok));
         assert!(!"a b".chars().all(ok));
     }

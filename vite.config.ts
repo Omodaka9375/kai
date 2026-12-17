@@ -24,6 +24,14 @@ export default defineConfig(async ({ mode }) => ({
   // scripts) — cloned public repos ship their own test suites expecting
   // THEIR deps (js-yaml etc), which explode at import time here.
   test: {
+    // Timeouts: CI runners and loaded dev machines are slower than the
+    // author's box - several suites lazily import whole store modules in
+    // beforeAll/test bodies (chatStore hydration, control bridge store
+    // reads) and that import cost lands INSIDE the timed region. The
+    // vitest defaults (test 5s / hook 10s) flaked as pure load timeouts
+    // there while passing standalone. Generous but bounded.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     // Pin the runner's timezone: wall-clock expectations (reminders'
     // dueLocal, nextOccurrence clock-time preservation, any future
     // local-date rendering) must not depend on the machine running the

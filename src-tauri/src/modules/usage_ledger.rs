@@ -620,7 +620,7 @@ mod tests {
         for stamp in stamps.iter().skip(4) {
             let live = format!("{name}.bak-{stamp}");
             assert!(
-                remaining.iter().any(|n| *n == live),
+                remaining.contains(&live),
                 "newest stamps' live archives must survive: {live}"
             );
         }
