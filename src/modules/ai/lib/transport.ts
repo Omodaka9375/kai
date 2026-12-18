@@ -47,8 +47,10 @@ import {
 import { cleanOldCheckpoints, sweepLegacyCheckpoints } from "./checkpoints";
 import { getRelevantFiles, formatRelevantFiles } from "./relevance";
 import {
+  cliMessageStream,
   cliNoopStream,
   cliTurnInFlight,
+  CLI_UNTRUSTED_PROJECT_MESSAGE,
   runCliTurnStream,
 } from "./cliTurn";
 import { isCliProvider } from "../config/providers";
@@ -231,6 +233,17 @@ export function createContextAwareTransport(deps: Deps) {
     }
     const modelEntry = getModel(modelId as ModelId);
     if (modelEntry && isCliProvider(modelEntry.provider)) {
+      // UNTRUSTED-PROJECT GATE (v1 limit #3, risk 6 in section 8.7): a CLI
+      // process loads the project's OWN hooks/config before any approval card
+      // can fire (Claude: .mcp.json + hooks via non-bare mode; Codex:
+      // app-server can persist project trust on thread/start). An untrusted
+      // repository must never be handed to a CLI - refuse with an explicit
+      // message instead of spawning. API models keep their sandbox/Ask gate.
+      const cliTrustProject =
+        sessionId !== "unknown" ? projectIdForSession(sessionId) : activeProjectId();
+      if (!isWorkspaceTrusted(cliTrustProject)) {
+        return cliMessageStream(CLI_UNTRUSTED_PROJECT_MESSAGE);
+      }
       const live = deps.getLive();
       const cliStream = await runCliTurnStream(modelId, modelEntry.provider, options.messages, {
         sessionId: sessionId === "unknown" ? `cli-anon-${Date.now().toString(36)}` : sessionId,

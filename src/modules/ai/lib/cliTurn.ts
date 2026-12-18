@@ -7,6 +7,17 @@ import {
   type CliSessionDriverOptions,
 } from "./cli/cliSessionDriver";
 import { newCliApprovalId, registerCliApproval } from "./cli/cliApprovals";
+import {
+  cliImageFromPart,
+  type CliImageInput,
+  type CliMessagePartLike,
+} from "./cli/cliInput";
+import {
+  clearCliConversationIds,
+  getCliConversationIds,
+  hydrateCliSessionStore,
+  rememberCliConversationId,
+} from "./cli/cliSessionStore";
 
 /**
  * CLI turn stream (Phase A5, docs/subscription-oauth.md section 8.5).
@@ -53,16 +64,23 @@ export function isCliProviderTurn(provider: ProviderId): boolean {
   return isCliProvider(provider);
 }
 
-/** Extract the newest user text from the UI messages (what we forward). */
-function newestUserText(messages: UIMessage[]): string | null {
+/** Extract the newest user turn from the UI messages: prose + image
+ *  attachments (v1 limit #2: images ride as CLI-native blocks). A message
+ *  with only images (no text) still counts as a turn. */
+export function newestUserTurn(messages: UIMessage[]): { text: string; images: CliImageInput[] } | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role !== "user") continue;
     let text = "";
+    const images: CliImageInput[] = [];
     for (const p of m.parts ?? []) {
       if (p.type === "text" && typeof p.text === "string") text += p.text;
+      else {
+        const img = cliImageFromPart(p as CliMessagePartLike);
+        if (img) images.push(img);
+      }
     }
-    if (text.trim()) return text;
+    if (text.trim() || images.length > 0) return { text, images };
   }
   return null;
 }
@@ -92,6 +110,36 @@ export function cliNoopStream(): ReadableStream<CliChunk> {
   });
 }
 
+/** A plain assistant-text stream used when a CLI turn is blocked before any
+ *  process spawns (e.g. untrusted project, v1 limit #3). Same shape as the
+ *  noop stream + one text block so the user sees WHY nothing ran. */
+export function cliMessageStream(message: string): ReadableStream<CliChunk> {
+  const id = `cli-msg-${Date.now().toString(36)}`;
+  const chunks: CliChunk[] = [
+    { type: "start", messageId: id },
+    { type: "start-step" },
+    { type: "text-start", id },
+    { type: "text-delta", id, delta: message },
+    { type: "text-end", id },
+    { type: "finish-step" },
+    { type: "finish", finishReason: "stop" },
+  ];
+  let i = 0;
+  return new ReadableStream<CliChunk>({
+    pull(controller) {
+      if (i < chunks.length) controller.enqueue(chunks[i++]);
+      else controller.close();
+    },
+  });
+}
+
+/** User-facing refusal text for an untrusted project (v1 limit #3). */
+export const CLI_UNTRUSTED_PROJECT_MESSAGE =
+  "Subscription CLI turns need a trusted project: the Claude/Codex CLI loads the " +
+  "project's own hooks and config (`.mcp.json`, `.codex/`) even before any approval " +
+  "card can fire, so an untrusted repository must not be handed to it. " +
+  "Trust this project first (Trust button on the banner), or use an API model for this chat.";
+
 export interface CliTurnDeps {
   sessionId: string;
   cwd: string;
@@ -115,8 +163,8 @@ export async function runCliTurnStream(
   deps: CliTurnDeps,
 ): Promise<ReadableStream<CliChunk> | null> {
   const alias = cliModelAlias(modelId);
-  const prompt = newestUserText(messages);
-  if (!alias || !prompt) return null;
+  const turn = newestUserTurn(messages);
+  if (!alias || !turn) return null;
 
   // Per-turn queue for chunks emitted outside the text flow (approval cards).
   const pending: CliChunk[] = [];
@@ -148,10 +196,14 @@ export async function runCliTurnStream(
           );
         }
       };
+      // Assigned right before the abort listener is attached (declared early
+      // so settle can detach it). See the STOP PATH block below.
+      let onAbort: (() => void) | null = null;
       const settle = (finishReason: "stop" | "error") => {
         if (finished) return;
         finished = true;
         flush = null;
+        if (onAbort) deps.abortSignal?.removeEventListener("abort", onAbort);
         if (textStarted) pending.push({ type: "text-end", id: textId } as CliChunk);
         pending.push({ type: "finish-step" } as CliChunk);
         pending.push({ type: "finish", finishReason } as CliChunk);
@@ -160,16 +212,27 @@ export async function runCliTurnStream(
         controller.close();
       };
 
-      // Find or create the session's driver; bind this turn's sinks.
+      // Find or create the session's driver; bind this turn's sinks. A driver
+      // whose process exited/stopped must NOT be reused: its send() would
+      // throw, and the resume ids will rebuild the CLI thread on a fresh one.
       let driver = cliDrivers.get(deps.sessionId) ?? null;
+      if (driver && !driver.isAlive) {
+        cliDrivers.delete(deps.sessionId);
+        driver = null;
+      }
       const providerKind: CliProviderKind =
         provider === "claude-cli" ? "claude-cli" : "codex-cli";
+      // Resume-after-restart: hydrate the persisted conversation ids before
+      // the first spawn so a respawned process continues the CLI-side thread.
+      if (!driver) await hydrateCliSessionStore();
       const driverOpts: CliSessionDriverOptions = {
         sessionId: deps.sessionId,
         provider: providerKind,
         cwd: deps.cwd,
         model: alias,
         sandbox: deps.sandbox,
+        resume: driver ? undefined : getCliConversationIds(deps.sessionId),
+        onConversationId: (patch) => rememberCliConversationId(deps.sessionId, patch),
         shouldAutoApprove: deps.shouldAutoApprove,
         handleText: (delta) => {
           if (finished) return;
@@ -238,17 +301,33 @@ export async function runCliTurnStream(
         driver.bindApprovalEmitter(driverOpts.emitApproval);
       }
 
-      deps.abortSignal?.addEventListener(
-        "abort",
-        () => {
-          void driver?.stop().finally(() => settle("stop"));
-        },
-        { once: true },
-      );
+      // STOP PATH (v1 limit #5): the run's abort signal fires on the Stop
+      // button AND when the NEXT run's registerRunController aborts this
+      // one - so this handler MUST be detached at settle, or a later turn
+      // would kill the shared driver it no longer owns. stopCliTurn (not
+      // driver.stop) evicts the driver from the map so the next turn
+      // respawns it (resuming the persisted conversation id).
+      onAbort = (): void => {
+        void stopCliTurn(deps.sessionId).finally(() => settle("stop"));
+      };
+      deps.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+      // Stop pressed while spawn/send was in flight: the abort event already
+      // fired, so the listener above will never run - check the state.
+      if (deps.abortSignal?.aborted) {
+        void stopCliTurn(deps.sessionId).finally(() => settle("stop"));
+        return;
+      }
 
       try {
-        await driver.send(prompt);
+        await driver.send(turn.text, turn.images);
       } catch (err) {
+        // A dead driver at send time is the signature of a bad persisted
+        // resume id (claude rejects an unknown --resume session id and exits
+        // immediately; codex fails thread/resume). Drop the stored id so the
+        // NEXT turn starts a fresh CLI conversation instead of looping on the
+        // same broken resume forever.
+        if (driver && !driver.isAlive) clearCliConversationIds(deps.sessionId);
         ensureTextStart();
         emit({
           type: "text-delta",

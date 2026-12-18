@@ -12,6 +12,8 @@ import {
   cancelPendingCliApprovals,
   registerCliApproval,
 } from "./cliApprovals";
+import type { CliImageInput } from "./cliInput";
+import type { CliConversationIds } from "./cliSessionStore";
 
 /**
  * Per-KAI-session driver for a subscription CLI run (Phase A4,
@@ -42,6 +44,14 @@ export interface CliSessionDriverOptions {
   model?: string;
   /** Codex sandbox mapping; ignored for Claude (cards cover it). */
   sandbox?: "readOnly" | "workspaceWrite";
+  /** Persisted CLI conversation ids (resume after restart, v1 limit #4):
+   *  claude `--resume <session_id>` / codex `thread/resume` so a respawned
+   *  process continues the existing conversation instead of a fresh one. */
+  resume?: CliConversationIds;
+  /** Reported when the CLI assigns/announces its conversation id (claude
+   *  init/result session_id, codex thread/started thread id) so the caller
+   *  can persist it for a later resume. */
+  onConversationId?: (patch: CliConversationIds) => void;
   /** Allow mode: auto-accept CLI permission requests. Ask = always card. */
   shouldAutoApprove: () => boolean;
   /** Agent prose sink (appends into the live assistant message). */
@@ -136,6 +146,9 @@ export class CliSessionDriver {
               respond(approved, note),
             ),
           onResult: (result) => driver.finishClaude(result),
+          onInit: (init) => {
+            if (init.session_id) opts.onConversationId?.({ claudeSessionId: init.session_id });
+          },
           onStderr: () => undefined,
           onExit: (code) => {
             if (driver.running) {
@@ -146,6 +159,7 @@ export class CliSessionDriver {
           },
         },
         opts.model,
+        opts.resume?.claudeSessionId,
       );
     } else {
       driver.codex = await CodexCliSession.start(
@@ -164,7 +178,8 @@ export class CliSessionDriver {
             }),
           onTurnFailed: (message) => driver.sinks.handleError(message ?? "codex turn failed"),
           onApprovalResolved: () => undefined, // card flips handled by the UI path
-          onThreadStarted: () => undefined,
+          onThreadStarted: (threadId) =>
+            opts.onConversationId?.({ codexThreadId: threadId }),
           onStderr: () => undefined,
           onExit: (code) => {
             if (driver.running) {
@@ -175,16 +190,27 @@ export class CliSessionDriver {
           },
         },
         opts.model,
+        opts.resume?.codexThreadId,
       );
     }
     return driver;
   }
 
-  /** Send the next user turn (the CLI keeps its own history). */
-  async send(text: string): Promise<void> {
-    this.running = true;
-    if (this.claude) await this.claude.send(text);
-    else if (this.codex) await this.codex.send(text);
+  /** Send the next user turn (the CLI keeps its own history). Throws when
+   *  the driver has no live process - a silent no-op would hang the UI as
+   *  a busy turn that never produces output. */
+  async send(text: string, images: CliImageInput[] = []): Promise<void> {
+    if (this.claude?.isAlive) {
+      this.running = true;
+      await this.claude.send(text, images);
+      return;
+    }
+    if (this.codex?.isAlive) {
+      this.running = true;
+      await this.codex.send(text, images);
+      return;
+    }
+    throw new Error("CLI driver has no live process (stopped or exited)");
   }
 
   /** Stop: interrupt the turn and deny any pending cards for this session. */
@@ -206,6 +232,12 @@ export class CliSessionDriver {
 
   get isRunning(): boolean {
     return this.running;
+  }
+
+  /** True while the underlying CLI process is alive (a driver whose process
+   *  exited/stopped stays in the pool only until the next turn reaps it). */
+  get isAlive(): boolean {
+    return (this.claude?.isAlive ?? false) || (this.codex?.isAlive ?? false);
   }
 
   /**
@@ -290,6 +322,9 @@ export class CliSessionDriver {
 
   private finishClaude(result: ClaudeResult): void {
     this.running = false;
+    if (result.session_id) {
+      this.opts.onConversationId?.({ claudeSessionId: result.session_id });
+    }
     this.sinks.handleTurnEnd({
       usage: {
         inputTokens: result.usage?.input_tokens,

@@ -124,7 +124,11 @@ describe("codex app-server codec", () => {
     expect(a.jsonrpc).toBe("2.0");
     expect(a.id).toBe(1);
     expect(a.method).toBe("initialize");
-    expect(a.params.clientCapabilities.experimentalApi).toBe(true);
+    // Documented handshake shape: clientInfo + capabilities (NOT the old
+    // clientCapabilities key) - the server rejects later requests without it.
+    expect(a.params.capabilities.experimentalApi).toBe(true);
+    expect(a.params.clientInfo.name).toBe("kai");
+    expect(a.params.clientCapabilities).toBeUndefined();
   });
 
   it("starts a thread that routes every risky action back to KAI", () => {

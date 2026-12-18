@@ -4,6 +4,7 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState } fr
 import { getLaunchDir } from "@/lib/launchDir";
 import { cn } from "@/lib/utils";
 import { hydrateSessionPreferences } from "@/modules/ai/store/sessionPreferences";
+import { hydrateCliSessionStore } from "@/modules/ai/lib/cli/cliSessionStore";
 import { hydrateWorkspaceTrust } from "@/modules/workspace/workspaceTrust";
 import {
   getProjectAgentStatus,
@@ -126,6 +127,9 @@ export default function App() {
   const gridOpen = useProjectChatGridStore((s) => s.open);
   useEffect(() => subscribeProjectAgentStatus(() => setStatusVersion((v) => v + 1)), []);
   useEffect(() => { void hydrateSessionPreferences(); }, []);
+  // CLI conversation ids (claude session_id / codex thread id) warm-load at
+  // boot so a CLI turn after an app restart resumes instead of starting fresh.
+  useEffect(() => { void hydrateCliSessionStore(); }, []);
   useEffect(() => { void hydrateGroups(); }, []);
 
   useEffect(() => {

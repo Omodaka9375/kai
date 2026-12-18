@@ -13,6 +13,10 @@ All notable changes to the KAI terminal emulator project are documented in this 
 - Six registry models (claude-opus/sonnet/haiku-cli, codex-cli-astra/sol/luna); `buildLanguageModel` throws for CLI ids (same contract as assemblyai/brave); SDK continuation after a card response is a no-op while the CLI turn runs.
 - Settings: "Subscription CLIs" block with per-provider status cards probing `<program> --version` (Installed / Not found), sign-in hints, download links.
 - Cost tracker: CLI turns append ledger rows (tokens counted as real plan usage) but never touch spentUsd - per-model rows show "plan" instead of a dollar amount.
+- CLI turns carry image attachments natively (Claude base64 image blocks, Codex app-server `image` data URLs); provider-safe media types only, exotic/stripped payloads dropped.
+- Untrusted-project gate: a subscription-CLI turn in an untrusted project is refused with an explicit message instead of spawning (the CLI loads repo hooks/config before any KAI card can fire).
+- Resume after restart: the CLI conversation id is persisted per KAI session - Claude `--resume`, Codex `thread/resume` - so a respawned process continues the thread.
+- Stop path fixes: the abort listener is detached at settle (a later run no longer kills a shared driver), already-aborted signals honoured, dead drivers reaped before reuse; Codex `thread/started` reads the documented `params.thread.id` shape.
 
 ## [4.1.0]
 

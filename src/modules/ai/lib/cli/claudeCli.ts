@@ -1,5 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
 import { native, type CliAgentEvent } from "@/modules/ai/lib/native";
+import type { CliImageInput } from "./cliInput";
 
 /**
  * Claude Code protocol adapter (Phase A2 of the subscription-CLI plan,
@@ -30,8 +31,11 @@ import { native, type CliAgentEvent } from "@/modules/ai/lib/native";
 /** Provider id understood by the Rust bridge (`program_for`). */
 export const CLAUDE_CLI_PROVIDER = "claude-cli";
 
-/** CLI args for a KAI-driven session. Long-lived process, one per KAI session. */
-export function buildClaudeArgs(model?: string): string[] {
+/** CLI args for a KAI-driven session. Long-lived process, one per KAI session.
+ *  `resumeSessionId` (a claude session_id from an earlier run of this KAI
+ *  session - resume after restart) makes the CLI continue that conversation
+ *  instead of starting a fresh one. */
+export function buildClaudeArgs(model?: string, resumeSessionId?: string): string[] {
   const args = [
     "--output-format",
     "stream-json",
@@ -42,6 +46,7 @@ export function buildClaudeArgs(model?: string): string[] {
     "stdio",
   ];
   if (model) args.push("--model", model);
+  if (resumeSessionId) args.push("--resume", resumeSessionId);
   return args;
 }
 
@@ -129,13 +134,23 @@ export function parseClaudeLine(line: string): ClaudeCliLine | null {
   }
 }
 
-/** One user turn on stdin: `{"type":"user","message":{...content blocks}}`. */
-export function buildUserMessage(text: string): string {
+/** One user turn on stdin: `{"type":"user","message":{...content blocks}}`.
+ *  Images ride as base64 image blocks (raw base64, no data: prefix). */
+export function buildUserMessage(text: string, images: CliImageInput[] = []): string {
+  const content: ClaudeContentBlock[] = [];
+  if (text.trim()) content.push({ type: "text", text });
+  for (const img of images) {
+    content.push({
+      type: "image",
+      source: { type: "base64", media_type: img.mediaType, data: img.data },
+    });
+  }
+  if (content.length === 0) content.push({ type: "text", text });
   return JSON.stringify({
     type: "user",
     message: {
       role: "user",
-      content: [{ type: "text", text }],
+      content,
     },
   });
 }
@@ -212,11 +227,13 @@ export class ClaudeCliSession {
     private readonly channel: Channel<CliAgentEvent>,
   ) {}
 
-  /** Spawn the CLI (cwd = project root). Rejects when claude is missing. */
+  /** Spawn the CLI (cwd = project root). Rejects when claude is missing.
+   *  `resumeSessionId` continues an existing claude conversation. */
   static async start(
     cwd: string,
     handlers: ClaudeCliHandlers,
     model?: string,
+    resumeSessionId?: string,
   ): Promise<ClaudeCliSession> {
     const session = new ClaudeCliSession(
       handlers,
@@ -226,15 +243,21 @@ export class ClaudeCliSession {
     session.handle = await native.cliAgentSpawn(
       CLAUDE_CLI_PROVIDER,
       cwd,
-      buildClaudeArgs(model),
+      buildClaudeArgs(model, resumeSessionId),
       session.channel,
     );
     return session;
   }
 
+  /** True while the CLI process is alive. */
+  get isAlive(): boolean {
+    return this.handle != null;
+  }
+
+
   /** Send the next user turn (the CLI keeps its own history). */
-  async send(text: string): Promise<void> {
-    await this.writeLine(buildUserMessage(text));
+  async send(text: string, images: CliImageInput[] = []): Promise<void> {
+    await this.writeLine(buildUserMessage(text, images));
   }
 
   /**

@@ -1,5 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
 import { native, type CliAgentEvent } from "@/modules/ai/lib/native";
+import type { CliImageInput } from "./cliInput";
 
 /**
  * Codex app-server protocol adapter (Phase A3 of the subscription-CLI plan,
@@ -118,8 +119,13 @@ export function buildApprovalResponse(id: number | string, decision: CodexDecisi
   return rpcServerResponse(id, { decision });
 }
 
+/** Documented initialize params (app-server docs: `clientInfo` + `capabilities`;
+ *  the server rejects any request before the handshake with "Not initialized"). */
 export function buildInitializeParams(): Record<string, unknown> {
-  return { clientCapabilities: { experimentalApi: true } };
+  return {
+    clientInfo: { name: "kai", title: "KAI Terminal", version: "0.1.0" },
+    capabilities: { experimentalApi: true },
+  };
 }
 
 export function buildThreadStartParams(
@@ -140,11 +146,26 @@ export function buildThreadStartParams(
 export function buildTurnStartParams(
   threadId: string,
   text: string,
+  images: CliImageInput[] = [],
 ): Record<string, unknown> {
+  const input: Array<Record<string, unknown>> = [];
+  if (text.trim()) input.push({ type: "text", text });
+  for (const img of images) {
+    // app-server v2 UserInput `image` variant (data: URL). `localImage` takes
+    // a filesystem path; UI attachments are inline base64, so `image` is the
+    // shape that carries them.
+    input.push({ type: "image", url: img.dataUrl });
+  }
+  if (input.length === 0) input.push({ type: "text", text });
   return {
     threadId,
-    input: [{ type: "text", text }],
+    input,
   };
+}
+
+/** Resume a stored thread after a KAI restart (docs: thread/resume). */
+export function buildThreadResumeParams(threadId: string): Record<string, unknown> {
+  return { threadId };
 }
 
 export interface ParsedCodexLine {
@@ -264,16 +285,22 @@ let nextRpcId = 1;
 export class CodexCliSession {
   private handle: number | null = null;
   private threadId: string | null = null;
+  /** JSON-RPC id of the thread/start (or thread/resume) request whose
+   *  response carries `result.thread.id`. */
+  private threadRpcId: number | null = null;
   private readonly responded = new Set<string>();
 
   private constructor(private readonly handlers: CodexCliHandlers) {}
 
-  /** Spawn `codex app-server` and run the initialize handshake. */
+  /** Spawn `codex app-server` and run the initialize handshake.
+   *  `resumeThreadId` reopens an existing thread (resume after restart)
+   *  instead of starting a fresh one. */
   static async start(
     cwd: string,
     sandbox: CodexSandbox,
     handlers: CodexCliHandlers,
     model?: string,
+    resumeThreadId?: string,
   ): Promise<CodexCliSession> {
     const session = new CodexCliSession(handlers);
     const channel = new Channel<CliAgentEvent>();
@@ -285,18 +312,35 @@ export class CodexCliSession {
       channel,
     );
     // initialize handshake: experimental API is required for some approval fields.
+    // The `initialized` notification MUST follow the initialize request or
+    // every later request is rejected with "Not initialized".
     await session.sendRpc("initialize", buildInitializeParams());
+    await session.writeNotification("initialized");
+    if (resumeThreadId) {
+      session.threadId = resumeThreadId;
+      // sendRpc consumes nextRpcId synchronously - record it first so a fast
+      // response can never miss the match.
+      session.threadRpcId = nextRpcId;
+      await session.sendRpc("thread/resume", buildThreadResumeParams(resumeThreadId));
+      return session;
+    }
     // thread/start: every risky action must route back to us (approvalsReviewer
     // "user", approvalPolicy "untrusted").
+    session.threadRpcId = nextRpcId;
     await session.sendRpc("thread/start", buildThreadStartParams(cwd, sandbox, model));
     return session;
   }
 
   /** Send the next user turn on the started thread. */
-  async send(text: string): Promise<void> {
+  async send(text: string, images: CliImageInput[] = []): Promise<void> {
     const threadId = this.threadId;
     if (!threadId) throw new Error("codex thread not started yet");
-    await this.sendRpc("turn/start", buildTurnStartParams(threadId, text));
+    await this.sendRpc("turn/start", buildTurnStartParams(threadId, text, images));
+  }
+
+  /** True while the app-server process is alive. */
+  get isAlive(): boolean {
+    return this.handle != null;
   }
 
   /** Stop button: interrupt the running turn (pending cards resolve as declined). */
@@ -318,6 +362,10 @@ export class CodexCliSession {
     const id = nextRpcId++;
     await this.writeLine(rpcRequest(id, method, params));
     return id;
+  }
+
+  private async writeNotification(method: string, params?: unknown): Promise<void> {
+    await this.writeLine(rpcNotification(method, params ?? {}));
   }
 
   private async writeLine(line: string): Promise<void> {
@@ -376,11 +424,15 @@ export class CodexCliSession {
     if (parsed.kind === "notification") {
       switch (parsed.method) {
         case "thread/started": {
-          const id = (parsed.params as Record<string, unknown> | undefined)?.["threadId"];
-          if (typeof id === "string") {
-            this.threadId = id;
-            this.handlers.onThreadStarted?.(id);
-          }
+          // Shape per docs: params.thread.id (legacy flat params.threadId too).
+          const params = parsed.params as Record<string, unknown> | undefined;
+          const nested = params?.["thread"] as Record<string, unknown> | undefined;
+          const id = typeof nested?.["id"] === "string"
+            ? (nested["id"] as string)
+            : typeof params?.["threadId"] === "string"
+              ? (params["threadId"] as string)
+              : null;
+          if (id) this.setThreadId(id);
           break;
         }
         case "serverRequest/resolved":
@@ -408,7 +460,18 @@ export class CodexCliSession {
       }
       return;
     }
-    // Responses to our own requests: nothing surfaces today (initialize and
-    // thread/started data arrive as notifications too).
+    // Responses to our own requests: only the thread/start (resume) response
+    // matters - its result.thread.id is the thread to drive.
+    if (parsed.kind === "response" && parsed.id === this.threadRpcId) {
+      const result = parsed.result as Record<string, unknown> | undefined;
+      const thread = result?.["thread"] as Record<string, unknown> | undefined;
+      if (typeof thread?.["id"] === "string") this.setThreadId(thread["id"] as string);
+    }
+  }
+
+  private setThreadId(id: string): void {
+    if (this.threadId === id) return;
+    this.threadId = id;
+    this.handlers.onThreadStarted?.(id);
   }
 }

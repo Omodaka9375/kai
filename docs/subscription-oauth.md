@@ -640,11 +640,31 @@ Option A is BUILT through A6. Phases map to commits:
   card response is a no-op while the CLI turn runs; Settings "Subscription CLIs"
   status cards (probe `<program> --version`); `buildLanguageModel` throws for
   CLI ids.
-- **A6** (this change): CLI turns append ledger rows (tokens real, costUsd
+- **A6** (ecad5d7): CLI turns append ledger rows (tokens real, costUsd
   null); `isSubscriptionCliRow` keeps them out of spentUsd/unpriced counts;
   CostTracker per-model rows show `plan` instead of a dollar amount.
+- **v1 limits closed (2026-12-18)**: the four remaining 8.7 items are done -
+  - **#2 images**: `lib/cli/cliInput.ts` normalizes UI `file` parts (provider-
+    safe media types only, stripped stubs dropped) into a `CliImageInput`;
+    Claude sends base64 `image` blocks, Codex sends UserInput `image` data
+    URLs (`buildTurnStartParams` gained an `images` arg).
+  - **#3 untrusted projects**: `transport.ts` gates the CLI branch on
+    `isWorkspaceTrusted(projectId)` - an untrusted project gets a plain-text
+    refusal (`CLI_UNTRUSTED_PROJECT_MESSAGE`) instead of a spawn (the CLI
+    loads repo hooks/.mcp.json/.codex layers before any KAI card can fire).
+  - **#4 resume-after-restart**: `lib/cli/cliSessionStore.ts` persists the
+    CLI conversation id per KAI session (`kai-cli-sessions.json`); Claude
+    spawns with `--resume <session_id>` (from init/result), Codex calls
+    `thread/resume { threadId }` (from thread/start), a dead driver is reaped
+    and respawned with the stored id.
+  - **#5 Stop path**: the abort listener is detached at settle (a later run's
+    registerRunController abort no longer kills a driver it does not own),
+    abort goes through `stopCliTurn` (evicts the driver), already-aborted
+    signals are honoured, and a dead driver can never be reused as a silent
+    no-op send.
+  - `codexCli.ts` now reads the documented `thread/started` shape
+    (`params.thread.id`, falling back to the flat `params.threadId`).
 
-Remaining (8.7 items): live smoke test against real `claude`/`codex` logins
-(approval timeout behavior, permissions/requestApproval payloads, Windows shim
-resolution in the wild); attachments (text only in v1); untrusted-project
-hardening (risk 6); resume-after-restart (risk 7).
+Remaining: live smoke test against real `claude`/`codex` logins (approval
+timeout behavior, permissions/requestApproval payloads, Windows shim
+resolution in the wild).
