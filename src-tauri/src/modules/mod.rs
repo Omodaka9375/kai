@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod cli_agent;
 pub mod composer;
 pub mod control;
 pub mod diagnostics;

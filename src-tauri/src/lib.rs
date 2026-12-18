@@ -2,7 +2,7 @@ pub mod modules;
 
 use modules::lock::mutex_lock;
 use modules::{
-    diagnostics, fs, git, gpg, mcp, mcp_oauth, net, pty, screen, secrets, shell, vault, workspace,
+    cli_agent, diagnostics, fs, git, gpg, mcp, mcp_oauth, net, pty, screen, secrets, shell, vault, workspace,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -962,6 +962,7 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
         .manage(secrets::SecretsState::default())
         .manage(vault::VaultState::default())
         .manage(mcp_oauth::McpOAuthState::default())
+        .manage(cli_agent::CliAgentState::default())
         .manage({
             let registry = workspace::WorkspaceRegistry::default();
             workspace::bootstrap_registry(&registry);
@@ -1163,14 +1164,22 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
             modules::memochain::memochain_delete,
             modules::memochain::memochain_clear_all,
             screen::screen_list_monitors,            screen::screen_capture,
+            cli_agent::cli_agent_spawn,
+            cli_agent::cli_agent_write,
+            cli_agent::cli_agent_kill,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         // Reflex engine cleanup: kill the downloaded cactus serve child on
         // any app-exit path so it never outlives KAI.
-        .run(|_app, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 modules::reflex::reflex_shutdown();
+                // Kill every live CLI-agent child (claude-code / codex) so a
+                // closed KAI never orphans them.
+                if let Some(state) = app.try_state::<cli_agent::CliAgentState>() {
+                    cli_agent::kill_all(&state);
+                }
             }
         });
 }

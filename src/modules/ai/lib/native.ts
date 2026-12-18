@@ -324,6 +324,13 @@ export type SpreadsheetData = {
   sheets: SpreadsheetSheet[];
 };
 
+export type CliAgentEvent = {
+  kind: "stdout" | "stderr" | "exit";
+  line: string;
+  code: number | null;
+  truncated: boolean;
+};
+
 export type ScreenCapture = {
   /** Temp JPEG path (forward slashes). Reader must delete it after use. */
   path: string;
@@ -907,6 +914,25 @@ export function createNative(getEnv: () => WorkspaceEnv) {
   screenListMonitors: () => invoke<MonitorInfo[]>("screen_list_monitors"),
   screenCapture: (selector?: string | null) =>
     invoke<ScreenCapture>("screen_capture", { selector: selector ?? null }),
+  // ── CLI agent bridge (subscription-backed CLIs: claude-cli / codex-cli) ──
+  // Spawns a long-lived protocol child (no PTY); stdout/stderr lines arrive
+  // on the channel, writes go to its stdin. Provider API-key env vars are
+  // scrubbed in Rust so the CLI bills the user's subscription login.
+  cliAgentSpawn: (
+    provider: string,
+    cwd: string | null,
+    args: string[],
+    onEvent: Channel<CliAgentEvent>,
+  ) =>
+    invoke<number>("cli_agent_spawn", {
+      provider,
+      cwd: cwd ?? null,
+      args,
+      onEvent,
+    }),
+  cliAgentWrite: (id: number, line: string) =>
+    invoke<void>("cli_agent_write", { id, line }),
+  cliAgentKill: (id: number) => invoke<void>("cli_agent_kill", { id }),
   gitSwitchBranch: (repoRoot: string, name: string) =>
     invoke<void>("git_switch_branch", {
       repoRoot,
