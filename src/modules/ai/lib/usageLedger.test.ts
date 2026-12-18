@@ -5,6 +5,7 @@ import {
   buildUsageRow,
   formatUsd,
   isLocalEndpointRow,
+  isSubscriptionCliRow,
   type UsageLedgerRow,
 } from "./usageLedger";
 import { MODEL_PRICING, getModelPricing, registerDynamicPricing } from "../config";
@@ -87,6 +88,41 @@ describe("usage ledger row builder (oracle)", () => {
     expect(localRun).toBe(true);
     const pricedRun = getModelPricing(MODEL) !== null;
     expect(pricedRun).toBe(true);
+  });
+
+  it("subscription-CLI rows count tokens/requests but never dollars (plan-billed)", () => {
+    const row = buildUsageRow({
+      sessionId: "s-3",
+      modelId: "claude-sonnet-cli",
+      provider: "claude-cli",
+      usage: { inputTokens: 12_000, cachedInputTokens: 0, outputTokens: 4_500, reasoningTokens: 0 },
+      fold: null,
+    });
+    expect(isSubscriptionCliRow(row)).toBe(true);
+    expect(isLocalEndpointRow(row)).toBe(false);
+    // Unpriced model -> null cost snapshot (plan rows carry no price).
+    expect(row.costUsd).toBeNull();
+    expect(row.price).toBeNull();
+
+    const report = aggregateUsage([row]);
+    // Tokens and the request are real plan usage - they must show up.
+    expect(report.totals.requests).toBe(1);
+    expect(report.perModel[0]?.tokens.input).toBe(12_000);
+    expect(report.perModel[0]?.modelId).toBe("claude-sonnet-cli");
+    // ...but a plan turn never touches spentUsd or the unpriced count.
+    expect(report.totals.spentUsd).toBe(0);
+    expect(report.totals.unpricedRequests).toBe(0);
+
+    // Codex rows follow the same rule.
+    const codex = buildUsageRow({
+      sessionId: "s-4",
+      modelId: "codex-cli-sol",
+      provider: "codex-cli",
+      usage: { inputTokens: 500, cachedInputTokens: 0, outputTokens: 200, reasoningTokens: 0 },
+      fold: null,
+    });
+    expect(isSubscriptionCliRow(codex)).toBe(true);
+    expect(aggregateUsage([codex]).totals.spentUsd).toBe(0);
   });
 });
 

@@ -4,6 +4,16 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.2.0]
+
+- Subscription CLI providers (Option A, docs/subscription-oauth.md section 8): `claude-cli` (Claude Code) and `codex-cli` (Codex) as first-class keyless chat providers - the user's Claude Pro/Max or ChatGPT subscription backs the run through the official CLI, never an API key (Rust bridge scrubs provider API-key env vars so the subscription always bills).
+- Rust process bridge `cli_agent.rs`: long-lived CLI child over stdio with Tauri channel streaming, Windows cmd.exe shim handling + Job Object tree kill, 32 MB line cap.
+- Protocol adapters: Claude Code stream-json (`can_use_tool` -> KAI cards -> `control_response` with mandatory `updatedInput`/`message`) and Codex app-server JSON-RPC 2.0 (thread/start pins `approvalPolicy: "untrusted"` + `approvalsReviewer: "user"`; command/fileChange/permissions approvals -> decision).
+- Approvals ride KAI's NORMAL card flow: cards render through the SDK's own `tool-approval-request` machinery, clicks route through `respondToApproval` before any SDK responder, the monotonic deny latch applies, Stop/process-exit cancels pending cards for the session.
+- Six registry models (claude-opus/sonnet/haiku-cli, codex-cli-astra/sol/luna); `buildLanguageModel` throws for CLI ids (same contract as assemblyai/brave); SDK continuation after a card response is a no-op while the CLI turn runs.
+- Settings: "Subscription CLIs" block with per-provider status cards probing `<program> --version` (Installed / Not found), sign-in hints, download links.
+- Cost tracker: CLI turns append ledger rows (tokens counted as real plan usage) but never touch spentUsd - per-model rows show "plan" instead of a dollar amount.
+
 ## [4.1.0]
 
 - Control Plane (P0): app-wide observe envelope for the agent - `kai_control` observes every project, session, tab, setting, chat and group through one validated + audited + correlated request/response round-trip.

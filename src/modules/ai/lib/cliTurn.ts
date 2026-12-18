@@ -1,5 +1,6 @@
 import type { InferUIMessageChunk, UIMessage } from "ai";
 import { isCliProvider, type ProviderId } from "@/modules/ai/config/providers";
+import { appendUsageRows, buildUsageRow } from "./usageLedger";
 import {
   CliSessionDriver,
   type CliProviderKind,
@@ -175,7 +176,32 @@ export async function runCliTurnStream(
           ensureTextStart();
           emit({ type: "text-delta", id: textId, delta } as CliChunk);
         },
-        handleTurnEnd: () => settle("stop"),
+        handleTurnEnd: (info) => {
+          // A6: ledger row for the CLI turn. Tokens are real (the plan usage
+          // is what users want to see); costUsd lands null (unpriced model)
+          // and isSubscriptionCliRow keeps it out of spentUsd/unpriced counts
+          // — the CostTracker shows these rows as "included in plan".
+          try {
+            appendUsageRows([
+              buildUsageRow({
+                sessionId: deps.sessionId,
+                modelId,
+                provider,
+                usage: {
+                  inputTokens: info.usage?.inputTokens ?? 0,
+                  outputTokens: info.usage?.outputTokens ?? 0,
+                  cachedInputTokens: 0,
+                  reasoningTokens: 0,
+                },
+                fold: null,
+              }),
+            ]);
+          } catch {
+            // Ledger append is fire-and-forget by contract; never kill the
+            // turn over accounting.
+          }
+          settle("stop");
+        },
         handleError: (message) => {
           ensureTextStart();
           emit({ type: "text-delta", id: textId, delta: `\n\n${message}` } as CliChunk);

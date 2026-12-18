@@ -616,3 +616,35 @@ Total ~4-6 days for both CLIs with cards. Claude-only or Codex-only halves it.
    if we restart the process; a long-lived process per KAI session avoids resume complexity.
 8. **Attachments/images**: both accept images in the user content (`claude` content blocks,
    `codex turn/start.input`); v1 can pass text only.
+
+### 8.8 Implementation status (2026-12-18)
+
+Option A is BUILT through A6. Phases map to commits:
+
+- **A1** `src-tauri/src/modules/cli_agent.rs` (16da6e8): spawn/write/kill over the
+  Phase-A1 bridge; API-key env vars scrubbed so the subscription bills; Windows
+  cmd.exe shim + Job Object tree kill; 32 MB line cap.
+- **A2** `src/modules/ai/lib/cli/claudeCli.ts` (d9115eb): stream-json both ways +
+  `--permission-prompt-tool stdio` (no `--bare`); can_use_tool codec; allow
+  (mandatory `updatedInput`) / deny (mandatory `message`) responses.
+- **A3** `src/modules/ai/lib/cli/codexCli.ts` (d9115eb): JSON-RPC 2.0 codec;
+  initialize; thread/start pins `approvalPolicy: "untrusted"` +
+  `approvalsReviewer: "user"`; approval decisions; interrupt.
+- **A4** `lib/cli/cliApprovals.ts` + `cliSessionDriver.ts` (c98fadd): CLI
+  approvals ride the NORMAL card flow; `respondToApproval` routes them before
+  any SDK responder; monotonic deny latch applies; session cancel on Stop/exit.
+- **A5** (ebff023): providers `claude-cli`/`codex-cli` (keyless), six registry
+  models, `lib/cliTurn.ts` bridges the CLI protocol into UI chunks (approval
+  cards emitted as NATIVE `tool-input-available` + `tool-approval-request`
+  chunks so the SDK card machinery renders them); SDK continuation after a
+  card response is a no-op while the CLI turn runs; Settings "Subscription CLIs"
+  status cards (probe `<program> --version`); `buildLanguageModel` throws for
+  CLI ids.
+- **A6** (this change): CLI turns append ledger rows (tokens real, costUsd
+  null); `isSubscriptionCliRow` keeps them out of spentUsd/unpriced counts;
+  CostTracker per-model rows show `plan` instead of a dollar amount.
+
+Remaining (8.7 items): live smoke test against real `claude`/`codex` logins
+(approval timeout behavior, permissions/requestApproval payloads, Windows shim
+resolution in the wild); attachments (text only in v1); untrusted-project
+hardening (risk 6); resume-after-restart (risk 7).

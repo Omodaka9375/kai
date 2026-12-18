@@ -197,6 +197,17 @@ export function isLocalEndpointRow(
   return r.provider === "openai-compatible" && r.price === null;
 }
 
+/** True for subscription-CLI rows (claude-cli / codex-cli). These count in
+ *  the token/request totals — the plan usage is real and users want to see
+ *  how much of their subscription they exercised — but never in spentUsd:
+ *  a plan turn bills the subscription, not tokens. The CostTracker shows
+ *  "included in plan" instead of a dollar amount for these rows. */
+export function isSubscriptionCliRow(
+  r: Pick<UsageLedgerRow, "modelId" | "provider" | "price">,
+): boolean {
+  return r.provider === "claude-cli" || r.provider === "codex-cli";
+}
+
 export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
   const apiRows = rows.filter((r) => !isLocalEndpointRow(r));
   const totals: CostTotals = {
@@ -210,8 +221,10 @@ export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {
   const byModel = new Map<string, ModelBreakdown>();
   const byDay = new Map<string, DayBucket>();
   for (const r of apiRows) {
-    const cost = r.costUsd ?? 0;
-    if (r.costUsd === null) totals.unpricedRequests += 1;
+    // Subscription-CLI rows: tokens/requests count, dollars never (plan-billed).
+    const cliRow = isSubscriptionCliRow(r);
+    const cost = cliRow ? 0 : (r.costUsd ?? 0);
+    if (!cliRow && r.costUsd === null) totals.unpricedRequests += 1;
     totals.spentUsd += cost;
     totals.savedUsd += r.fold?.savedUsd ?? 0;
     const m =

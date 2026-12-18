@@ -86,4 +86,16 @@ describe("cli turn wiring pins", () => {
       "finish",
     ]);
   });
+
+  it("CLI turn end appends a plan ledger row (tokens counted, costUsd null)", () => {
+    const i = transportSource.indexOf("SUBSCRIPTION-CLI turn path");
+    const cliSource = readFileSync(new URL("./cliTurn.ts", here), "utf8");
+    expect(cliSource).toContain("appendUsageRows([");
+    expect(cliSource).toContain("buildUsageRow({");
+    // The row rides isSubscriptionCliRow's provider names, and a failed
+    // append must never kill the turn (fire-and-forget contract).
+    expect(cliSource).toContain("deps.sessionId,\n                modelId,");
+    expect(cliSource).toContain("// Ledger append is fire-and-forget");
+    void i;
+  });
 });
