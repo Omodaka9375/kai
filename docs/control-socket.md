@@ -10,8 +10,8 @@ commands on the same machine where KAI is running.
 KAI exposes a small TCP server on loopback only (127.0.0.1). One JSON
 line per request in, one JSON line out. Every KAI "action" the in-app
 agent tool `kai_control` can do is available to you here too - it is the
-same submission pipeline (the socket and the in-app tool funnel through
-one `submit_control` path in Rust).
+same submission pipeline (the socket and the in-app tool both funnel
+into `control_call_inner` in Rust).
 
 The socket starts with the app (no toggle). The auth token is created on
 first boot and REUSED across restarts (regenerated only if the file is
@@ -36,7 +36,9 @@ Support/app.kai.terminal`).
 Both files are small text files: the port number, then the token string.
 The token is 64 hex chars (32 random bytes) and persists across
 restarts. On Unix it is written with 0600 permissions (owner-only); on
-Windows it relies on the %LOCALAPPDATA% profile ACLs.
+Windows the token file gets a PROTECTED owner-only DACL (current user +
+SYSTEM), so no other local principal can read it. (A token file written
+before that hardening receives the DACL on the next read.)
 
 ## The wire protocol
 
@@ -58,8 +60,10 @@ the server disconnects a connection that exceeds it (long-lived
 connections that push many requests will hit this eventually). Idle
 connections are dropped after 30 seconds without input. Auth failures return
 `{"ok":false,"error":"unauthorized"}` and are audited (audit kind
-`control.external`). Requests are audited too: every socket call logs an
-audit entry (action + peer address) even on success.
+`control.external`; ONE entry per connection, not per refused line, so a
+refusal flood cannot rotate the audit trail). Requests are audited too:
+every socket call logs an audit entry (action + peer address) even on
+success.
 
 ## Connecting
 
@@ -127,8 +131,9 @@ If the target chat is busy, `chat.send` queues the message as a
 ```
 
 ### Approvals
-List pending cards then answer one. Card shape is SDK-style:
-`state: "approval-requested"` with `approval.id` (NOT toolCallId):
+List pending cards then answer one. `approval.list` returns
+`{ pending: [{ sessionId, approvalId, toolName, summary }] }` (optionally
+filtered by `sessionId`); pass `approvalId` back to respond:
 
 ```json
 {"action": "approval.list", "args": {}, "token": "..."}
@@ -136,7 +141,8 @@ List pending cards then answer one. Card shape is SDK-style:
 ```
 
 `approved: false` denies. Denials are monotonic: a once-denied approval
-can never be re-approved.
+can never be re-approved. `approvalId` is the card's `approval.id`
+(NOT the toolCallId); CLI-turn cards use ids like `cli-appr-...`.
 
 ### Groups
 ```json
@@ -149,8 +155,9 @@ can never be re-approved.
 
 1. The token is the ONLY auth. Never log it, echo it, or paste it into
    prompts, files, or code committed to a repo. The token persists
-   across KAI restarts; re-read it after a KAI REINSTALL (new install =
-   new token).
+   across KAI restarts and reinstalls (it lives in app-local-data);
+   re-read it after the data dir was cleared or a different OS user
+   account is in use.
 2. Never expose the socket beyond loopback. Do not port-forward it, do
    not run a proxy on it. It binds 127.0.0.1 by design; keep it that way.
 3. `approval.respond` and `chat.send` are "agent power" actions: you can
@@ -179,13 +186,19 @@ can never be re-approved.
 
 - If `kai-control-port` / `kai-control-token` are missing from the data
   dir, your installed KAI build predates the control socket - rebuild
-  from source. The socket also refuses to start with a malformed token.
+  from source. A token file shorter than 32 chars is NOT refused - it is
+  replaced with a fresh token on the next start (same as a missing file).
+  The socket is disabled only when the token cannot be created/written.
 - The reference client `docs/control-client.py` fails with a clear
   message in exactly that case.
 - If the connection is refused: KAI is not running, or the port file
   points at a stale port from a crashed run. Start KAI, check the port
   file, try again.
-- `group.send` caps the message at 200 KB.
+- `group.send` caps the message at 200,000 characters (same cap as `chat.send`).
+- The socket is request/response only: event subscriptions (`control_subscribe` /
+  `control_emit_event`) are a Tauri Channel surface that only the in-app webview
+  can use (and nothing subscribes in the current build) - poll `chat.status` /
+  `approval.list` instead of waiting for events.
 - One request per line; keep the connection alive, don't half-open a
   second one for every call unless your client needs to.
 - Unknown action names return an error; use `catalog` for the live list.

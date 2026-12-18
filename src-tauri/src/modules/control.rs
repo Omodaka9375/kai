@@ -12,9 +12,13 @@
 //!   <- control_call returns the result
 //!
 //! SECURITY MODEL:
-//!  - The transport is authenticated by construction: only this app's
-//!    webview can receive the request event and answer it. No socket, no
-//!    CLI, no file handoff - an external process has no path here.
+//!  - The AGENT TOOL transport is authenticated by construction: only this
+//!    app's webview can receive the request event and answer it. The P3b
+//!    external socket is a SEPARATE transport - loopback-only TCP, one JSON
+//!    line per request, token-authed via app-data `kai-control-token` (no
+//!    socket without a token; fail closed when it cannot be written), and
+//!    every external call audited under kind "control.external" and
+//!    throttled to one refusal-audit per connection.
 //!  - Every call is AUDITED (kind "control.exec", scrubbed) - what the
 //!    agent drove is answerable after the fact from ~/.kai/audit/audit.jsonl.
 //!  - A pending call that the webview never answers times out (30s) and
