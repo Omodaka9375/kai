@@ -527,7 +527,13 @@ export function AiChatView({
     if (messages.length > prevMsgCount.current) {
       const newest = messages[messages.length - 1];
       if (newest?.role === "user") {
-        scrollCtx.current?.scrollToBottom();
+        // INSTANT (2026-12-18 "text moves and jumps" report): a bare
+        // scrollToBottom() uses the library's SPRING animation. Called
+        // repeatedly (send + every streamed update below), each call
+        // restarts the spring from the current position, so the transcript
+        // visibly chases/wobbles the bottom for the whole reply. Jump
+        // directly - the catch-up arrow stays the only animated scroll.
+        scrollCtx.current?.scrollToBottom({ animation: "instant" });
       }
     }
     prevMsgCount.current = messages.length;
@@ -544,11 +550,13 @@ export function AiChatView({
   // resizes: if the view is NEAR the bottom (within its own 70px threshold),
   // re-assert the lock on every streamed message update; a user who
   // genuinely scrolled up to read stays far from the bottom and is left
-  // alone.
+  // alone. INSTANT: the re-assert runs on every throttled message update
+  // (50ms) - the spring default would restart mid-flight each time and the
+  // text would slide/jump while the model writes.
   useEffect(() => {
     if (status !== "streaming" && status !== "submitted") return;
     if (scrollCtx.current?.state.isNearBottom) {
-      scrollCtx.current?.scrollToBottom();
+      scrollCtx.current?.scrollToBottom({ animation: "instant" });
     }
   }, [messages, status]);
 

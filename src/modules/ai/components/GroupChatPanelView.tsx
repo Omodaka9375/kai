@@ -813,7 +813,8 @@ function Transcript({ group }: { group: GroupChat }) {
     if (live.messages.length > prevCountRef.current) {
       const newest = live.messages[live.messages.length - 1];
       if (newest && newest.from === "user") {
-        scrollCtx.current?.scrollToBottom();
+        // instant - spring re-triggered by streamed updates visibly slides
+        scrollCtx.current?.scrollToBottom({ animation: "instant" });
       }
     }
     prevCountRef.current = live.messages.length;

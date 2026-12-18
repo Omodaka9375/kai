@@ -114,7 +114,13 @@ export function AiInputBar() {
     return () => window.clearTimeout(t);
   }, [fileTrigger]);
 
-  useEffect(() => {
+  // LAYOUT effect (2026-12-18 "text moves and jumps" report): the textarea
+  // height must settle BEFORE the browser paints the new line. As a passive
+  // effect it ran one frame late: the wrapped line painted at the old
+  // height, then the box grew and everything below (transcript, window)
+  // shifted - a visible jump on every wrap. useLayoutEffect matches the
+  // Workspaces card input (ProjectChatGrid resizeCardTextarea).
+  useLayoutEffect(() => {
     autoresize(c.textareaRef.current);
   }, [c.value, c.textareaRef]);
 

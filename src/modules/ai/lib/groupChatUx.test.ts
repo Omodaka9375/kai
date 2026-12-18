@@ -274,7 +274,12 @@ describe("group transcript auto-scrolls like the main AI chat (2026-11-01)", () 
     expect(panel).toMatch(
       /newest && newest\.from === "user"/,
     );
-    expect(panel).toMatch(/scrollCtx\.current\?\.scrollToBottom\(\)/);
+    // INSTANT scroll (2026-12-18): the bare call used the library's spring
+    // animation, which visibly slid/jumped the transcript when re-triggered.
+    expect(panel).toMatch(
+      /scrollCtx\.current\?\.scrollToBottom\(\{ animation: "instant" \}\)/,
+    );
+    expect(panel).not.toMatch(/scrollToBottom\(\)/);
   });
 });
 

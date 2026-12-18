@@ -200,6 +200,24 @@ export function AiMiniWindow() {
   }, [setMiniExpanded, closeMini]);
   const c = useComposer();
 
+  // GEOMETRY TRANSITION GATE (2026-12-18 "text moves and jumps" report):
+  // the 300ms CSS transition on bottom/height/top/left is there for the
+  // expand/collapse toggle. Applied unconditionally it ALSO fired every time
+  // --kai-input-bar-h changed (typing a line that wraps, a quote/attachment
+  // chip appearing): the whole window slid and resized over 300ms while the
+  // user typed, and the transcript inside reflowed on every animation frame.
+  // Arm the transition only for the toggle window, then disarm so geometry
+  // changes (input-bar height) land instantly.
+  const [geomAnim, setGeomAnim] = useState(false);
+  const prevExpandedRef = useRef(expanded);
+  useEffect(() => {
+    if (prevExpandedRef.current === expanded) return;
+    prevExpandedRef.current = expanded;
+    setGeomAnim(true);
+    const t = setTimeout(() => setGeomAnim(false), 340);
+    return () => clearTimeout(t);
+  }, [expanded]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -250,7 +268,11 @@ export function AiMiniWindow() {
         "rounded-2xl border border-border/60 bg-card text-[12px]",
         "shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset,0_24px_48px_-12px_rgba(0,0,0,0.45),0_8px_16px_-8px_rgba(0,0,0,0.3)]",
         "ring-1 ring-black/5 dark:ring-white/5",
-        "transition-[bottom,height,width,right,top,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
+        // Transition armed only during the expand/collapse toggle (see
+        // GEOMETRY TRANSITION GATE above) - an always-on transition animated
+        // the window on every composer height change while typing.
+        geomAnim &&
+          "transition-[bottom,height,width,right,top,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
         // EXPANDED CONSISTENCY (2026-11-14): a live group pill below lifts
         // the EXPANDED window too, not just the docked one. The pill band
         // is 42..74px above the input bar; the plain expanded bottom edge
