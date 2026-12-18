@@ -664,6 +664,15 @@ Option A is BUILT through A6. Phases map to commits:
     no-op send.
   - `codexCli.ts` now reads the documented `thread/started` shape
     (`params.thread.id`, falling back to the flat `params.threadId`).
+- **UI polish (2026-12-18)**: CLI approval cards are human - the CLI tool
+  names (`Bash`, `Edit`, `Write`, `WebFetch`, `commandExecution`, `fileChange`,
+  `permissions`, ...) carry registry rows in `toolPresentations.ts` (friendly
+  titles like `Run command (CLI)`, detail summary) + policy rows, and
+  `AiToolApproval` renders the `{ label, detail }` input as a code block (not a
+  JSON dump) with the shell analyzer run on CLI commands
+  (`cli/cliToolNames.ts` enumerates the names). Settings hides "Test model"
+  for CLI models (no LanguageModel to fit-check), and the picker chips read
+  `Claude CLI` / `Codex CLI`.
 
 Remaining: live smoke test against real `claude`/`codex` logins (approval
 timeout behavior, permissions/requestApproval payloads, Windows shim

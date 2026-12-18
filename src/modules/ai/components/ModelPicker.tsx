@@ -86,6 +86,10 @@ const NON_CHAT_PROVIDERS: ReadonlySet<ProviderId> = new Set([
 const PROVIDER_SHORT_LABEL: Partial<Record<ProviderId, string>> = {
   "openai-compatible": "Local",
   zai: "Z.ai",
+  // Subscription-CLI providers (2026-12-18): the full labels ("Claude Code
+  // (subscription)" / "Codex (ChatGPT subscription)") overflow a chip.
+  "claude-cli": "Claude CLI",
+  "codex-cli": "Codex CLI",
 };
 
 type Tab = "all" | "favorites" | "recent";

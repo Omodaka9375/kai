@@ -184,6 +184,11 @@ function DefaultModelBlock({
 }) {
   const m = getModel(defaultModel);
   const [open, setOpen] = useState(false);
+  // Fit check builds a LanguageModel and runs KAI tool missions - CLI models
+  // have no LanguageModel (the CLI runs its own tool loop), so the test does
+  // not apply. Hide the button instead of letting it throw the "runs through
+  // its CLI" refusal.
+  const cliModel = isCliProvider(m.provider);
 
   const isAvailable = (modelId: string, providerId: ProviderId): boolean => {
     if (modelId === "openai-compatible-custom")
@@ -195,16 +200,25 @@ function DefaultModelBlock({
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <Label>Default model</Label>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1.5 px-2 text-[11px]"
-          onClick={onTest}
-        >
-          <HugeiconsIcon icon={TestTubeIcon} size={13} strokeWidth={1.75} />
-          Test model
-        </Button>
+        {cliModel ? (
+          <span
+            className="text-[10.5px] text-muted-foreground"
+            title="Subscription-CLI models run the CLI's own tools and loop - there is no KAI fit check for them."
+          >
+            runs via the CLI
+          </span>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 px-2 text-[11px]"
+            onClick={onTest}
+          >
+            <HugeiconsIcon icon={TestTubeIcon} size={13} strokeWidth={1.75} />
+            Test model
+          </Button>
+        )}
       </div>
       {/* SEARCHABLE (2026-11-16 report): this was the one model picker with
           NO search — a plain grouped dropdown where the OpenAI Compatible

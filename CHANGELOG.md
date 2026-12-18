@@ -17,6 +17,7 @@ All notable changes to the KAI terminal emulator project are documented in this 
 - Untrusted-project gate: a subscription-CLI turn in an untrusted project is refused with an explicit message instead of spawning (the CLI loads repo hooks/config before any KAI card can fire).
 - Resume after restart: the CLI conversation id is persisted per KAI session - Claude `--resume`, Codex `thread/resume` - so a respawned process continues the thread.
 - Stop path fixes: the abort listener is detached at settle (a later run no longer kills a shared driver), already-aborted signals honoured, dead drivers reaped before reuse; Codex `thread/started` reads the documented `params.thread.id` shape.
+- CLI approval cards are human: CLI tool names (`Bash`, `Edit`, `Write`, `commandExecution`, `fileChange`, `permissions`) get friendly card titles (`Run command (CLI)`, `Edit file (CLI)`) and the command/path detail renders as a code block instead of a JSON dump; CLI commands get the same shell-analyzer warnings. Settings hides "Test model" for CLI providers, and the model picker chips read `Claude CLI` / `Codex CLI`.
 
 ## [4.1.0]
 

@@ -154,6 +154,28 @@ export const TOOL_ACTION_CLASSIFIER: Record<string, ToolActionInfo> = {
     requiresApproval: true,
     description: "Run persistent shell session",
   },
+
+  // Subscription-CLI approval cards (docs/subscription-oauth.md section 8.3,
+  // 2026-12-18). The CLI emits its OWN tool name on the card; these rows give
+  // the policy badge a real description instead of the unknown-tool default.
+  Bash: { category: "execute", riskLevel: "high", requiresApproval: true, description: "Run command via the CLI" },
+  BashOutput: { category: "read", riskLevel: "low", requiresApproval: false, description: "Read CLI command output" },
+  KillShell: { category: "execute", riskLevel: "medium", requiresApproval: true, description: "Stop a CLI background shell" },
+  Read: { category: "read", riskLevel: "low", requiresApproval: false, description: "Read a file via the CLI" },
+  Edit: { category: "write", riskLevel: "medium", requiresApproval: true, description: "Edit a file via the CLI" },
+  MultiEdit: { category: "write", riskLevel: "medium", requiresApproval: true, description: "Edit a file via the CLI" },
+  Write: { category: "write", riskLevel: "medium", requiresApproval: true, description: "Write a file via the CLI" },
+  NotebookEdit: { category: "write", riskLevel: "medium", requiresApproval: true, description: "Edit a notebook via the CLI" },
+  Glob: { category: "read", riskLevel: "low", requiresApproval: false, description: "List files via the CLI" },
+  Grep: { category: "read", riskLevel: "low", requiresApproval: false, description: "Search files via the CLI" },
+  LS: { category: "read", riskLevel: "low", requiresApproval: false, description: "List a directory via the CLI" },
+  WebFetch: { category: "network", riskLevel: "medium", requiresApproval: true, description: "Fetch a URL via the CLI" },
+  WebSearch: { category: "network", riskLevel: "low", requiresApproval: false, description: "Search the web via the CLI" },
+  Task: { category: "execute", riskLevel: "medium", requiresApproval: true, description: "Run a CLI sub-task" },
+  TodoWrite: { category: "read", riskLevel: "low", requiresApproval: false, description: "Update the CLI todo list" },
+  commandExecution: { category: "execute", riskLevel: "high", requiresApproval: true, description: "Run command via Codex" },
+  fileChange: { category: "write", riskLevel: "medium", requiresApproval: true, description: "Edit a file via Codex" },
+  permissions: { category: "system", riskLevel: "medium", requiresApproval: true, description: "Grant extra permissions to Codex" },
 };
 
 /**

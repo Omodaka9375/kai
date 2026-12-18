@@ -3,9 +3,11 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import AiBrain03Icon from "@hugeicons/core-free-icons/AiBrain03Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import FileEditIcon from "@hugeicons/core-free-icons/FileEditIcon";
 import FilePlusIcon from "@hugeicons/core-free-icons/FilePlusIcon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
+import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
 import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import TerminalIcon from "@hugeicons/core-free-icons/TerminalIcon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
@@ -36,6 +38,7 @@ import { auditAppend, AUDIT_KINDS } from "../lib/audit";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { getToolActionInfo, analyzeShellCommand } from "../lib/policy";
 import { presentationFor } from "../lib/toolPresentations";
+import { isCliApprovalToolName } from "../lib/cli/cliToolNames";
 
 type Props = {
   part: Extract<ToolUIPart, { state: "approval-requested" }>;
@@ -76,6 +79,19 @@ const TOOL_ICON: Record<string, typeof FilePlusIcon> = {
   bash_run: TerminalIcon,
   bash_background: TerminalIcon,
   save_memory: AiBrain03Icon,
+  // Subscription-CLI approval cards (CLI's own tool names, 2026-12-18).
+  Bash: TerminalIcon,
+  BashOutput: TerminalIcon,
+  KillShell: TerminalIcon,
+  commandExecution: TerminalIcon,
+  Edit: FileEditIcon,
+  MultiEdit: FileEditIcon,
+  NotebookEdit: FileEditIcon,
+  fileChange: FileEditIcon,
+  Write: FilePlusIcon,
+  Read: File01Icon,
+  WebFetch: GlobeIcon,
+  WebSearch: GlobeIcon,
 };
 
 /** How long a PREDICTED auto-approval may show the buttonless "approving…"
@@ -303,10 +319,19 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
   // Get policy info for this tool
   const policyInfo = getToolActionInfo(toolName);
 
-  // Analyze shell commands for additional warnings
+  // Analyze shell commands for additional warnings. CLI command approvals
+  // (Claude `Bash`, Codex `commandExecution`) carry the command in `detail`
+  // and get the SAME analyzer so a dangerous line is flagged on the card.
+  const cliCommand =
+    (toolName === "Bash" || toolName === "commandExecution") &&
+    typeof input.detail === "string"
+      ? input.detail
+      : null;
   const shellAnalysis = toolName === "bash_run" && typeof input.command === "string"
     ? analyzeShellCommand(input.command)
-    : null;
+    : cliCommand
+      ? analyzeShellCommand(cliCommand)
+      : null;
 
   // Elevation is a stronger trust boundary than a normal bash_run approval.
   const elevatedInfo = isElevated
@@ -588,6 +613,30 @@ function PreviewBlock({
    *  diff-tab hint stays for foreground (non-proxy) cards. */
   proxy?: { requester: string; context?: string } | null;
 }) {
+  // SUBSCRIPTION-CLI PREVIEW (2026-12-18): the card input is the normalized
+  // `{ label, detail }` shape from cliTurn's emitApproval. Show the human
+  // phrase + the detail line (command / path / URL / reason) as a code block,
+  // never a JSON dump.
+  if (isCliApprovalToolName(toolName)) {
+    const cliLabel = typeof input.label === "string" ? input.label : "";
+    const detail = typeof input.detail === "string" ? input.detail : "";
+    return (
+      <div className="space-y-1.5">
+        {cliLabel ? (
+          <div className="text-[11px] text-muted-foreground">{cliLabel}</div>
+        ) : null}
+        {detail ? (
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/60 p-2 font-mono text-[11px] leading-relaxed">
+            {detail}
+          </pre>
+        ) : (
+          <div className="text-[11px] text-muted-foreground/80">
+            The CLI asked for permission without an argument summary.
+          </div>
+        )}
+      </div>
+    );
+  }
   // PROXY INLINE PREVIEW (2026-11-02 audit NIT): show the actual before /
   // after (capped) for edit/write/batch_edit when there is no diff tab to
   // review in. Bounded so a giant write cannot flood the card.
