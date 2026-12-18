@@ -171,6 +171,7 @@ export const PERSONA_EXCLUDED_TOOLS: readonly string[] = [
   // has no such chat or media-rendering surface. Do not charge for an
   // invisible result (the group transcript stores only message text).
   "generate_image",
+  "generate_image_batch",
   "generate_video",
   // watch.ts - watch results inject into the owning session's Chat
   "watch_create",

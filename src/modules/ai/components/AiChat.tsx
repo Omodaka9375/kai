@@ -1249,12 +1249,12 @@ function groupableToolName(p: AnyPart): string | null {
   if (state === "approval-requested") return null;
   if (t === "dynamic-tool") {
     const name = (p as { toolName?: string }).toolName ?? "";
-    if (name === "generate_image" || name === "generate_video") return null;
+    if (name === "generate_image" || name === "generate_image_batch" || name === "generate_video") return null;
     return name || null;
   }
   if (t.startsWith("tool-")) {
     const name = t.slice(5);
-    if (name === "generate_image" || name === "generate_video") return null;
+    if (name === "generate_image" || name === "generate_image_batch" || name === "generate_video") return null;
     return name;
   }
   return null;
@@ -1971,6 +1971,7 @@ const RenderedTool = memo(function RenderedTool({
   // generated media, terminal decoration is the optional second surface).
   if (
     (toolName === "generate_image" ||
+      toolName === "generate_image_batch" ||
       toolName === "generate_video" ||
       toolName === "display_video" ||
       toolName === "display_image") &&
@@ -1983,12 +1984,12 @@ const RenderedTool = memo(function RenderedTool({
   // the error object fell into a collapsed generic tool card, so a provider
   // rejection looked exactly like a job that never completed.
   if (
-    (toolName === "generate_image" || toolName === "generate_video") &&
+    (toolName === "generate_image" || toolName === "generate_image_batch" || toolName === "generate_video") &&
     typeof (mediaOutput as { error?: unknown } | undefined)?.error === "string"
   ) {
     return (
       <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-        {toolName === "generate_image" ? "Image" : "Video"} generation failed: {String((mediaOutput as { error: string }).error)}
+        {toolName === "generate_video" ? "Video" : "Image"} generation failed: {String((mediaOutput as { error: string }).error)}
       </div>
     );
   }

@@ -91,6 +91,7 @@ describe("excluded tools - desktop-UI-bound + global user-surface", () => {
       // a headless persona does not own. Keep paid generation out of this
       // surface rather than returning an invisible result.
       "generate_image",
+      "generate_image_batch",
       "generate_video",
       "watch_create",
       "watch_list",

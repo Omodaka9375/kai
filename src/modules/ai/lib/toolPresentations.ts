@@ -663,6 +663,7 @@ const REGISTRY: Record<string, ToolPresentation> = {
     remoteSurface: false,
   },
   generate_image: { effect: "NONE", fence: false, remoteSurface: false },
+  generate_image_batch: { effect: "NONE", fence: false, remoteSurface: false },
   generate_video: { effect: "NONE", fence: false, remoteSurface: false },
 
   // ── Conversion / scheduled work / MCP management ──────────────────────

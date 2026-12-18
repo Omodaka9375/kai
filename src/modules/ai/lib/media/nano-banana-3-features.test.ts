@@ -158,4 +158,109 @@ describe("Nano Banana 3 features (google-image)", () => {
     await generateGoogleImage("k", { prompt: "x", thinkingLevel: "minimal" });
     expect(sentBody().generation_config).toEqual({ thinking_level: "minimal" });
   });
+
+  it("decomposeLayers builds the canonical layer prompt and defaults to high thinking + PNG", async () => {
+    mockedInvoke.mockResolvedValue(response({
+      steps: [{
+        type: "model_output",
+        content: [
+          { type: "image", data: "bGF5ZXIw", mime_type: "image/png" },
+          { type: "image", data: "bGF5ZXIx", mime_type: "image/png" },
+          { type: "image", data: "bGF5ZXIy", mime_type: "image/png" },
+        ],
+      }],
+    }));
+    const results = await generateGoogleImages("k", {
+      prompt: "",
+      referenceImage: "aW1hZ2U=",
+      decomposeLayers: 3,
+    });
+    const body = sentBody();
+    const input = body.input as Array<{ type: string; text?: string }>;
+    const text = input.find((p) => p.type === "text")?.text ?? "";
+    expect(text).toContain("Decompose this image into 3 separate full-canvas");
+    expect(text).toContain("(1) the clean, fully inpainted background");
+    expect(text).toContain("(3) a distinct foreground element");
+    expect(body.generation_config).toEqual({ thinking_level: "high" });
+    expect((body.response_format as Record<string, unknown>).mime_type).toBe("image/png");
+    expect(results).toHaveLength(3);
+  });
+
+  it("perception sends a canonical prompt for each map kind and PNG output", async () => {
+    mockedInvoke.mockResolvedValue(response(imageStep()));
+    for (const kind of ["instance", "depth", "normals"] as const) {
+      mockedInvoke.mockClear();
+      await generateGoogleImage("k", { prompt: "", referenceImage: "aW1hZ2U=", perception: kind });
+      const body = sentBody();
+      const input = body.input as Array<{ type: string; text?: string }>;
+      const text = input.find((p) => p.type === "text")?.text ?? "";
+      expect(text.length).toBeGreaterThan(20);
+      expect((body.response_format as Record<string, unknown>).mime_type).toBe("image/png");
+      expect(body.generation_config).toEqual({ thinking_level: "high" });
+    }
+  });
+
+  it("grounding web sends plain google_search; both sends search_types", async () => {
+    mockedInvoke.mockResolvedValue(response(imageStep()));
+    await generateGoogleImage("k", { prompt: "weather chart", grounding: "web" });
+    expect(sentBody().tools).toEqual([{ type: "google_search" }]);
+    mockedInvoke.mockClear();
+    mockedInvoke.mockResolvedValue(response(imageStep()));
+    await generateGoogleImage("k", { prompt: "weather chart", grounding: "both" });
+    expect(sentBody().tools).toEqual([{ type: "google_search", search_types: ["web_search", "image_search"] }]);
+    mockedInvoke.mockClear();
+    mockedInvoke.mockResolvedValue(response(imageStep()));
+    await generateGoogleImage("k", { prompt: "weather chart", grounding: "image" });
+    expect(sentBody().tools).toEqual([{ type: "google_search", search_types: ["image_search"] }]);
+  });
+
+  it("storeInteraction stores the interaction and returns its interactionId", async () => {
+    mockedInvoke.mockResolvedValue(response({
+      id: "int_abc123",
+      steps: [{ type: "model_output", content: [{ type: "image", data: "aW1hZ2U=", mime_type: "image/png" }] }],
+    }));
+    const results = await generateGoogleImages("k", { prompt: "x", storeInteraction: true });
+    expect(sentBody().store).toBe(true);
+    expect(results[0]!.interactionId).toBe("int_abc123");
+  });
+
+  it("previousInteractionId continues from a stored interaction", async () => {
+    mockedInvoke.mockResolvedValue(response({
+      id: "int_next",
+      steps: [{ type: "model_output", content: [{ type: "image", data: "aW1hZ2U=", mime_type: "image/png" }] }],
+    }));
+    await generateGoogleImage("k", { prompt: "make it blue", previousInteractionId: "int_abc123" });
+    const body = sentBody();
+    expect(body.previous_interaction_id).toBe("int_abc123");
+    expect(body.store).toBe(true);
+  });
+
+  it("videoUrl sends a video input part (video-to-image)", async () => {
+    mockedInvoke.mockResolvedValue(response(imageStep()));
+    await generateGoogleImage("k", {
+      prompt: "poster of this video",
+      videoUrl: "https://www.youtube.com/watch?v=UTdfxFyOQTI",
+    });
+    const input = sentBody().input as Array<{ type: string; uri?: string; mime_type?: string }>;
+    expect(input[0]).toMatchObject({
+      type: "video",
+      uri: "https://www.youtube.com/watch?v=UTdfxFyOQTI",
+      mime_type: "video/mp4",
+    });
+  });
+
+  it("refuses deploy/combine combos the API would 400 on", async () => {
+    await expect(
+      generateGoogleImages("k", { prompt: "x", perception: "depth" }),
+    ).rejects.toThrow(/need an input image/i);
+    await expect(
+      generateGoogleImages("k", { prompt: "x", referenceImage: "aW1hZ2U=", decomposeLayers: 3, task: "upscale" }),
+    ).rejects.toThrow(/cannot be combined/i);
+    await expect(
+      generateGoogleImages("k", { prompt: "x", task: "svg_layering", previousInteractionId: "int_1" }),
+    ).rejects.toThrow(/single-turn/i);
+    await expect(
+      generateGoogleImages("k", { prompt: "x", videoUrl: "https://youtu.be/x", referenceImage: "aW1hZ2U=" }),
+    ).rejects.toThrow(/either videoUrl or imagePath/i);
+  });
 });

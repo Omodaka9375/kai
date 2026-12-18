@@ -12,6 +12,12 @@ import {
 } from "../lib/media/providerChoice";
 import { spawnMediaTask } from "../lib/media/task";
 import { persistGeneratedMedia } from "../lib/media/persist";
+import { imageDimensionsFromBase64 } from "../lib/media/bytes";
+import {
+  createBatchImageJob,
+  pollBatchImageJob,
+  unsupportedBatchFeatures,
+} from "../lib/media/google-batch";
 import type { ImageResult } from "../lib/media/types";
 import { resolvePath } from "./context";
 import { nativeForContext, type ToolContext } from "./context";
@@ -42,19 +48,30 @@ async function readFileBase64(
 
 /** Feature-combination refusals the API itself would 400 on — answer with a
  *  clear message before paying for the round-trip. */
-function refusedForTask(
-  task: string | undefined,
-  referenceImage: string | undefined,
-  maskImage: string | undefined,
-): string | null {
-  if (task === "upscale" && !referenceImage) {
-    return "task 'upscale' needs an image to upscale — pass imagePath.";
+function refusedForTask(args: {
+  task?: string;
+  referenceImage?: string;
+  maskImage?: string;
+  decompose?: number;
+  perception?: string;
+  previousInteractionId?: string;
+  videoUrl?: string;
+}): string | null {
+  const { task, referenceImage, maskImage, decompose, perception, previousInteractionId, videoUrl } = args;
+  if (task === "upscale" && !referenceImage && !previousInteractionId) {
+    return "task 'upscale' needs an image to upscale — pass imagePath (or previousInteractionId to upscale the prior turn).";
   }
   if (maskImage && !referenceImage) {
     return "maskPath needs imagePath (the base image the mask applies to).";
   }
   if (task === "svg_layering" && referenceImage) {
     return "task 'svg_layering' is text-to-SVG only — omit imagePath.";
+  }
+  if ((decompose || perception) && !referenceImage) {
+    return `${decompose ? "decompose" : "perception"} needs an input image — pass imagePath.`;
+  }
+  if (videoUrl && referenceImage) {
+    return "videoUrl and imagePath are mutually exclusive — pick one reference.";
   }
   return null;
 }
@@ -87,7 +104,13 @@ NANO BANANA 3 (google) extras — optional, Google-only:
 - background: "transparent" returns a true RGBA PNG (icons/stickers, alpha-preserving edits); "opaque" forces opaque.
 - maskPath: binary PNG mask (white = editable) applied to imagePath for hard mask-based editing.
 - task: "upscale" upscales imagePath only (prompt unused; quality sets 2K/4K/8K), or "svg_layering" returns a layered SVG plus a flattened PNG preview.
-- thinking: "minimal" | "medium" (default) | "high" — high helps dense layouts and multi-object scenes.`,
+- thinking: "minimal" | "medium" (default) | "high" — high helps dense layouts and multi-object scenes.
+- decompose: 3-6 — split imagePath into that many full-canvas layers (layer 0 = inpainted background, rest = transparent foreground).
+- perception: "instance" | "depth" | "normals" — pixel-aligned RGB analysis map of imagePath (masks / metric depth / 3D surface normals).
+- grounding: "web" | "image" | "both" — ground the generation in Google Search (or Image Search) results.
+- previousInteractionId: continue editing a stored interaction (returned as interactionId when store is true).
+- store: true keeps the interaction so a later call can pass previousInteractionId.
+- videoUrl: public video URL used as the multimodal reference (video-to-image poster).`,
       inputSchema: z.object({
         prompt: z
           .string()
@@ -146,9 +169,40 @@ NANO BANANA 3 (google) extras — optional, Google-only:
           .enum(["minimal", "medium", "high"])
           .optional()
           .describe("Google only: thinking budget. high helps dense layouts and multi-object scenes."),
+        decompose: z
+          .number()
+          .int()
+          .min(3)
+          .max(6)
+          .optional()
+          .describe("Google only: split imagePath into this many full-canvas layers (3-6)."),
+        perception: z
+          .enum(["instance", "depth", "normals"])
+          .optional()
+          .describe("Google only: pixel-aligned RGB analysis map of imagePath — 'instance' (masks), 'depth' (metric), 'normals' (3D surface)."),
+        grounding: z
+          .enum(["web", "image", "both"])
+          .optional()
+          .describe("Google only: ground the generation with Google Search ('web'), Image Search ('image'), or both."),
+        previousInteractionId: z
+          .string()
+          .optional()
+          .describe("Google only: a stored interaction id to continue editing (multi-turn)."),
+        store: z
+          .boolean()
+          .optional()
+          .describe("Google only: store the interaction so its interactionId can be reused via previousInteractionId."),
+        videoUrl: z
+          .string()
+          .optional()
+          .describe("Google only: public video URL (e.g. YouTube) used as the multimodal reference for the image."),
       }),
       execute: async (
-        { prompt, provider, size, quality, count, imagePath, png, background, maskPath, task, thinking },
+        {
+          prompt, provider, size, quality, count, imagePath, png, background,
+          maskPath, task, thinking, decompose, perception, grounding,
+          previousInteractionId, store, videoUrl,
+        },
         options,
       ) => {
         const keys = useChatStore.getState().apiKeys;
@@ -193,20 +247,26 @@ NANO BANANA 3 (google) extras — optional, Google-only:
         const apiKey: string = key;
 
         // Google-only extras (Nano Banana 3 features).
-        const googleOnly = Boolean(png || background || maskPath || task || thinking);
+        const googleOnly = Boolean(
+          png || background || maskPath || task || thinking || decompose ||
+          perception || grounding || previousInteractionId || store || videoUrl,
+        );
         if (googleOnly && engine !== "google") {
           return {
-            error: `background/maskPath/task/thinking are Google Nano Banana 3 features — the "${engine}" engine picked has no such option. Add a Google (Gemini) key in Settings → Models, or drop those options.`,
+            error: `background/maskPath/task/thinking/decompose/perception/grounding/previousInteractionId/store/videoUrl are Google Nano Banana 3 features — the "${engine}" engine picked has no such option. Add a Google (Gemini) key in Settings → Models, or drop those options.`,
           };
         }
-        const refusal = refusedForTask(task, referenceImage, maskImage);
+        const refusal = refusedForTask({
+          task, referenceImage, maskImage, decompose, perception,
+          previousInteractionId, videoUrl,
+        });
         if (refusal) return { error: refusal };
 
         // Same engine + same prompt + same options = the same picture. A
         // retry (the model re-calling because it read "generating" as a
         // failure) attaches to the in-flight job instead of paying for and
         // displaying a second generation.
-        const dedupeKey = `image:${engine}:${wanted}:${size ?? ""}:${quality ?? ""}:${png ? "png" : ""}:${background ?? ""}:${task ?? ""}:${thinking ?? ""}:${referenceImage ? fingerprintBase64(referenceImage) : "new"}:${maskImage ? fingerprintBase64(maskImage) : ""}:${text}`;
+        const dedupeKey = `image:${engine}:${wanted}:${size ?? ""}:${quality ?? ""}:${png ? "png" : ""}:${background ?? ""}:${task ?? ""}:${thinking ?? ""}:${decompose ?? ""}:${perception ?? ""}:${grounding ?? ""}:${previousInteractionId ?? ""}:${videoUrl ?? ""}:${referenceImage ? fingerprintBase64(referenceImage) : "new"}:${maskImage ? fingerprintBase64(maskImage) : ""}:${text}`;
 
         spawnMediaTask(
           ctx.getSessionId(),
@@ -225,6 +285,12 @@ NANO BANANA 3 (google) extras — optional, Google-only:
                 task,
                 thinkingLevel: thinking,
                 ...(png ? { png } : {}),
+                ...(decompose ? { decomposeLayers: decompose } : {}),
+                ...(perception ? { perception } : {}),
+                ...(grounding ? { grounding } : {}),
+                ...(previousInteractionId ? { previousInteractionId } : {}),
+                ...(store ? { storeInteraction: true } : {}),
+                ...(videoUrl ? { videoUrl } : {}),
               }),
             ).then(async (results) => {
               // Persist to ~/.kai/media/ — follow-up tools (edit / animate)
@@ -250,6 +316,9 @@ NANO BANANA 3 (google) extras — optional, Google-only:
                 base64: results[0]!.base64,
                 url: results[0]!.url,
                 savedPath: savedPaths[0],
+                ...(results[0]!.interactionId
+                  ? { interactionId: results[0]!.interactionId }
+                  : {}),
                 // Only present for multi-image requests; MediaMessage renders
                 // every entry and falls back to the single fields above.
                 images: results.map((r, i) => ({
@@ -263,7 +332,7 @@ NANO BANANA 3 (google) extras — optional, Google-only:
                 prompt: text,
               };
             }),
-          wanted * (task === "svg_layering" ? 6 : 3) * 60_000,
+          wanted * (task === "svg_layering" || decompose ? 6 : 3) * 60_000,
           dedupeKey,
         );
 
@@ -284,6 +353,110 @@ NANO BANANA 3 (google) extras — optional, Google-only:
           next: `The ${wanted === 1 ? "image" : `${wanted} images`} will appear in this card when ready, usually 10-60 seconds. Do NOT call generate_image again for this prompt: wait for the card to update. Only retry if the card reports an error.`,
           prompt: text,
         };
+      },
+    }),
+
+    generate_image_batch: tool({
+      needsApproval: false,
+      description: `Create or poll a Nano Banana 3 image batch (Google Batch API — 50% cheaper, asynchronous, up to ~24h turnaround). Use only for large non-urgent image sets (typically 4+ prompts); for one or two images use generate_image.
+
+TWO CALLS:
+1. Pass requests: [{prompt, size?, quality?, background?}] (1..16 prompts). Returns {status:"batch_created", batchName, count}. The job runs asynchronously — DO NOT wait in a loop; tell the user it will take minutes to hours.
+2. Later, pass batchName (only) to poll. Pending: {status:"batch_pending", state}. Done: the generated images appear as a media card (type:"image") with savedPath per image.
+
+Not supported on the Batch API (generateContent): task upscale/svg_layering, mask edits, dense perception, Search grounding, video references, multi-turn previousInteractionId — use generate_image for those. Requires a Google (Gemini) key.`,
+      inputSchema: z.object({
+        requests: z
+          .array(z.object({
+            prompt: z.string(),
+            size: z.string().optional(),
+            quality: z.string().optional(),
+            background: z.enum(["auto", "opaque", "transparent"]).optional(),
+          }))
+          .min(1)
+          .max(16)
+          .optional()
+          .describe("Prompts for a NEW batch job (1..16). Omit when polling an existing batchName."),
+        batchName: z
+          .string()
+          .optional()
+          .describe("Poll an existing batch job by the name returned from a previous call."),
+      }),
+      execute: async ({ requests, batchName }) => {
+        const keys = useChatStore.getState().apiKeys;
+        const key = keys.google;
+        if (!key) {
+          return { error: "No Google API key is configured — batch image generation needs a Google (Gemini) key in Settings → Models." };
+        }
+        if (batchName) {
+          try {
+            const status = await pollBatchImageJob(key, batchName);
+            if (!status.done) {
+              return {
+                status: "batch_pending",
+                batchName,
+                state: status.state,
+                next: "The batch is still running. Do NOT poll in a loop — answer the user and call this tool again only when they ask for status.",
+              };
+            }
+            if (status.error || status.state === "JOB_STATE_FAILED" || status.state === "JOB_STATE_CANCELLED" || status.state === "JOB_STATE_EXPIRED") {
+              return { error: `Batch ${batchName} finished ${status.state}: ${status.error ?? "no detail"}` };
+            }
+            if (status.images.length === 0) {
+              return { status: "batch_done", batchName, state: status.state, images: 0, note: "The job completed but returned no images." };
+            }
+            // Persist every image and return a media-shaped output so the chat
+            // card renders them like a normal generate_image result.
+            const savedPaths = await Promise.all(
+              status.images.map((img, i) =>
+                persistGeneratedMedia(native, {
+                  kind: "image",
+                  prompt: "batch-image",
+                  mimeType: img.mimeType,
+                  base64: img.base64,
+                  index: i,
+                }),
+              ),
+            );
+            const dims = status.images.map((img) => imageDimensionsFromBase64(img.base64));
+            const first = status.images[0]!;
+            return {
+              type: "image" as const,
+              provider: "google",
+              mimeType: first.mimeType,
+              width: dims[0]?.width ?? 0,
+              height: dims[0]?.height ?? 0,
+              base64: first.base64,
+              savedPath: savedPaths[0],
+              images: status.images.map((img, i) => ({
+                base64: img.base64,
+                mimeType: img.mimeType,
+                width: dims[i]?.width ?? 0,
+                height: dims[i]?.height ?? 0,
+                savedPath: savedPaths[i],
+              })),
+              prompt: `batch ${batchName}`,
+            };
+          } catch (e) {
+            return { error: String(e) };
+          }
+        }
+        if (!requests || requests.length === 0) {
+          return { error: "Pass requests (1..16 prompts) to create a batch, or batchName to poll an existing one." };
+        }
+        const blocked = unsupportedBatchFeatures({});
+        if (blocked) return { error: blocked };
+        try {
+          const name = await createBatchImageJob(key, requests);
+          return {
+            status: "batch_created",
+            batchName: name,
+            count: requests.length,
+            next: "The batch is running asynchronously (minutes to hours). Tell the user; poll later by calling generate_image_batch with batchName only.",
+          };
+        } catch (e) {
+          return { error: String(e) };
+        }
       },
     }),
   } as const;
@@ -316,6 +489,12 @@ async function callProvider(
     background?: "auto" | "opaque" | "transparent";
     task?: "upscale" | "svg_layering";
     thinkingLevel?: "minimal" | "medium" | "high";
+    decomposeLayers?: number;
+    perception?: "instance" | "depth" | "normals";
+    grounding?: "web" | "image" | "both";
+    previousInteractionId?: string;
+    storeInteraction?: boolean;
+    videoUrl?: string;
   },
 ): Promise<ImageResult[]> {
   switch (provider) {

@@ -77,4 +77,14 @@ describe("media tool persistence and dedupe", () => {
     await vi.waitFor(() => expect(persistMock).toHaveBeenCalledTimes(2));
     expect(invokeMock).toHaveBeenCalledTimes(2);
   });
+
+  it("generate_image_batch refuses without a Google key and exposes the batch surface", async () => {
+    const tools = buildImageGenTools(context());
+    // The shared mock has only an xAI key → batch (Google-only) refuses.
+    const res = await tools.generate_image_batch.execute!(
+      { requests: [{ prompt: "a cat" }] },
+      { toolCallId: "call-batch", messages: [], abortSignal: new AbortController().signal },
+    );
+    expect(res).toMatchObject({ error: expect.stringMatching(/Google/i) });
+  });
 });

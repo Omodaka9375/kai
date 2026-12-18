@@ -26,6 +26,7 @@ const responseSchema = z.object({
   }).passthrough().optional(),
 }).passthrough();
 const interactionResponseSchema = z.object({
+  id: z.string().optional(),
   steps: z.array(z.object({
     type: z.string().optional(),
     content: z.array(z.object({
@@ -66,6 +67,37 @@ function upscaleTier(quality: string | undefined): "2K" | "4K" | "8K" {
   if (q === "high" || q === "4k") return "4K";
   return "2K";
 }
+
+/** Canonical layer-decomposition prompt (NB3 splits into 3-6 full-canvas
+ *  layers: layer 0 = inpainted background, 1..N = transparent foreground
+ *  elements at their original position). */
+function layerDecompositionPrompt(text: string, layers: number): string {
+  const n = Math.min(6, Math.max(3, Math.round(layers)));
+  const items = [
+    "(1) the clean, fully inpainted background with all foreground subjects removed",
+    ...Array.from({ length: n - 1 }, (_, i) => {
+      const idx = i + 2;
+      return `(${idx}) a distinct foreground element isolated at its exact original position and size on a transparent background`;
+    }),
+  ];
+  return (
+    `Decompose this image into ${n} separate full-canvas registered layers, ` +
+    "keeping every element at its EXACT original pixel coordinates and scale " +
+    "(do not re-center, enlarge, or crop any layer): " +
+    items.join(", ") +
+    (text.trim() ? `. Focus: ${text.trim()}.` : ".")
+  );
+}
+
+/** Canonical dense-perception prompts (NB3 pixel-aligned RGB maps). */
+const PERCEPTION_PROMPTS: Record<"instance" | "depth" | "normals", string> = {
+  instance:
+    "Segment each object in a distinct solid color, the other pixels will be solid black. No gradients, no borders, just solid colors.",
+  depth:
+    "Produce a metric depth map of this image using a continuous rainbow gradient: black at 0m, dark red at 0.38m, red at 0.80m, orange at 1.28m, yellow at 1.83m, yellow-green at 2.47m, green at 3.23m, aquamarine at 4.14m, cyan at 5.28m, sky blue at 6.73m, blue at 8.71m, violet at 11.6m, magenta at 16.5m, pink at 27.4m, pale pink at 50m, and white at infinity. Blend depth smoothly without original colors, textures, or shadows.",
+  normals:
+    "Generate a camera-space 3D surface normal map aligned 1:1 with every pixel of this image (+x right, +y up, +z toward viewer; R = (1 - nx)/2 * 255, G = (1 + ny)/2 * 255, B = (1 + nz)/2 * 255): camera-facing (+Z) is light blue (128, 128, 255), left-facing (-X) is pinkish red (255, 128, 128), right-facing (+X) is teal (0, 128, 128), upward-facing (+Y) is light green (128, 255, 128), downward-facing (-Y) is purple (128, 0, 128). Blend smoothly across curves while stripping away all lighting, shadows, and textures.",
+};
 
 /** Sniff image/jpeg|png|webp|gif from magic bytes (base64-decoded head).
  *  Gemini needs the true mime_type; text/unknown gets rejected. */
@@ -116,11 +148,28 @@ export async function generateGoogleImages(
 
   const task = opts.task;
   const masking = Boolean(opts.maskImage);
+  const perception = opts.perception;
+  const decomposeLayers = opts.decomposeLayers;
   if (masking && !opts.referenceImage) {
     throw new Error("Mask-based editing needs a base image alongside the mask.");
   }
-  if (task === "upscale" && !opts.referenceImage) {
+  if (task === "upscale" && !opts.referenceImage && !opts.previousInteractionId) {
     throw new Error("Direct upsampling needs an input image.");
+  }
+  if ((perception || decomposeLayers) && !opts.referenceImage) {
+    throw new Error("perception/decomposeLayers need an input image (imagePath).");
+  }
+  if (opts.videoUrl && opts.referenceImage) {
+    throw new Error("Use either videoUrl or imagePath, not both.");
+  }
+  if (task === "svg_layering" && opts.previousInteractionId) {
+    throw new Error("task 'svg_layering' is single-turn only — it cannot chain previousInteractionId.");
+  }
+  if (decomposeLayers && (task || masking || perception)) {
+    throw new Error("decomposeLayers cannot be combined with task/mask/perception.");
+  }
+  if (perception && (task || masking)) {
+    throw new Error("perception cannot be combined with task/mask.");
   }
 
   const aspectRatio = aspectRatioForSize(opts.size, ASPECT_RATIOS);
@@ -131,10 +180,13 @@ export async function generateGoogleImages(
 
   // Output mime: PNG is REQUIRED for alpha transparency and mask editing,
   // and recommended for upscale and layer decomposition (so layer 0 is PNG
-  // too). svg_layering returns the SVG + a flattened preview with no
-  // mime_type set (per Google's sample). Everything else stays JPEG.
+  // too) and dense-perception maps (avoid JPEG artifacts). svg_layering
+  // returns the SVG + a flattened preview with no mime_type set. Everything
+  // else stays JPEG.
   const wantsPng =
     Boolean(opts.png) ||
+    Boolean(perception) ||
+    Boolean(decomposeLayers) ||
     opts.background === "transparent" ||
     masking ||
     task === "upscale";
@@ -172,25 +224,59 @@ export async function generateGoogleImages(
   }
 
   // Direct upsampling accepts IMAGE-ONLY input — any text returns 400.
-  const input =
-    task === "upscale"
-      ? imageParts
-      : [...imageParts, { type: "text", text: opts.prompt }];
+  const textPart = (() => {
+    if (task === "upscale") return null;
+    if (perception) return { type: "text", text: opts.prompt.trim() || PERCEPTION_PROMPTS[perception] };
+    if (decomposeLayers) {
+      return { type: "text", text: layerDecompositionPrompt(opts.prompt, decomposeLayers) };
+    }
+    return { type: "text", text: opts.prompt };
+  })();
+  const videoPart = opts.videoUrl
+    ? { type: "video", uri: opts.videoUrl, mime_type: "video/mp4" }
+    : null;
+  const input = [
+    ...(videoPart ? [videoPart] : []),
+    ...imageParts,
+    ...(textPart ? [textPart] : []),
+  ];
 
   const generationConfig: Record<string, unknown> = {};
   if (task) generationConfig.image_config = { task };
-  if (opts.thinkingLevel) generationConfig.thinking_level = opts.thinkingLevel;
+  // Dense perception and layer decomposition want deep spatial reasoning —
+  // default them to high unless the caller asked otherwise.
+  const thinkingLevel =
+    opts.thinkingLevel ?? (perception || decomposeLayers ? "high" : undefined);
+  if (thinkingLevel) generationConfig.thinking_level = thinkingLevel;
+
+  // Grounding: Google Search (web), Image Search, or both. Plain web
+  // grounding is just {type:"google_search"} (Google's own sample); Image
+  // Search names search_types explicitly.
+  const tools = opts.grounding
+    ? [{
+        type: "google_search",
+        ...(opts.grounding === "both"
+          ? { search_types: ["web_search", "image_search"] }
+          : opts.grounding === "image"
+            ? { search_types: ["image_search"] }
+            : {}),
+      }]
+    : undefined;
 
   const body: Record<string, unknown> = {
     model: MODEL,
-    input,
+    ...(input.length > 0 ? { input } : {}),
     response_format: responseFormat,
-    store: false,
+    // Stored interactions are ONLY needed for multi-turn chaining (a
+    // previousInteractionId follow-up or a caller that wants the id back).
+    store: Boolean(opts.storeInteraction || opts.previousInteractionId),
     background: false,
     stream: false,
   };
+  if (opts.previousInteractionId) body.previous_interaction_id = opts.previousInteractionId;
   if (Object.keys(generationConfig).length > 0) body.generation_config = generationConfig;
   if (task === "svg_layering") body.response_modalities = ["text", "image"];
+  if (tools) body.tools = tools;
 
   const resp = await invoke<{
     status: number;
@@ -212,6 +298,11 @@ export async function generateGoogleImages(
     throw new Error(`Google image generation failed (${resp.status}): ${text.slice(0, 300)}`);
   }
   const raw = JSON.parse(text) as unknown;
+  const interactionId = (raw as { id?: unknown } | null)?.id;
+  const withId = (results: ImageResult[]): ImageResult[] => {
+    if (typeof interactionId !== "string" || !interactionId) return results;
+    return results.map((r, i) => (i === 0 ? { ...r, interactionId } : r));
+  };
   const parsed = interactionResponseSchema.safeParse(raw);
   if (parsed.success) {
     const parts = (parsed.data.steps ?? []).flatMap((step) => step.content ?? []);
@@ -220,7 +311,7 @@ export async function generateGoogleImages(
       const results = imagePartsOut.map((part) =>
         imageResult(part.data!, part.mimeType ?? part.mime_type),
       );
-      return orderForTask(results, task);
+      return withId(orderForTask(results, task));
     }
   }
 
@@ -241,7 +332,7 @@ export async function generateGoogleImages(
     throw new Error(`Google returned no image data${reason ? `: ${reason}` : ""}${textReply ? ` (${textReply.slice(0, 240)})` : ""}`);
   }
   const results = legacyImages.map((img) => imageResult(img.data, img.mimeType ?? img.mime_type));
-  return orderForTask(results, task);
+  return withId(orderForTask(results, task));
 }
 
 /** Single-image convenience wrapper (keeps the Telegram assistant and other

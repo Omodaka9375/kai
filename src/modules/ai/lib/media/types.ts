@@ -10,6 +10,9 @@ export type ImageResult = {
   provider: string;
   /** Local file path if saved to disk. */
   savedPath?: string;
+  /** Nano Banana 3: the stored interaction id when storeInteraction was set
+   *  (pass it back as previousInteractionId to keep editing the same image). */
+  interactionId?: string;
 };
 
 /** Result from a video generation provider. */
@@ -59,6 +62,22 @@ export type ImageGenerateOpts = {
   task?: ImageTask;
   /** Nano Banana 3 only: thinking budget. */
   thinkingLevel?: ImageThinkingLevel;
+  /** Nano Banana 3: split the reference image into N (3-6) full-canvas
+   *  layers in one request. Uses a canonical prompt when prompt is empty. */
+  decomposeLayers?: number;
+  /** Nano Banana 3: promptable dense visual perception (pixel-aligned RGB
+   *  map of the reference image). Uses a canonical prompt when prompt is empty. */
+  perception?: "instance" | "depth" | "normals";
+  /** Nano Banana 3: Google Search grounding for the generation request. */
+  grounding?: "web" | "image" | "both";
+  /** Nano Banana 3: continue from a stored interaction (multi-turn editing). */
+  previousInteractionId?: string;
+  /** Nano Banana 3: store the interaction so the returned interactionId can
+   *  be passed back as previousInteractionId for follow-up edits. */
+  storeInteraction?: boolean;
+  /** Nano Banana 3: video-to-image — a public video URL used as the
+   *  multimodal reference for the generated image. */
+  videoUrl?: string;
 };
 
 /** Normalized video generation interface. */

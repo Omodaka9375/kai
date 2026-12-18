@@ -271,6 +271,7 @@ export const IRREVERSIBILITY: Record<string, IrreversibilityLevel> = {
   watch_create: "irreversible",
   watch_kill: "irreversible",
   generate_image: "irreversible",
+  generate_image_batch: "irreversible",
   generate_video: "irreversible",
 };
 
