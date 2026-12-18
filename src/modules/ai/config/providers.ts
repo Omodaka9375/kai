@@ -153,7 +153,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     // SUBSCRIPTION-CLI provider: the user's ChatGPT sign-in in the Codex CLI
     // backs the run. Same contract as claude-cli - status card, no key.
     id: "codex-cli",
-    label: "Codex (ChatGPT subscription)",
+    label: "Codex (subscription)",
     keyringAccount: "codex-cli-status",
     keyPrefix: null,
     consoleUrl: "https://developers.openai.com/codex/",

@@ -137,14 +137,10 @@ export function ModelsSection() {
         </div>
       </div>
 
-      <OpenAICompatibleBlock
-        compatKey={keys["openai-compatible"]}
-        onSaveKey={(v) => onSave("openai-compatible", v)}
-        onClearKey={() => onClear("openai-compatible")}
-      />
-
       {/* Subscription CLI providers (claude-cli / codex-cli): status card,
-          no key — the CLI's own login backs the run. */}
+          no key — the CLI's own login backs the run. Sits right below the
+          Cloud providers (both are "connect an account"), above Local / LAN
+          which is the custom-endpoint fallback. */}
       {cliProviders.length > 0 && (
         <div className="flex flex-col gap-2">
           <Label>Subscription CLIs</Label>
@@ -155,6 +151,12 @@ export function ModelsSection() {
           </div>
         </div>
       )}
+
+      <OpenAICompatibleBlock
+        compatKey={keys["openai-compatible"]}
+        onSaveKey={(v) => onSave("openai-compatible", v)}
+        onClearKey={() => onClear("openai-compatible")}
+      />
 
       <MemoChainBlock />
       <CodeModeBlock />
