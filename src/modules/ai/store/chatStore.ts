@@ -78,6 +78,7 @@ import { reapSessionWatches, closeWatchSessionShell } from "../tools/watch";
 import { agentBus } from "../lib/eventBus";
 import { auditAppend, AUDIT_KINDS } from "../lib/audit";
 import { isApprovalDenied, noteApprovalDenied } from "../lib/approvalLatch";
+import { isCliApproval, resolveCliApproval } from "../lib/cli/cliApprovals";
 import { appendSessionEvent } from "../lib/sessionEvents";
 import { createShadow, getShadow } from "../lib/shadow";
 import {
@@ -1517,6 +1518,17 @@ export const useChatStore = create<StoreState>((set, get) => ({
     // arrives after a denial is dropped (the SDK is otherwise last-writer).
   if (!approved) noteApprovalDenied(approvalId);
   else if (isApprovalDenied(approvalId)) return;
+  // CLI-agent approvals (claude-cli / codex-cli): no SDK run stands behind
+  // these cards — answer the CLI protocol directly (resolveCliApproval
+  // re-checks the latch) and flip the card in the owning chat. The SDK
+  // responders below must never see a foreign CLI approval id.
+  if (isCliApproval(approvalId)) {
+    resolveCliApproval(approvalId, approved, reason);
+    const cliOwner = findApprovalOwner(approvalId);
+    const cliChat = cliOwner ? chats.get(cliOwner) : undefined;
+    if (cliChat) applyApprovalResponseToChat(cliChat, approvalId, approved, reason);
+    return;
+  }
   // Route by OWNING session, not the global foreground responder: a pending
   // approval may belong to a background project's session (per-window
   // bridges register per-session responders). The global responder is the
