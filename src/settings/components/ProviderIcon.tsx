@@ -30,6 +30,9 @@ const ICON_BY_PROVIDER = {
   assemblyai: AiVoiceIcon,
   // Search provider (web_search engine) - a search glyph, same rule.
   brave: Search01Icon,
+  // Subscription-CLI providers - the CLIs' own logos.
+  "claude-cli": ClaudeIcon,
+  "codex-cli": ChatGptIcon,
 } as const satisfies Record<ProviderId, typeof ChatGptIcon>;
 
 type Props = {

@@ -46,6 +46,12 @@ import {
 } from "./projectRules";
 import { cleanOldCheckpoints, sweepLegacyCheckpoints } from "./checkpoints";
 import { getRelevantFiles, formatRelevantFiles } from "./relevance";
+import {
+  cliNoopStream,
+  cliTurnInFlight,
+  runCliTurnStream,
+} from "./cliTurn";
+import { isCliProvider } from "../config/providers";
 import { loadProjectMemoryCached } from "./memory";
 import {
   getSessionPreferences,
@@ -212,6 +218,33 @@ export function createContextAwareTransport(deps: Deps) {
     }
 
     let extensionStepCount = 0;
+
+    // ── SUBSCRIPTION-CLI turn path (claude-cli / codex-cli) ──────────
+    // A CLI model never runs through streamText: spawn the official CLI
+    // (subscription login) and bridge its protocol into the UI chunk
+    // stream. Its approval requests ride KAI's normal cards (cliApprovals).
+    // A SDK continuation request fired while the CLI turn is still in
+    // flight (a card was just answered) is a NO-OP: the CLI continues on
+    // its own once the permission response is sent.
+    if (cliTurnInFlight(sessionId)) {
+      return cliNoopStream();
+    }
+    const modelEntry = getModel(modelId as ModelId);
+    if (modelEntry && isCliProvider(modelEntry.provider)) {
+      const live = deps.getLive();
+      const cliStream = await runCliTurnStream(modelId, modelEntry.provider, options.messages, {
+        sessionId: sessionId === "unknown" ? `cli-anon-${Date.now().toString(36)}` : sessionId,
+        cwd: live.workspaceRoot ?? live.cwd ?? ".",
+        sandbox: "workspaceWrite",
+        shouldAutoApprove: () =>
+          sessionId !== "unknown" &&
+          effectiveSessionAutoApprove(sessionId) === "all",
+        abortSignal: effectiveSignal,
+      });
+      if (cliStream) {
+        return cliStream;
+      }
+    }
 
     // ── LOCAL REFLEX fast path (`kai-reflex-v1`) ─────────────────────
     // Short desktop-control prompts ("switch to dark mode", "play groove

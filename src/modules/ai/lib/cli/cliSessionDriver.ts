@@ -11,7 +11,6 @@ import {
 import {
   cancelPendingCliApprovals,
   registerCliApproval,
-  type CliApprovalRegistration,
 } from "./cliApprovals";
 
 /**
@@ -51,8 +50,15 @@ export interface CliSessionDriverOptions {
   handleTurnEnd: (info: { usage?: CliUsage; costUsd?: number; isError?: boolean; denialCount?: number }) => void;
   /** Driver-level error surfaced as the message error text. */
   handleError: (message: string) => void;
-  /** Registers a `cli-approval` message part; returns its KAI approval id. */
-  addApprovalPart: (reg: Omit<CliApprovalRegistration, "respond" | "sessionId" | "autoApproved">) => string;
+  /** Emits an approval card (Ask mode). The implementation (cliTurn) renders
+   *  the card as a native tool part via chunk emission and registers the
+   *  card id in cliApprovals; the CLI protocol responder is `respond`. */
+  emitApproval: (info: {
+    label: string;
+    detail?: string;
+    toolName?: string;
+    respond: (approved: boolean, reason?: string) => void;
+  }) => void;
 }
 
 export interface CliUsage {
@@ -103,8 +109,20 @@ export class CliSessionDriver {
   private claude: ClaudeCliSession | null = null;
   private codex: CodexCliSession | null = null;
   private running = false;
+  /** Current-turn sinks (re-bound by cliTurn per turn); defaults to the
+   *  constructor opts so a driver used directly still works. */
+  private sinks: Pick<CliSessionDriverOptions, "handleText" | "handleTurnEnd" | "handleError">;
+  /** Current-turn approval emitter (re-bound with the sinks). */
+  private emitApproval: CliSessionDriverOptions["emitApproval"];
 
-  private constructor(private readonly opts: CliSessionDriverOptions) {}
+  private constructor(private readonly opts: CliSessionDriverOptions) {
+    this.sinks = {
+      handleText: opts.handleText,
+      handleTurnEnd: opts.handleTurnEnd,
+      handleError: opts.handleError,
+    };
+    this.emitApproval = opts.emitApproval;
+  }
 
   static async start(opts: CliSessionDriverOptions): Promise<CliSessionDriver> {
     const driver = new CliSessionDriver(opts);
@@ -112,7 +130,7 @@ export class CliSessionDriver {
       driver.claude = await ClaudeCliSession.start(
         opts.cwd,
         {
-          onText: opts.handleText,
+          onText: (delta) => driver.sinks.handleText(delta),
           onApproval: (req, respond) =>
             driver.cardApproval(req, (approved: boolean, note?: string) =>
               respond(approved, note),
@@ -123,7 +141,7 @@ export class CliSessionDriver {
             if (driver.running) {
               driver.running = false;
               cancelPendingCliApprovals(opts.sessionId);
-              opts.handleError(`claude exited unexpectedly (code ${code ?? "unknown"}).`);
+              driver.sinks.handleError(`claude exited unexpectedly (code ${code ?? "unknown"}).`);
             }
           },
         },
@@ -134,17 +152,17 @@ export class CliSessionDriver {
         opts.cwd,
         opts.sandbox ?? "workspaceWrite",
         {
-          onText: opts.handleText,
+          onText: (delta) => driver.sinks.handleText(delta),
           onApproval: (line, summary, respond) =>
             driver.cardApproval({ line, summary, respond } as const),
           onTurnCompleted: (usage) =>
-            opts.handleTurnEnd({
+            driver.sinks.handleTurnEnd({
               usage: {
                 inputTokens: usage?.inputTokens,
                 outputTokens: usage?.outputTokens,
               },
             }),
-          onTurnFailed: (message) => opts.handleError(message ?? "codex turn failed"),
+          onTurnFailed: (message) => driver.sinks.handleError(message ?? "codex turn failed"),
           onApprovalResolved: () => undefined, // card flips handled by the UI path
           onThreadStarted: () => undefined,
           onStderr: () => undefined,
@@ -152,7 +170,7 @@ export class CliSessionDriver {
             if (driver.running) {
               driver.running = false;
               cancelPendingCliApprovals(opts.sessionId);
-              opts.handleError(`codex exited unexpectedly (code ${code ?? "unknown"}).`);
+              driver.sinks.handleError(`codex exited unexpectedly (code ${code ?? "unknown"}).`);
             }
           },
         },
@@ -188,6 +206,21 @@ export class CliSessionDriver {
 
   get isRunning(): boolean {
     return this.running;
+  }
+
+  /**
+   * Re-bind the text/turn-end/error sinks for the CURRENT turn (the stream
+   * owns them; approval sink stays on the driver). Called by cliTurn before
+   * each send so a fresh chunk stream receives the deltas.
+   */
+  bindSinks(sinks: Pick<CliSessionDriverOptions, "handleText" | "handleTurnEnd" | "handleError">): void {
+    this.sinks = sinks;
+  }
+
+  /** Re-bind the approval emitter for the current turn (paired with
+   *  bindSinks when a live driver gets a new chunk stream). */
+  bindApprovalEmitter(emit: CliSessionDriverOptions["emitApproval"]): void {
+    this.emitApproval = emit;
   }
 
   private cardApproval(
@@ -245,16 +278,9 @@ export class CliSessionDriver {
       return;
     }
 
-    // Ask mode: card first, then bind the registry entry to the card id the
-    // part carries so respondToApproval routes the click back to the CLI.
-    const approvalId = opts.addApprovalPart({
-      label,
-      detail,
-      toolName,
-    });
-    registerCliApproval({
-      sessionId: opts.sessionId,
-      approvalId,
+    // Ask mode: render the card (native tool part via the emitter) and
+    // register the card id so respondToApproval routes the click back.
+    this.emitApproval({
       label,
       detail,
       toolName,
@@ -264,7 +290,7 @@ export class CliSessionDriver {
 
   private finishClaude(result: ClaudeResult): void {
     this.running = false;
-    this.opts.handleTurnEnd({
+    this.sinks.handleTurnEnd({
       usage: {
         inputTokens: result.usage?.input_tokens,
         outputTokens: result.usage?.output_tokens,

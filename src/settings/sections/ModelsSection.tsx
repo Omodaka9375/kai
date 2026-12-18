@@ -60,6 +60,8 @@ import TestTubeIcon from "@hugeicons/core-free-icons/TestTubeIcon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import { ProviderIcon } from "../components/ProviderIcon";
+import { CliProviderStatusCard } from "../components/CliProviderStatusCard";
+import { isCliProvider } from "@/modules/ai/config/providers";
 import { ProviderKeyCard } from "../components/ProviderKeyCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { FitCheckDialog } from "../components/FitCheckDialog";
@@ -98,6 +100,7 @@ export function ModelsSection() {
     (p) =>
       providerNeedsKey(p.id) && p.id !== "openai-compatible",
   );
+  const cliProviders = PROVIDERS.filter((p) => isCliProvider(p.id));
   const configuredCount = cloudProviders.filter((p) => !!keys[p.id]).length;
 
   return (
@@ -139,6 +142,19 @@ export function ModelsSection() {
         onSaveKey={(v) => onSave("openai-compatible", v)}
         onClearKey={() => onClear("openai-compatible")}
       />
+
+      {/* Subscription CLI providers (claude-cli / codex-cli): status card,
+          no key — the CLI's own login backs the run. */}
+      {cliProviders.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <Label>Subscription CLIs</Label>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {cliProviders.map((p) => (
+              <CliProviderStatusCard key={p.id} provider={p} />
+            ))}
+          </div>
+        </div>
+      )}
 
       <MemoChainBlock />
       <CodeModeBlock />

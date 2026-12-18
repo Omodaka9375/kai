@@ -767,6 +767,67 @@ export const MODELS = [
     capabilities: { intelligence: 4, speed: 4, cost: 5 },
     tags: ["tools", "coding"],
   },
+  // ── Subscription CLIs ─────────────────────────────────────────────────────
+  // These spawn the official CLI (claude / codex) with the user's subscription
+  // login; the CLI's own tools and approval protocol run the turn (docs/
+  // subscription-oauth.md section 8). Model ids are the CLIs' own aliases,
+  // NOT the API catalog - availability is plan-gated and errors come from
+  // the CLI. `cost` is 5 because a subscription turn bills the plan, not
+  // tokens (usage ledger marks these rows "included in plan").
+  {
+    id: "claude-opus-cli",
+    provider: "claude-cli",
+    label: "Claude Code Opus",
+    hint: "Max",
+    description: "Claude Code on your Claude subscription. Opus-class model; the CLI runs the tools.",
+    capabilities: { intelligence: 5, speed: 2, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "claude-sonnet-cli",
+    provider: "claude-cli",
+    label: "Claude Code Sonnet",
+    hint: "Balanced",
+    description: "Claude Code on your Claude subscription. Sonnet-class model; the CLI runs the tools.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "claude-haiku-cli",
+    provider: "claude-cli",
+    label: "Claude Code Haiku",
+    hint: "Fast",
+    description: "Claude Code on your Claude subscription. Haiku-class model; the CLI runs the tools.",
+    capabilities: { intelligence: 3, speed: 5, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "codex-cli-astra",
+    provider: "codex-cli",
+    label: "Codex Astra",
+    hint: "Flagship",
+    description: "Codex on your ChatGPT subscription. Top-tier model; the CLI runs the tools.",
+    capabilities: { intelligence: 5, speed: 3, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "codex-cli-sol",
+    provider: "codex-cli",
+    label: "Codex Sol",
+    hint: "Balanced",
+    description: "Codex on your ChatGPT subscription. Balanced model; the CLI runs the tools.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "codex-cli-luna",
+    provider: "codex-cli",
+    label: "Codex Luna",
+    hint: "Fast",
+    description: "Codex on your ChatGPT subscription. Fast tier; the CLI runs the tools.",
+    capabilities: { intelligence: 3, speed: 5, cost: 5 },
+    tags: ["tools", "coding"],
+  },
 ] as const satisfies readonly ModelInfo[];
 
 export type ModelId = (typeof MODELS)[number]["id"];

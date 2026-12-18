@@ -70,6 +70,9 @@ const PROVIDER_ICON = {
   assemblyai: AiVoiceIcon,
   // Search provider (web_search engine) - same rule as assemblyai.
   brave: AiBookIcon,
+  // Subscription-CLI providers - the CLIs' own logos.
+  "claude-cli": ClaudeIcon,
+  "codex-cli": ChatGptIcon,
 } as const satisfies Record<ProviderId, typeof ChatGptIcon>;
 
 /** Non-chat providers (voice/search keys only) have no models and should not

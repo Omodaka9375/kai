@@ -282,6 +282,15 @@ export async function buildLanguageModel(
         "Brave is a search provider (web_search), not a chat model provider.",
       );
     }
+    case "claude-cli":
+    case "codex-cli": {
+      // Subscription-CLI providers never build a LanguageModel: the run is
+      // driven by spawning the official CLI (see lib/cli/). Reaching the
+      // chat-model builder means the CLI run path was skipped - a bug.
+      throw new Error(
+        `${provider === "claude-cli" ? "Claude Code" : "Codex"} runs through its CLI, not the API. The CLI turn path must handle this model.`,
+      );
+    }
     default: {
       const _exhaustive: never = provider;
       throw new Error(`Unsupported provider: ${_exhaustive as ProviderId}`);

@@ -13,7 +13,9 @@ export type ProviderId =
   | "openai-compatible"
   | "zai"
   | "assemblyai"
-  | "brave";
+  | "brave"
+  | "claude-cli"
+  | "codex-cli";
 
 export type ProviderInfo = {
   id: ProviderId;
@@ -23,6 +25,9 @@ export type ProviderInfo = {
   consoleUrl: string;
   /** Provider accepts (but does not require) an API key. */
   keyOptional?: boolean;
+  /** Subscription-CLI provider: no API key, the user's CLI login (claude /
+   *  codex) backs the run. Settings shows a status card, not a key card. */
+  cli?: { program: string; loginHint: string };
 };
 
 export const PROVIDERS: readonly ProviderInfo[] = [
@@ -131,6 +136,29 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     keyPrefix: null,
     consoleUrl: "https://api-dashboard.search.brave.com/app/keys",
   },
+  {
+    // SUBSCRIPTION-CLI provider (docs/subscription-oauth.md section 8): the
+    // user's Claude Code login backs the run. No key is stored - KAI spawns
+    // the `claude` CLI (Rust cli_agent scrubs API-key env vars so the
+    // subscription, not an API key, is billed). Settings shows a status
+    // card (installed / signed in), NOT a key card.
+    id: "claude-cli",
+    label: "Claude Code (subscription)",
+    keyringAccount: "claude-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://claude.ai/download",
+    cli: { program: "claude", loginHint: "Run `claude` in a terminal and use /login." },
+  },
+  {
+    // SUBSCRIPTION-CLI provider: the user's ChatGPT sign-in in the Codex CLI
+    // backs the run. Same contract as claude-cli - status card, no key.
+    id: "codex-cli",
+    label: "Codex (ChatGPT subscription)",
+    keyringAccount: "codex-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://developers.openai.com/codex/",
+    cli: { program: "codex", loginHint: "Run `codex login` in a terminal." },
+  },
 ] as const;
 
 export function getProvider(id: ProviderId): ProviderInfo {
@@ -139,18 +167,30 @@ export function getProvider(id: ProviderId): ProviderInfo {
   return p;
 }
 
-/** Providers that do not require an API key (local servers, key-optional). */
+/** Providers that do not require an API key (local servers, key-optional,
+ *  subscription CLIs whose login lives inside the CLI itself). */
 export const KEYLESS_PROVIDERS: readonly ProviderId[] = [
   "openai-compatible",
+  "claude-cli",
+  "codex-cli",
 ] as const;
+
+/** True for subscription-CLI providers (claude-cli / codex-cli): the run is
+ *  driven by spawning the official CLI; there is no LanguageModel and no
+ *  API key. Settings renders a status card for these. */
+export function isCliProvider(id: ProviderId): boolean {
+  return id === "claude-cli" || id === "codex-cli";
+}
 
 export function providerNeedsKey(id: ProviderId): boolean {
   return !KEYLESS_PROVIDERS.includes(id);
 }
 
 /** True for providers that accept an API key — required *or* optional.
- *  Used by Settings to decide whether to render a key card at all. */
+ *  Used by Settings to decide whether to render a key card at all.
+ *  Subscription-CLI providers never render a key card (status card instead). */
 export function providerSupportsKey(id: ProviderId): boolean {
+  if (isCliProvider(id)) return false;
   if (providerNeedsKey(id)) return true;
   const p = getProvider(id);
   return !!p.keyOptional;

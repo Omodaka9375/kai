@@ -15,9 +15,16 @@ import { cacheHasNoDiscount, MODEL_PRICING } from "./models";
 
 /** Placeholder entry for user-run OpenAI-compatible endpoints (LM Studio,
  *  Ollama, vLLM). The real model is whatever the user points at, so a price
- *  can never be known here. Permanently exempt. */
+ *  can never be known here. Permanently exempt. Same rule for the
+ *  subscription-CLI models: a plan turn bills the subscription, not tokens. */
 const UNPRICED_PLACEHOLDERS: readonly string[] = [
   "openai-compatible-custom",
+  "claude-opus-cli",
+  "claude-sonnet-cli",
+  "claude-haiku-cli",
+  "codex-cli-astra",
+  "codex-cli-sol",
+  "codex-cli-luna",
 ];
 
 /** Real models still missing a MODEL_PRICING entry. Every entry here is a
