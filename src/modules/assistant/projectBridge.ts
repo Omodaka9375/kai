@@ -43,6 +43,8 @@ import {
   subscribeSessionAgentMeta,
   useChatStore,
 } from "@/modules/ai/store/chatStore";
+import { projectIdFor } from "@/modules/workspace/projectRuntime";
+import { LOCAL_WORKSPACE } from "@/modules/workspace/env";
 
 // ── Bindings ────────────────────────────────────────────────────────────
 
@@ -51,6 +53,52 @@ export type BoundProject = { root: string; name: string; sessionId: string | nul
 export async function listBoundProjects(): Promise<Record<string, BoundProject>> {
   const prefs = await loadAssistantPrefs();
   return prefs.boundProjects;
+}
+
+/**
+ * EVERY session id that counts as "a bound project's chat", per the same
+ * predicate the Telegram control gate uses (controlGate.isBoundSession):
+ *  - the session id recorded in the binding, and
+ *  - any session whose PROJECT ID (scope:normalizedRoot) is a binding key.
+ *
+ * Why beyond the recorded id: the desktop may have switched sessions or
+ * opened more sessions of the bound project after "Send to Assistant" was
+ * clicked; those sessions' approvals would otherwise be invisible to
+ * /approvals and answerable by neither path. Why the project-ID match: two
+ * WSL distros can carry the same root path — root-only matching would leak
+ * one distro's project into another's binding.
+ */
+export function boundSessionIds(bound: Record<string, BoundProject>): Set<string> {
+  const out = new Set<string>();
+  // Tolerate a partial store (test mocks surface before the store import):
+  // the recorded session ids alone are still a correct SUBSET answer, and
+  // pendingTelegramApprovals treats "session missing from the set" as
+  // "not listed" — never as "listed for the wrong project".
+  const state =
+    (useChatStore as unknown as { getState?: () => { sessions: unknown[] } }).getState?.() ??
+    ({ sessions: [] } as { sessions: unknown[] });
+  for (const [projectId, b] of Object.entries(bound)) {
+    if (b.sessionId) out.add(b.sessionId);
+    for (const s of state.sessions as Array<{
+      id: string;
+      workspaceRoot?: string | null;
+      workspaceEnv?: { kind: string } | null;
+    }>) {
+      if (!s.workspaceRoot) continue;
+      let pid: string;
+      try {
+        const env =
+          s.workspaceEnv && s.workspaceEnv.kind === "wsl"
+            ? (s.workspaceEnv as unknown as { kind: "wsl"; distro: string })
+            : LOCAL_WORKSPACE;
+        pid = projectIdFor(s.workspaceRoot, env);
+      } catch {
+        continue;
+      }
+      if (pid === projectId) out.add(s.id);
+    }
+  }
+  return out;
 }
 
 export async function bindProjectForTelegram(projectId: string): Promise<boolean> {

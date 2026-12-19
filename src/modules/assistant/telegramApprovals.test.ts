@@ -93,6 +93,7 @@ vi.mock("@/modules/ai/store/chatStore", () => ({
         : undefined,
   respondToApprovalStandalone: respondMock,
   setChatPinner: () => {},
+  useChatStore: { getState: () => ({ sessions: [] }) },
 }));
 
 import {

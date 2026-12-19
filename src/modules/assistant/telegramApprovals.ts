@@ -29,7 +29,7 @@ import {
 import { presentationFor } from "@/modules/ai/lib/toolPresentations";
 import { analyzeShellCommand } from "@/modules/ai/lib/policy";
 import { auditAppend, AUDIT_KINDS } from "@/modules/ai/lib/audit";
-import { listBoundProjects } from "./projectBridge";
+import { listBoundProjects, boundSessionIds } from "./projectBridge";
 
 /** Approval ids that must NEVER be decided from the phone. */
 const DESKTOP_ONLY_TOOLS = new Set([
@@ -70,13 +70,27 @@ function summarize(toolName: string, input: Record<string, unknown> | null): str
   return null;
 }
 
-/** Enumerate pending approvals for every BOUND project session. */
+/** Enumerate pending approvals for every BOUND project session.
+ *
+ * Session set: boundSessionIds() — the binding's recorded session id PLUS
+ * every session whose project id is a binding key, so an approval raised in
+ * a session the desktop switched to after binding is still listed (and the
+ * control gate's approval.respond finds it — one predicate, both paths).
+ */
 export async function pendingTelegramApprovals(): Promise<TelegramApproval[]> {
   const bound = await listBoundProjects();
   const out: TelegramApproval[] = [];
-  for (const [projectId, b] of Object.entries(bound)) {
-    if (!b.sessionId) continue;
-    const chat = getChat(b.sessionId);
+  const sessions = boundSessionIds(bound);
+  // session -> binding, so the ping names the bound project (falls back to
+  // the binding itself when only the recorded id matched).
+  const sessionOwner = new Map<string, { name: string; sessionId: string | null }>();
+  for (const b of Object.values(bound)) {
+    if (b.sessionId) sessionOwner.set(b.sessionId, b);
+  }
+  for (const sid of sessions) {
+    const owner = sessionOwner.get(sid) ?? Object.values(bound)[0];
+    if (!owner) continue;
+    const chat = getChat(sid);
     if (!chat) continue;
     for (const m of chat.messages as UIMessage[]) {
       if (m.role !== "assistant") continue;
@@ -89,8 +103,8 @@ export async function pendingTelegramApprovals(): Promise<TelegramApproval[]> {
         if (!toolName || toolName === "dynamic-tool") continue;
         out.push({
           id: approval.id,
-          sessionId: b.sessionId,
-          projectName: b.name,
+          sessionId: sid,
+          projectName: owner.name,
           toolName,
           label: presentationFor(toolName).approvalLabel ?? toolName,
           summary: summarize(toolName, (p.input as Record<string, unknown> | undefined) ?? null),
@@ -98,7 +112,6 @@ export async function pendingTelegramApprovals(): Promise<TelegramApproval[]> {
         });
       }
     }
-    void projectId;
   }
   return out;
 }

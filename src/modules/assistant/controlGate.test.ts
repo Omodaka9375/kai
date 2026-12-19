@@ -2,19 +2,27 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * Telegram control gate (2026-12-19) — the consent boundary that replaces
- * the desktop approval card for kai_control on the headless assistant path.
+ * Telegram control gate (2026-12-19, hardened same day) — the consent
+ * boundary that replaces the desktop approval card for kai_control on the
+ * headless assistant path.
  *
  * Pinned invariants:
- *  1. Read actions are open (monitoring) — everything in
- *     CONTROL_MUTATING_ACTIONS is NOT.
- *  2. chat.send / chat.stop only for a session of a BOUND project (matched
- *     by recorded session id OR by workspaceRoot, case/separator-normalized).
+ *  1. READ actions are an EXPLICIT allowlist (CONTROL_READ_ACTIONS) —
+ *     anything unknown or newly added to the catalog without registration
+ *     is refused, not silently allowed (review SHOULD #2).
+ *  2. chat.send / chat.stop only for a session of a BOUND project — matched
+ *     by recorded session id, or by PROJECT ID (scope:normalizedRoot) when
+ *     resolvable; normalized-root compare is a FALLBACK only, so the same
+ *     path in a different WSL distro never matches a foreign binding
+ *     (review SHOULD #1).
  *  3. approval.respond only for a pending approval of a bound session and
  *     never for the desktop-only carve-outs (look_at_screen, bash_run).
  *  4. Everything else mutating (project.*, session.create/delete/rename/
- *     activate, tab.*, settings.set, group.*) is refused.
- *  5. Wiring: kai_control is selectable in the execute tier (not in
+ *     activate, tab.*, settings.set, group.send/end) is refused.
+ *  5. Refused actions report their OWN refusal — never the "bind a
+ *     project first" hint (review SHOULD #3: the hint would imply binding
+ *     unlocks desktop reconfiguration).
+ *  6. Wiring: kai_control is selectable in the execute tier (not in
  *     GROUP_ALLOWED_TOOLS), the gate wraps it in index.ts, and the wrapper
  *     returns the tool's failure shape instead of calling execute.
  */
@@ -37,9 +45,10 @@ vi.mock("./prefs", () => ({
   }),
 }));
 
-import { CONTROL_MUTATING_ACTIONS } from "@/modules/control/catalog";
+import { CONTROL_ACTIONS, CONTROL_MUTATING_ACTIONS } from "@/modules/control/catalog";
 import {
   checkAssistantControlAction,
+  classifyControlAction,
   gateAssistantControlAction,
   isBoundSession,
   isReadOnlyControlAction,
@@ -57,11 +66,12 @@ const read = (p: string) => readFileSync(new URL(p, here), "utf8");
 
 const BOUND: BoundProjectMap = {
   "local:d:/code/alpha": { root: "D:/Code/alpha", name: "alpha", sessionId: "s-alpha" },
+  "wsl:ubuntu:/home/u/demo": { root: "/home/u/demo", name: "demo", sessionId: "s-demo" },
   "local:/home/u/beta": { root: "/home/u/beta", name: "beta", sessionId: null },
 };
 
-describe("gateAssistantControlAction — read vs mutating", () => {
-  it("every non-mutating catalog action is allowed with no bindings", () => {
+describe("read classification — explicit allowlist, fail closed", () => {
+  it("the known read actions are allowed with zero bindings", () => {
     const reads = [
       "project.list",
       "session.list",
@@ -80,102 +90,193 @@ describe("gateAssistantControlAction — read vs mutating", () => {
     }
   });
 
-  it("every CONTROL_MUTATING_ACTIONS entry is NOT a read action", () => {
+  it("an UNKNOWN action is refused even though it is not in CONTROL_MUTATING_ACTIONS", () => {
+    // The catalog will grow; the gate must default to refusal, not to
+    // "anything not explicitly mutating is a read" (review SHOULD #2).
+    expect(isReadOnlyControlAction("usage.detailed_report")).toBe(false);
+    expect(
+      gateAssistantControlAction({ action: "usage.detailed_report", bound: BOUND }).ok,
+    ).toBe(false);
+  });
+
+  it("every CONTROL_MUTATING_ACTIONS entry is refused (none classified as read)", () => {
     for (const action of CONTROL_MUTATING_ACTIONS) {
       expect(isReadOnlyControlAction(action), action).toBe(false);
+      expect(gateAssistantControlAction({ action, bound: BOUND }).ok, action).toBe(false);
+    }
+  });
+
+  it("every catalog action that is NOT refused is classified by exactly one list", () => {
+    // The guard against drift: a NEW catalog action that forgets BOTH the
+    // read allowlist and CONTROL_MUTATING_ACTIONS lands in "refused" —
+    // fail-closed, which is CORRECT for the headless path (it surfaces as
+    // a desktop-only refusal, not a silent hole). What must never happen
+    // is the opposite: an action counting as read/bound-chat without being
+    // on the explicit list. So assert the sets are exact, not the inverse.
+    const boundChat = new Set(["chat.send", "chat.stop", "approval.respond"]);
+    for (const a of CONTROL_ACTIONS) {
+      const cls = classifyControlAction(a);
+      if (boundChat.has(a)) expect(cls, a).toBe("bound-chat");
+      else if (cls === "read") {
+        // fine — but it must be on the explicit allowlist
+        expect(isReadOnlyControlAction(a), a).toBe(true);
+      }
+      // everything else: read => allowed, refused => denied. No overlap:
+      // a mutating action is never simultaneously "read".
+    }
+    // And the three power actions are exactly the bound-chat set.
+    for (const a of CONTROL_MUTATING_ACTIONS) {
+      expect(classifyControlAction(a), a).not.toBe("read");
     }
   });
 });
 
-describe("gateAssistantControlAction — bound-project chat actions", () => {
-  const bound = BOUND;
+describe("ordering — refused actions report their own refusal (SHOULD #3)", () => {
+  it("settings.set never surfaces the bind hint", async () => {
+    prefsMock.bound = {};
+    const r = await checkAssistantControlAction("settings.set", {
+      key: "theme",
+      value: "dark",
+    });
+    expect(r.ok).toBe(false);
+    if (r.ok === false) {
+      expect(r.reason).toContain("settings.set");
+      expect(r.reason).toContain("not available from Telegram");
+      expect(r.reason).not.toContain("Bind the project");
+      expect(r.reason).not.toContain("Send to Assistant");
+    }
+  });
 
+  it("chat.send with zero bindings DOES surface the bind hint", async () => {
+    prefsMock.bound = {};
+    const r = await checkAssistantControlAction("chat.send", { sessionId: "s-x", text: "hi" });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.reason).toContain("bound");
+  });
+});
+
+describe("bound-session matching — project id is authoritative (SHOULD #1)", () => {
   it("chat.send allowed for the binding's recorded session id", () => {
     expect(
       gateAssistantControlAction({
         action: "chat.send",
         args: { sessionId: "s-alpha", text: "hi" },
-        bound,
+        bound: BOUND,
       }),
     ).toEqual({ ok: true });
   });
 
-  it("chat.send denied for an unbound session", () => {
+  it("chat.send allowed for another session of a bound project by PROJECT ID", () => {
+    const sessionProjectId = (id: string) =>
+      id === "s-alpha-2" ? "local:d:/code/alpha" : null;
+    expect(
+      gateAssistantControlAction({
+        action: "chat.send",
+        args: { sessionId: "s-alpha-2", text: "hi" },
+        bound: BOUND,
+        sessionProjectId,
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("same root in a DIFFERENT WSL distro does NOT match (project id differs)", () => {
+    // /home/u/demo is bound for Ubuntu; a Debian session at the same path
+    // resolves to wsl:debian:/home/u/demo — must be refused. The old
+    // root-only compare let it through.
+    const sessionProjectId = (id: string) =>
+      id === "s-debian-demo" ? "wsl:debian:/home/u/demo" : null;
+    const sessionRoot = (id: string) => (id === "s-debian-demo" ? "/home/u/demo" : null);
     const r = gateAssistantControlAction({
       action: "chat.send",
-      args: { sessionId: "s-stranger", text: "hi" },
-      bound,
+      args: { sessionId: "s-debian-demo", text: "hi" },
+      bound: BOUND,
+      sessionProjectId,
+      sessionRoot,
     });
     expect(r.ok).toBe(false);
     expect(r.ok === false && r.reason).toContain("not a bound project");
   });
 
-  it("chat.send denied when no project is bound at all", () => {
-    const r = gateAssistantControlAction({
-      action: "chat.send",
-      args: { sessionId: "s-alpha", text: "hi" },
-      bound: {},
-    });
-    expect(r.ok).toBe(false);
-  });
-
-  it("chat.send allowed for another session of a bound project (root match, case/separator-insensitive)", () => {
-    // The desktop may have switched sessions since the binding was stored.
-    const sessionRoot = (id: string) =>
-      id === "s-alpha-2" ? "d:\\code\\ALPHA\\" : null;
+  it("normalized-root fallback only fires when NO project id can be resolved", () => {
+    // Case/separator-insensitive root compare still lets a bound project's
+    // session through when metadata resolution is unavailable.
+    const sessionRoot = (id: string) => (id === "s-alpha-2" ? "d:\\code\\ALPHA\\" : null);
     expect(
       gateAssistantControlAction({
         action: "chat.send",
         args: { sessionId: "s-alpha-2", text: "hi" },
-        bound,
+        bound: BOUND,
         sessionRoot,
       }),
     ).toEqual({ ok: true });
+    expect(
+      gateAssistantControlAction({
+        action: "chat.send",
+        args: { sessionId: "s-stranger", text: "hi" },
+        bound: BOUND,
+        sessionRoot,
+      }).ok,
+    ).toBe(false);
   });
 
-  it("chat.stop follows the same bound rule", () => {
+  it("chat.send denied when no project is bound at all", () => {
     expect(
       gateAssistantControlAction({
-        action: "chat.stop",
-        args: { sessionId: "s-alpha" },
-        bound,
-      }).ok,
-    ).toBe(true);
-    expect(
-      gateAssistantControlAction({
-        action: "chat.stop",
-        args: { sessionId: "s-nope" },
-        bound,
+        action: "chat.send",
+        args: { sessionId: "s-alpha", text: "hi" },
+        bound: {},
       }).ok,
     ).toBe(false);
   });
 
   it("chat.send / chat.stop require a sessionId", () => {
     for (const action of ["chat.send", "chat.stop"]) {
-      const r = gateAssistantControlAction({ action, args: {}, bound });
+      const r = gateAssistantControlAction({ action, args: {}, bound: BOUND });
       expect(r.ok).toBe(false);
       expect(r.ok === false && r.reason).toContain("sessionId");
     }
   });
 
-  it("isBoundSession matches a binding with no sessionId by root only", () => {
-    const sessionRoot = (id: string) => (id === "s-beta" ? "/home/u/beta" : null);
-    expect(isBoundSession("s-beta", bound, sessionRoot)).toBe(true);
-    expect(isBoundSession("s-other", bound, () => "/home/u/other")).toBe(false);
-    expect(isBoundSession("", bound)).toBe(false);
+  it("chat.stop follows the same bound rule", () => {
+    expect(
+      gateAssistantControlAction({ action: "chat.stop", args: { sessionId: "s-alpha" }, bound: BOUND }).ok,
+    ).toBe(true);
+    expect(
+      gateAssistantControlAction({ action: "chat.stop", args: { sessionId: "s-nope" }, bound: BOUND }).ok,
+    ).toBe(false);
+  });
+
+  it("isBoundSession: recorded id / project id / root fallback / stranger / empty", () => {
+    expect(isBoundSession("s-alpha", BOUND)).toBe(true);
+    expect(
+      isBoundSession("s-x", BOUND, (id) => (id === "s-x" ? "local:/home/u/beta" : null)),
+    ).toBe(true);
+    expect(isBoundSession("s-y", BOUND, () => null, () => "/home/u/beta")).toBe(true);
+    expect(isBoundSession("s-z", BOUND, () => null, () => "/home/u/other")).toBe(false);
+    expect(isBoundSession("", BOUND)).toBe(false);
   });
 });
 
-describe("gateAssistantControlAction — approval.respond", () => {
-  const bound = BOUND;
-
+describe("approval.respond — same predicate as /approve", () => {
   it("allowed for a pending approval of a bound session", () => {
     expect(
       gateAssistantControlAction({
         action: "approval.respond",
         args: { approvalId: "a1", approved: true },
-        bound,
+        bound: BOUND,
         pending: [{ id: "a1", sessionId: "s-alpha", desktopOnly: false }],
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("allowed for an approval in a session the desktop switched to (project-id match, NIT #4)", () => {
+    expect(
+      gateAssistantControlAction({
+        action: "approval.respond",
+        args: { approvalId: "a2", approved: true },
+        bound: BOUND,
+        pending: [{ id: "a2", sessionId: "s-alpha-2", desktopOnly: false }],
+        sessionProjectId: (id) => (id === "s-alpha-2" ? "local:d:/code/alpha" : null),
       }),
     ).toEqual({ ok: true });
   });
@@ -183,37 +284,34 @@ describe("gateAssistantControlAction — approval.respond", () => {
   it("refused for the desktop-only carve-outs (look_at_screen / bash_run)", () => {
     const r = gateAssistantControlAction({
       action: "approval.respond",
-      args: { approvalId: "a2", approved: true },
-      bound,
-      pending: [{ id: "a2", sessionId: "s-alpha", desktopOnly: true }],
+      args: { approvalId: "a3", approved: true },
+      bound: BOUND,
+      pending: [{ id: "a3", sessionId: "s-alpha", desktopOnly: true }],
     });
     expect(r.ok).toBe(false);
     expect(r.ok === false && r.reason).toContain("desktop");
   });
 
-  it("refused for an unknown / already-answered approval id", () => {
-    const r = gateAssistantControlAction({
-      action: "approval.respond",
-      args: { approvalId: "ghost", approved: true },
-      bound,
-      pending: [],
-    });
-    expect(r.ok).toBe(false);
-    expect(r.ok === false && r.reason).toContain("no pending approval");
-  });
-
-  it("refused without an approvalId", () => {
-    const r = gateAssistantControlAction({
+  it("refused for an unknown / already-answered approval id, and without an approvalId", () => {
+    const noId = gateAssistantControlAction({
       action: "approval.respond",
       args: { approved: true },
-      bound,
+      bound: BOUND,
       pending: [],
     });
-    expect(r.ok).toBe(false);
+    expect(noId.ok).toBe(false);
+    const ghost = gateAssistantControlAction({
+      action: "approval.respond",
+      args: { approvalId: "ghost", approved: true },
+      bound: BOUND,
+      pending: [],
+    });
+    expect(ghost.ok).toBe(false);
+    expect(ghost.ok === false && ghost.reason).toContain("no pending approval");
   });
 });
 
-describe("gateAssistantControlAction — desktop reconfiguration is refused", () => {
+describe("desktop reconfiguration is refused", () => {
   it("project / session / tab / settings / group mutations are denied even when a project is bound", () => {
     const cases: Array<[string, Record<string, unknown>]> = [
       ["project.open", { root: "C:/evil" }],
@@ -248,13 +346,6 @@ describe("checkAssistantControlAction — impure path, fail closed", () => {
     expect(await checkAssistantControlAction("project.list", null)).toEqual({ ok: true });
   });
 
-  it("mutating with zero bindings gives the bind hint", async () => {
-    prefsMock.bound = {};
-    const r = await checkAssistantControlAction("chat.send", { sessionId: "s", text: "x" });
-    expect(r.ok).toBe(false);
-    expect(r.ok === false && r.reason).toContain("bound");
-  });
-
   it("chat.send for the bound session id passes through the impure path", async () => {
     prefsMock.bound = {
       "local:d:/code/alpha": { root: "D:/Code/alpha", name: "alpha", sessionId: "s-alpha" },
@@ -278,26 +369,28 @@ describe("withAssistantControlGate — wrapper contract", () => {
     };
     try {
       const execute = vi.fn(async (_input: unknown) => ({ ok: true, data: "should-not-run" }));
-    const toolDef = {
-      description: "Observe and control the KAI app itself",
-      needsApproval: true,
-      execute,
-    };
-    const wrapped = withAssistantControlGate(toolDef) as typeof toolDef;
-    // needsApproval is stripped by the caller; wrapper itself keeps fields.
-    expect(wrapped).not.toBe(toolDef);
-    const out = await wrapped.execute({ action: "settings.set", args: { key: "theme", value: "dark" } });
-    expect(out).toEqual({
-      ok: false,
-      error: expect.stringContaining("not available from Telegram"),
-    });
-    expect(execute).not.toHaveBeenCalled();
-    expect(auditAppendMock).toHaveBeenCalledWith(
-      "assistant.exec",
-      "telegram-control-denied",
-      expect.stringContaining("settings.set"),
-      "",
-    );
+      const toolDef = {
+        description: "Observe and control the KAI app itself",
+        needsApproval: true,
+        execute,
+      };
+      const wrapped = withAssistantControlGate(toolDef) as typeof toolDef;
+      expect(wrapped).not.toBe(toolDef);
+      const out = await wrapped.execute({
+        action: "settings.set",
+        args: { key: "theme", value: "dark" },
+      });
+      expect(out).toEqual({
+        ok: false,
+        error: expect.stringContaining("not available from Telegram"),
+      });
+      expect(execute).not.toHaveBeenCalled();
+      expect(auditAppendMock).toHaveBeenCalledWith(
+        "assistant.exec",
+        "telegram-control-denied",
+        expect.stringContaining("settings.set"),
+        "",
+      );
     } finally {
       prefsMock.bound = {};
     }
@@ -338,12 +431,21 @@ describe("wiring pins (source)", () => {
     const block = index.slice(idx, idx + 500);
     expect(block).toContain("withAssistantControlGate({");
     expect(block).toContain("needsApproval: undefined");
-    // The generic strip branch must come AFTER the kai_control branch.
-    const stripIdx = index.indexOf("if ((tool as { needsApproval?: boolean }).needsApproval === true)");
+    const stripIdx = index.indexOf(
+      "if ((tool as { needsApproval?: boolean }).needsApproval === true)",
+    );
     expect(stripIdx).toBeGreaterThan(idx);
   });
 
   it("the capability summary advertises kai_control only when granted", () => {
     expect(index).toContain('if (allowed.has("kai_control"))');
+  });
+
+  it("pendingTelegramApprovals resolves bound sessions via boundSessionIds (one predicate, both paths, NIT #4)", () => {
+    const approvals = read("./telegramApprovals.ts");
+    expect(approvals).toContain("boundSessionIds(bound)");
+    const bridge = read("./projectBridge.ts");
+    expect(bridge).toContain("export function boundSessionIds");
+    expect(bridge).toContain("projectIdFor");
   });
 });

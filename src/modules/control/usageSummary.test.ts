@@ -52,11 +52,13 @@ describe("usage.summary handler", () => {
     ];
     const out = (await __controlHandlersForTest()["usage.summary"]!({})) as {
       sinceDays: number;
+      truncated: boolean;
       requests: number;
       spentUsd: number;
       perModel: Array<{ modelId: string; requests: number; spentUsd: number }>;
     };
     expect(out.sinceDays).toBe(7);
+    expect(out.truncated).toBe(false);
     expect(out.requests).toBe(2);
     expect(out.spentUsd).toBeCloseTo(2.0);
     expect(out.perModel.map((m) => m.modelId)).toEqual(["openai/gpt-x"]);
@@ -80,6 +82,24 @@ describe("usage.summary handler", () => {
       sinceDays: number;
     };
     expect(bad.sinceDays).toBe(7);
+  });
+
+  it("flags truncated=true when the 60k-row cap cut the window short", async () => {
+    // Newest-first capped read: if we got 60k rows AND the oldest visible
+    // row is still inside the window, older rows exist that we could not
+    // see — the summary must say so instead of silently under-reporting.
+    const now = Date.now();
+    const many: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < 60_000; i++) many.push(makeRow(now - i * 1000, "openai/gpt-x", 0.01));
+    const { readUsageLedger } = await import("@/modules/ai/lib/usageLedger");
+    void readUsageLedger;
+    rowsMock.rows = many;
+    const out = (await __controlHandlersForTest()["usage.summary"]!({ sinceDays: 365 })) as {
+      truncated: boolean;
+      requests: number;
+    };
+    expect(out.truncated).toBe(true);
+    expect(out.requests).toBe(60_000);
   });
 
   it("subscription-CLI rows count requests/tokens but never dollars (plan-billed)", async () => {

@@ -525,11 +525,18 @@ const handlers: Record<string, Handler> = {
       "@/modules/ai/lib/usageLedger"
     );
     const rows = await readUsageLedger(60_000);
+    // The read is NEWEST-FIRST capped (Rust usage_ledger_read stops at the
+    // limit), so a window that reaches past the cap silently under-reports.
+    // Say so instead: if the OLDEST row we got is still inside the window,
+    // older rows exist that we could not see.
     const cutoff = Date.now() - sinceDays * 86_400_000;
+    const oldestTs = rows.length > 0 ? (rows[rows.length - 1].ts ?? 0) : Infinity;
+    const truncated = rows.length >= 60_000 && oldestTs >= cutoff;
     const scoped = rows.filter((r) => (r.ts ?? 0) >= cutoff);
     const report = aggregateUsage(scoped);
     return {
       sinceDays,
+      truncated,
       requests: report.totals.requests,
       spentUsd: report.totals.spentUsd,
       savedUsd: report.totals.savedUsd,
