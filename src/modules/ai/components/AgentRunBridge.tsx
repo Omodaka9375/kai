@@ -40,6 +40,7 @@ import {
 import { effectiveAuthorityGrants } from "../lib/standingAuthorityGrants";
 import { activeProjectId, projectIdForSession } from "../store/chatStore";
 import { isApprovalDenied, noteApprovalDenied } from "../lib/approvalLatch";
+import { hasExecutingTool } from "../lib/steering";
 import { applyApprovalResponseToChat } from "../store/chatStore";
 import { useProjectRuntime } from "@/modules/workspace";
 import {
@@ -472,23 +473,31 @@ function Bridge({
     return () => clearTimeout(t);
   }, [approvalsPending, status, sessionId, releaseStaleApprovals]);
   // ---- Steering message injection -------------------------------------------
-  // When the user sends a message while the agent is busy, stop the current
-  // run first (so incomplete tool_use parts get cleaned up by
-  // stripIncompleteToolCalls in the transport), then inject the steering
-  // message once the status settles to idle. The queued payload is full
-  // message PARTS (text + image files) — attachments survive the redirect.
+  // When the user sends a message while the agent is TALKING (streaming
+  // text), stop the current run first (so incomplete tool_use parts get
+  // cleaned up by stripIncompleteToolCalls in the transport), then inject the
+  // steering message once the status settles to idle. The queued payload is
+  // full message PARTS (text + image files) - attachments survive the redirect.
+  //
+  // 2026-12-19 "it shouldn't stop the command": a message sent while a
+  // COMMAND IS EXECUTING is NOT a steer - it is QUEUED and delivered after
+  // the run. The tool is never aborted: the run continues, the model sees its
+  // output, finishes naturally, and the queued message is sent as the next
+  // turn. If the command is stuck, the queued message never reaches the
+  // model - the user's escape hatch is the STOP button (stopSession aborts
+  // the command; the status settling to idle then delivers the queued
+  // message through the idle branch below). Talking (streaming text / args)
+  // keeps the old immediate-steer behavior.
   //
   // REACTIVITY (2026-11-04 report: "when long command is running if I
   // accidentally send a message it gets swallowed and I have to click stop
   // for my message to appear"): getSessionSteeringMessage is a plain Map
-  // read, NOT a store subscription — the queue write only took effect on
+  // read, NOT a store subscription - the queue write only took effect on
   // this bridge's NEXT render. During a long bash_run the SDK streams
   // nothing (no token flushes, no re-renders), so a queued steering message
   // sat unprocessed until the user clicked Stop (a status change finally
   // re-rendered the bridge). Subscribe to the store's steeringMessage so
-  // the queue write re-renders this bridge immediately; the session-scoped
-  // read below then sees the fresh value and the effect stops the run and
-  // sends it right away.
+  // the queue write re-renders this bridge immediately.
   useChatStore((s) => s.steeringMessage);
   const steeringMessage = getSessionSteeringMessage(sessionId);
   const setSteeringMessage = useChatStore((s) => s.setSteeringMessage);
@@ -496,24 +505,48 @@ function Bridge({
   // being a reactive dep (avoids the cleanup-cancels-timeout race).
   const steeringRef = useRef<AnyPart[] | null>(null);
   steeringRef.current = steeringMessage;
+  // QUEUED-WHILE-COMMAND latch: once a steering message was seen while a
+  // tool was executing, it stays queued until the run is idle (never
+  // converts back into an abort when the model resumes talking).
+  const steerQueuedRef = useRef(false);
+  // One stopSession per steering message: the effect re-runs on every
+  // `messages` change while busy (talking steer path), and repeated
+  // stopSession calls would keep re-aborting the same run.
+  const steerStopRef = useRef(false);
 
   useEffect(() => {
-    if (!steeringMessage) return;
-    if (status === "submitted" || status === "streaming" || approvalsPending > 0) {
-      // Agent is still running — stop it; the effect will re-fire once
-      // status settles to "ready" and send the queued message then.
-      // stopSession (NOT bare chat.stop()): Chat.stop() is a documented
-      // silent no-op when the status is neither streaming nor submitted —
-      // an agent paused ON an approval card sits at `ready`, so bare stop()
-      // left the steering message queued forever AND the run itself
-      // streaming (stopSession also fires the run's own AbortController
-      // and strips the now-orphaned approval parts).
-      stopSession(sessionId);
+    if (!steeringMessage) {
+      steerQueuedRef.current = false;
+      steerStopRef.current = false;
       return;
     }
-    // Consume the message before sending: reading `steeringRef.current` first
-    // and clearing the store second keeps the value stable across the
-    // re-render that setSteeringMessage(null) triggers.
+    if (status === "submitted" || status === "streaming" || approvalsPending > 0) {
+      // A tool is EXECUTING (part state input-available / approval-responded
+      // - a bash_run in flight, a media job, an MCP call): do NOT abort it.
+      // Latch the queue and wait - the message goes after the run settles.
+      const executing = approvalsPending === 0 && hasExecutingTool(messages);
+      if (executing) steerQueuedRef.current = true;
+      if (steerQueuedRef.current) return;
+      // Talking (streaming text / generating tool args, or parked on an
+      // approval card): steer now. stopSession (NOT bare chat.stop()):
+      // Chat.stop() is a documented silent no-op when the status is neither
+      // streaming nor submitted - an agent paused ON an approval card sits
+      // at `ready`, so bare stop() left the steering message queued forever
+      // AND the run itself streaming (stopSession also fires the run's own
+      // AbortController and strips the now-orphaned approval parts).
+      if (!steerStopRef.current) {
+        steerStopRef.current = true;
+        stopSession(sessionId);
+      }
+      return;
+    }
+    // Idle: consume the message before sending: reading `steeringRef.current`
+    // first and clearing the store second keeps the value stable across the
+    // re-render that setSteeringMessage(null) triggers. This is also the
+    // path a STOP press takes with a queued message: stopSession aborts the
+    // command, the status settles to idle, and the queued message is sent.
+    steerQueuedRef.current = false;
+    steerStopRef.current = false;
     setSessionSteeringMessage(sessionId, null);
     setSteeringMessage(null);
     const parts = steeringRef.current ?? steeringMessage;
@@ -521,7 +554,7 @@ function Bridge({
       role: "user",
       parts,
     });
-  }, [steeringMessage, status, approvalsPending, chat, setSteeringMessage]);
+  }, [steeringMessage, status, approvalsPending, messages, chat, setSteeringMessage]);
 
   // ── Group chat: delegation preamble (Phase 2) ─────────────────────────
   // When this session becomes the group's AGENT coordinator (user action in

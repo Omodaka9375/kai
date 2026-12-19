@@ -199,7 +199,35 @@ describe("/tell routing", () => {
     );
     expect(effect).toContain("status === \"submitted\" || status === \"streaming\" || approvalsPending > 0");
     expect(effect).toContain("stopSession(sessionId);");
-    expect(effect).toContain("[steeringMessage, status, approvalsPending, chat, setSteeringMessage]");
+    // 2026-12-19: `messages` joined the deps so the command-finished
+    // transition re-fires the effect (see the hasExecutingTool guard).
+    expect(effect).toContain(
+      "[steeringMessage, status, approvalsPending, messages, chat, setSteeringMessage]",
+    );
+  });
+
+  it("a message sent during a running command is QUEUED, not a steer (no abort)", async () => {
+    const source = readFileSync(new URL("../ai/components/AgentRunBridge.tsx", import.meta.url), "utf8");
+    const effect = source.slice(
+      source.indexOf("useEffect(() => {", source.indexOf("const steeringMessage")),
+      source.indexOf("// ── Group chat: delegation preamble"),
+    );
+    // The executing-tool branch runs BEFORE any stopSession: it latches the
+    // queue and returns - the command is never aborted (2026-12-19: "it
+    // shouldn't stop the command - it should just do it after").
+    expect(effect).toContain("const executing = approvalsPending === 0 && hasExecutingTool(messages);");
+    expect(effect).toContain("if (executing) steerQueuedRef.current = true;");
+    expect(effect).toContain("if (steerQueuedRef.current) return;");
+    const latchIdx = effect.indexOf("steerQueuedRef.current = true");
+    const stopIdx = effect.indexOf("stopSession(sessionId);");
+    expect(latchIdx).toBeGreaterThan(-1);
+    expect(stopIdx).toBeGreaterThan(latchIdx);
+    // One stopSession per steering message (the effect re-runs on messages).
+    expect(effect).toContain("if (!steerStopRef.current) {");
+    // STOP remains the escape hatch: stopSession aborts, the status settles
+    // to idle, and the idle branch (below) sends the queued message.
+    expect(effect).toContain("setSessionSteeringMessage(sessionId, null);");
+    expect(source).toContain('import { hasExecutingTool } from "../lib/steering";');
   });
 
   it("reuses composer steering when the target agent is busy", async () => {
