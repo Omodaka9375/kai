@@ -67,6 +67,19 @@ describe("CLI agent bridge (Rust cli_agent module)", () => {
     expect(rust).toContain("MAX_LINE_BYTES");
     expect(rust).toContain("truncated");
   });
+
+  it("resolves CLIs in well-known Unix install dirs a GUI launch misses", () => {
+    // macOS launchd hands apps a minimal PATH, so `claude` in Homebrew /
+    // ~/.local/bin is found by the Settings probe (`$SHELL -lc`) but not by
+    // a raw PATH lookup - the user saw Installed + then "not installed" in
+    // chat. Spawn must search the same places and give the child the
+    // augmented PATH (npm shims need node from the same bin dir).
+    expect(rust).toContain("fn unix_extra_search_dirs");
+    expect(rust).toContain('"/opt/homebrew/bin"');
+    expect(rust).toContain('".local/bin"');
+    expect(rust).toContain("fn augmented_path");
+    expect(rust).toContain('cmd.env("PATH", path)');
+  });
 });
 
 describe("CLI agent bridge (TS native bindings)", () => {

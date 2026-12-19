@@ -101,15 +101,100 @@ pub fn is_scrubbed_env_key(name: &str) -> bool {
     SCRUBBED_ENV.iter().any(|k| k.eq_ignore_ascii_case(name))
 }
 
-/// Resolve `program` on PATH. On Windows an npm-style `.cmd`/`.bat` shim
-/// cannot be exec'd directly by CreateProcess — such matches run via
-/// `cmd.exe /C` instead. Returns `(path, use_cmd_shim)`.
-fn resolve_program(program: &str) -> Option<(PathBuf, bool)> {
-    let exts: &[&str] = if cfg!(windows) { &["exe", "cmd", "bat"] } else { &[""] };
+/// Well-known Unix install locations that a GUI-launched KAI does NOT see
+/// on PATH: launchd hands macOS apps a minimal PATH (/usr/bin:/bin:...),
+/// so Homebrew (/opt/homebrew/bin, /usr/local/bin), the Claude native
+/// installer's ~/.local/bin, npm-global / Volta / mise shims etc. are all
+/// invisible to `std::env::var_os("PATH")` — while the Settings probe
+/// (`$SHELL -lc "claude --version"`) finds them through the login shell.
+/// Searching these dirs (deduped, after PATH) keeps spawn and probe in
+/// agreement. Pure (home is a parameter) so it is unit-testable on Windows.
+/// `#[cfg_attr(not(unix), allow(dead_code))]` — only `search_dirs` calls it,
+/// and only on Unix; tests exercise it everywhere.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn unix_extra_search_dirs(home: Option<&std::path::Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = [
+        "/opt/homebrew/bin",            // Homebrew, Apple Silicon
+        "/usr/local/bin",               // Homebrew (Intel), manual installs
+        "/home/linuxbrew/.linuxbrew/bin", // Homebrew on Linux
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    if let Some(home) = home {
+        for sub in [
+            ".local/bin",              // Claude native installer, pipx
+            ".npm-global/bin",         // npm global prefix (common macOS setup)
+            ".npm-packages/bin",
+            ".volta/bin",              // Volta shims (Node CLIs)
+            ".local/share/mise/shims", // mise shims
+            ".yarn/bin",
+        ] {
+            dirs.push(home.join(sub));
+        }
+    }
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+/// PATH dirs first, then (Unix) the well-known install locations a
+/// GUI-launched process misses. Deduped, order-preserving.
+fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
+    #[cfg(unix)]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        for dir in unix_extra_search_dirs(home.as_deref()) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs
+}
+
+/// The search_dirs list joined as a PATH string, so the child (an npm JS
+/// shim needs `node`, a Homebrew binary may need sibling tools) sees the
+/// same locations the resolver searched. Unix only.
+#[cfg(unix)]
+fn augmented_path() -> Option<std::ffi::OsString> {
+    let dirs = search_dirs();
+    if dirs.is_empty() {
+        return None;
+    }
+    std::env::join_paths(dirs).ok()
+}
+
+/// True when `candidate` is a runnable file: a regular file, and on Unix
+/// carrying an execute bit (a non-executable `claude` in a bin dir is not
+/// a CLI, and exec'ing it would only fail later with a worse error).
+fn is_runnable(candidate: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(candidate) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        return meta.permissions().mode() & 0o111 != 0;
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Resolve `program` in `dirs` (first match wins). On Windows an npm-style
+/// `.cmd`/`.bat` shim cannot be exec'd directly by CreateProcess — such
+/// matches run via `cmd.exe /C` instead. Returns `(path, use_cmd_shim)`.
+fn resolve_in_dirs(program: &str, dirs: &[PathBuf]) -> Option<(PathBuf, bool)> {
+    let exts: &[&str] = if cfg!(windows) { &["exe", "cmd", "bat"] } else { &[""] };
     for dir in dirs {
         for ext in exts {
             let candidate = if ext.is_empty() {
@@ -117,7 +202,7 @@ fn resolve_program(program: &str) -> Option<(PathBuf, bool)> {
             } else {
                 dir.join(format!("{program}.{ext}"))
             };
-            if candidate.is_file() {
+            if is_runnable(&candidate) {
                 let shim = cfg!(windows)
                     && candidate
                         .extension()
@@ -128,6 +213,11 @@ fn resolve_program(program: &str) -> Option<(PathBuf, bool)> {
         }
     }
     None
+}
+
+/// Resolve `program` on PATH plus the Unix well-known install dirs.
+fn resolve_program(program: &str) -> Option<(PathBuf, bool)> {
+    resolve_in_dirs(program, &search_dirs())
 }
 
 fn build_command(provider: &str, cwd: Option<&str>, args: &[String]) -> Result<Command, String> {
@@ -165,6 +255,11 @@ fn build_command_for_program(program: &str, cwd: Option<&str>, args: &[String]) 
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0); // own process group so kill reaps the tree
+        // Same PATH the resolver searched, so the child finds its own
+        // runtime (node for an npm shim, siblings from the same bin dir).
+        if let Some(path) = augmented_path() {
+            cmd.env("PATH", path);
+        }
     }
     Ok(cmd)
 }
@@ -374,5 +469,59 @@ mod tests {
         // A program that cannot exist on PATH.
         let err = build_command_for_program("kai-definitely-missing-cli-xyz", None, &[]).unwrap_err();
         assert!(err.contains("not installed"), "{err}");
+    }
+
+    #[test]
+    fn unix_extra_search_dirs_covers_gui_launch_path_gaps() {
+        // macOS GUI launches inherit a launchd PATH without Homebrew or
+        // ~/.local/bin: the status probe (`$SHELL -lc`) finds the CLI but
+        // the raw PATH lookup missed it. The resolver must search these.
+        let home = PathBuf::from("/Users/u");
+        let dirs = unix_extra_search_dirs(Some(&home));
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
+        assert!(dirs.contains(&home.join(".local/bin")));
+        assert!(dirs.contains(&home.join(".npm-global/bin")));
+        // No HOME (headless): the absolute dirs still apply.
+        assert!(!unix_extra_search_dirs(None).is_empty());
+        // Deduped and sorted.
+        let mut sorted = dirs.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(dirs, sorted);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_in_dirs_finds_executable_in_well_known_dir() {
+        let dir = std::env::temp_dir().join(format!("kai-cli-resolve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("claude");
+        std::fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let hit = resolve_in_dirs("claude", std::slice::from_ref(&dir));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(hit, Some((fake, false)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_in_dirs_skips_non_executable_files() {
+        let dir = std::env::temp_dir().join(format!("kai-cli-noexec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("claude");
+        std::fs::write(&fake, "not a binary").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let hit = resolve_in_dirs("claude", std::slice::from_ref(&dir));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(hit, None);
     }
 }
