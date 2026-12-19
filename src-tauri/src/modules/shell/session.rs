@@ -402,6 +402,24 @@ mod cancellation_tests {
     use super::*;
     use std::sync::atomic::Ordering;
 
+    /// Serializes the two fail-closed tests that force the "no kai-sandbox
+    /// distro" answer — the override is a process-wide static, so they must
+    /// not run concurrently.
+    #[cfg(windows)]
+    static SANDBOX_PROBE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Run `body` with the WSL distro probe forced to "not installed", then
+    /// restore the real probe BEFORE any assertion can panic (a leaked
+    /// override would hide a real distro from every later test).
+    #[cfg(windows)]
+    fn with_no_sandbox_distro<T>(body: impl FnOnce() -> T) -> T {
+        let _lock = SANDBOX_PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::modules::sandbox::wsl::set_distro_installed_for_tests(Some(false));
+        let out = body();
+        crate::modules::sandbox::wsl::set_distro_installed_for_tests(None);
+        out
+    }
+
     #[cfg(windows)]
     #[test]
     fn missing_sandbox_runner_fails_closed_instead_of_running_unconfined() {
@@ -410,9 +428,9 @@ mod cancellation_tests {
         // the old behavior fell back to the host PowerShell and ran the raw
         // command unconfined, silently voiding the sandbox.
         let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
-        let session = ShellSession::new(cwd, WorkspaceEnv::Local);
-        let error = session
-            .run(
+        let res = with_no_sandbox_distro(|| {
+            let session = ShellSession::new(cwd, WorkspaceEnv::Local);
+            session.run(
                 "Write-Output 'must-not-run'".to_string(),
                 None,
                 None,
@@ -420,7 +438,8 @@ mod cancellation_tests {
                 Some(("C:/definitely-missing-kai-sandbox", false)),
                 None,
             )
-            .expect_err("a missing sandbox runner must fail closed");
+        });
+        let error = res.expect_err("a missing sandbox runner must fail closed");
         assert!(error.contains("sandbox"), "{error:?}");
     }
 
@@ -430,9 +449,9 @@ mod cancellation_tests {
         // readOnly is the untrusted-project DEFAULT — it must not be the one
         // mode that skips the OS wall (the 2026-12-17 review hole).
         let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
-        let session = ShellSession::new(cwd, WorkspaceEnv::Local);
-        let error = session
-            .run(
+        let res = with_no_sandbox_distro(|| {
+            let session = ShellSession::new(cwd, WorkspaceEnv::Local);
+            session.run(
                 "Write-Output 'must-not-run'".to_string(),
                 None,
                 None,
@@ -440,7 +459,8 @@ mod cancellation_tests {
                 Some(("C:/definitely-missing-kai-sandbox", true)),
                 None,
             )
-            .expect_err("readOnly must fail closed when the runner is missing");
+        });
+        let error = res.expect_err("readOnly must fail closed when the runner is missing");
         assert!(error.contains("sandbox"), "{error:?}");
     }
 

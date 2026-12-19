@@ -93,9 +93,38 @@ pub fn distro_installed() -> bool {
     list.lines().map(str::trim).any(|name| name == DISTRO_NAME)
 }
 
+/// Test-only override for [`distro_installed_cached`]: 0 = use the real
+/// probe, 1 = force installed, 2 = force not installed. The fail-closed
+/// root-cause tests (shell/session.rs) need the "runner missing" answer on
+/// a box where the distro IS installed (dev machines), so they must not
+/// depend on the host's WSL state.
+#[cfg(all(windows, test))]
+static TEST_INSTALLED_OVERRIDE: AtomicU8 = AtomicU8::new(0);
+
+/// Test seam: force the installed probe (None = back to the real probe).
+/// Session tests hold a lock around it — the static is process-wide.
+#[cfg(all(windows, test))]
+pub fn set_distro_installed_for_tests(v: Option<bool>) {
+    TEST_INSTALLED_OVERRIDE.store(
+        match v {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
 /// Cached variant for the per-command hot path.
 #[cfg(windows)]
 pub fn distro_installed_cached() -> bool {
+    #[cfg(test)]
+    {
+        let forced = TEST_INSTALLED_OVERRIDE.load(Ordering::Relaxed);
+        if forced != 0 {
+            return forced == 1;
+        }
+    }
     match INSTALLED.load(Ordering::Relaxed) {
         1 => return true,
         2 => return false,
