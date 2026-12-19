@@ -4,6 +4,12 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.2.2]
+
+- Telegram assistant: the KAI control plane (`kai_control`) is now grantable to the personal assistant (Settings > Assistant, Execute tier, off by default) - list projects / sessions / tabs, read a session transcript, check chat status, prompt or stop a BOUND project's agent, list and answer its approval cards, all from Telegram. No approval cards exist on the headless path, so a gate stands in for them: read actions are an explicit allowlist, `chat.send` / `chat.stop` / `approval.respond` work only for projects the owner bound via "Send to Assistant" (matched by project id, so the same path in a different WSL distro never matches), and desktop reconfiguration (project/session/tab/settings mutations, group actions) is refused. Refusals are audited.
+- Control plane: new read action `usage.summary` - API spend / requests / tokens from the usage ledger with an optional `sinceDays` window (same aggregation as the Cost Tracker; subscription-CLI rows count tokens, never dollars; reports `truncated` when the ledger read cap cuts the window short).
+- Approvals from Telegram: approvals raised in a session the desktop switched to after binding are now listed and answerable (`/approvals` and the control gate resolve the same bound-session set).
+
 ## [4.2.1]
 
 - Fix: subscription CLI providers (Claude Code / Codex) now resolve on macOS and Linux when KAI is launched from the desktop. The Settings status card probed through a login shell, which finds `claude` in Homebrew or `~/.local/bin`, but the chat spawn searched only the minimal PATH a GUI launch inherits - so the card showed "Installed" and the turn failed with "not installed or not on PATH". The spawn now also searches `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and the npm-global / Volta / mise shim dirs, and passes the augmented PATH to the child.
