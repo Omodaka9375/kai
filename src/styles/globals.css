@@ -418,10 +418,26 @@ html *::-webkit-scrollbar {
     transform: translateY(-2px);
   }
 }
+/* REDUCED MOTION (2026-12-20 report: "the three dots are just static,
+   nothing moving"). Windows "Animation effects: off" reports
+   prefers-reduced-motion: reduce to WebView2 (HKCU ... WindowMetrics
+   MinAnimate=0), so the old `animation: none` froze the dots into three
+   dead dots. Fall back to an OPACITY-ONLY pulse instead: no translate
+   movement (what reduced-motion is meant to avoid), but the dots still
+   visibly breathe while the agent is thinking. */
+@keyframes kai-typing-dot-fade {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+  }
+  30% {
+    opacity: 1;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .kai-typing-dots span {
-    animation: none;
-    opacity: 0.6;
+    animation: kai-typing-dot-fade 1.2s ease-in-out infinite;
   }
 }
 

@@ -48,16 +48,28 @@ describe("thinking dots — pure CSS animation", () => {
     expect(block).not.toMatch(/box-shadow|width|height|top:|left:|\bcolor\b/);
   });
 
-  it("prefers-reduced-motion freezes the dots", () => {
-    // Search from the dots rule onward: the file has an earlier
-    // prefers-reduced-motion block for .kai-card-glow.
+  it("prefers-reduced-motion swaps to an opacity-only pulse (NOT frozen)", () => {
+    // 2026-12-20 report: "the dots are just static, nothing moving". Windows
+    // "Animation effects: off" reports prefers-reduced-motion: reduce to
+    // WebView2 (MinAnimate=0), so the old `animation: none` froze the dots.
+    // The fallback must still animate, using opacity ONLY (no transform).
     const from = css.indexOf(".kai-typing-dots span");
     expect(from).toBeGreaterThan(-1);
     const idx = css.indexOf("@media (prefers-reduced-motion: reduce)", from);
     expect(idx).toBeGreaterThan(-1);
-    const tail = css.slice(idx, idx + 400);
+    const tail = css.slice(idx, idx + 500);
     expect(tail).toContain(".kai-typing-dots span");
-    expect(tail).toContain("animation: none");
+    expect(tail).toContain("animation: kai-typing-dot-fade");
+    expect(tail).not.toContain("animation: none");
+    // The fade keyframe has no transform: reduced motion stays movement-free.
+    const fadeStart = css.indexOf("@keyframes kai-typing-dot-fade");
+    expect(fadeStart).toBeGreaterThan(-1);
+    const fadeBlock = css.slice(fadeStart, css.indexOf("}", fadeStart) + 1);
+    // Grab both blocks (30% rule follows the first 0%/100% block).
+    const fadeFull = css.slice(fadeStart, fadeStart + 260);
+    expect(fadeBlock).toContain("opacity");
+    expect(fadeFull).toContain("opacity");
+    expect(fadeFull).not.toContain("transform");
   });
 });
 
