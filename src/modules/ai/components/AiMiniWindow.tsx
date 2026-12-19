@@ -65,7 +65,7 @@ import { useProjectRailItems } from "@/app/projectsMenu";
 import { projectIconFillCss } from "@/modules/workspace/projectIcons";
 import { usePlanStore } from "../store/planStore";
 import { AgentSwitcher } from "./AgentSwitcher";
-import { AiChatView, GameOfLifeSpinner } from "./AiChat";
+import { AiChatView, ThinkingDots } from "./AiChat";
 import { installChatZoomShortcuts } from "../lib/chatFont";
 import { PlanDiffReview } from "./PlanDiffReview";
 import { TodoStrip } from "./TodoStrip";
@@ -368,7 +368,7 @@ function Body({
           // Heavy transcript deferred past the switch commit - paint the
           // shell now, fill the history on the next idle.
           <div className="flex flex-1 items-center justify-center">
-            <GameOfLifeSpinner />
+            <ThinkingDots />
           </div>
         )}
       </div>

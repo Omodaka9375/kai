@@ -659,7 +659,7 @@ export function AiChatView({
         )}
         {showSpinner && (
           <div className="flex justify-center text-xs text-muted-foreground">
-            <GameOfLifeSpinner />
+            <ThinkingDots />
           </div>
         )}
         {showDone && (
@@ -1407,108 +1407,21 @@ export function buildPartGroups(
   return out;
 }
 
-const GOL_WIDTH = 24;
-const GLIDER_PATTERN = [[0, 0], [1, 1], [2, 1], [0, 2], [1, 0]];
-
-function seedGolRow(): number[] {
-  const arr = Array(GOL_WIDTH).fill(0);
-  const startX = Math.floor(Math.random() * (GOL_WIDTH - 4));
-  for (const [dx] of GLIDER_PATTERN) {
-    arr[(startX + dx) % GOL_WIDTH] = 1;
-  }
-  for (let i = 0; i < GOL_WIDTH / 6; i++) {
-    arr[Math.floor(Math.random() * GOL_WIDTH)] = 1;
-  }
-  return arr;
-}
-
-function stepGol(prev: number[]): number[] {
-  const next = Array(GOL_WIDTH).fill(0);
-  const w = GOL_WIDTH;
-  for (let x = 0; x < w; x++) {
-    const n =
-      prev[(x - 1 + w) % w] + prev[x] + prev[(x + 1) % w] +
-      prev[(x - 1 + w) % w] + prev[(x + 1) % w] +
-      prev[(x - 1 + w) % w] + prev[x] + prev[(x + 1) % w];
-    const cur = prev[x];
-    next[x] = (cur && (n === 2 || n === 3)) || (!cur && n === 3) ? 1 : 0;
-  }
-  const sum = next.reduce((a, b) => a + b, 0);
-  if (sum === 0 || next.every((v, i) => v === prev[i])) return seedGolRow();
-  return next;
-}
-
-/** Game-of-Life thinking spinner. 2026-12-17 perf pass: drives the DOM
- *  DIRECTLY (refs) on a 10 Hz self-scheduling timer instead of setState per
- *  tick - the old version re-rendered the whole AiChat subtree 10 times a
- *  second while thinking. Pauses while the window is hidden and always stops
- *  on unmount (no main-thread leak, no idle timer in the background). */
-export function GameOfLifeSpinner() {
-  const containerRef = useRef<HTMLSpanElement | null>(null);
-  const cellsRef = useRef<Array<HTMLSpanElement | null>>([]);
-
-  useEffect(() => {
-    const cells = cellsRef.current;
-    const paint = (row: number[]) => {
-      for (let i = 0; i < row.length; i++) {
-        const el = cells[i];
-        if (!el) continue;
-        const on = row[i] === 1;
-        el.textContent = on ? "█" : "\u00A0";
-        el.className = cn(
-          "transition-colors duration-100",
-          on ? "text-primary" : "text-muted-foreground/35",
-        );
-      }
-    };
-    let row = seedGolRow();
-    paint(row);
-
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = () => {
-      if (timer !== null) return;
-      timer = setTimeout(() => {
-        timer = null;
-        if (typeof document !== "undefined" && document.hidden) return;
-        row = stepGol(row);
-        paint(row);
-        schedule();
-      }, 100);
-    };
-    const onVis = () => {
-      if (typeof document === "undefined") return;
-      if (document.hidden) {
-        if (timer !== null) {
-          clearTimeout(timer);
-          timer = null;
-        }
-      } else {
-        schedule();
-      }
-    };
-    schedule();
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, []);
-
+/** Thinking indicator: three typing dots, like a messenger. Pure CSS — one
+ *  keyframe (opacity + transform, compositor-only) so there is NO JS timer,
+ *  no React re-render, no per-cell DOM writes, and nothing to keep in sync
+ *  with visibility (the compositor pauses the animation for hidden windows;
+ *  prefers-reduced-motion freezes it to a static row in globals.css). */
+export function ThinkingDots() {
   return (
     <span
-      ref={containerRef}
-      className="inline-flex items-center gap-[1px] font-mono text-[10px] text-muted-foreground/60 select-none tracking-normal"
+      className="kai-typing-dots inline-flex items-center gap-1.5 text-muted-foreground/70 select-none"
+      role="status"
+      aria-label="Assistant is thinking"
     >
-      {Array.from({ length: GOL_WIDTH }, (_, idx) => (
-        <span
-          key={idx}
-          ref={(el) => {
-            cellsRef.current[idx] = el;
-          }}
-        >
-          {"\u00A0"}
-        </span>
-      ))}
+      <span />
+      <span />
+      <span />
     </span>
   );
 }

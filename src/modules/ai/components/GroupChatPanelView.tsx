@@ -1160,18 +1160,17 @@ function ActivityStrip({ group }: { group: GroupChat }) {
   );
 }
 
-/** Three bouncing dots — the chat-app "typing" affordance. */
+/** Three bouncing dots — the chat-app "typing" affordance. Pure CSS (the
+ *  shared .kai-typing-dots keyframe in globals.css): no JS animation loop. */
 function TypingDots() {
   return (
-    <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
-      {[0, 1, 2].map((i) => (
-        <motion.span
-          key={i}
-          className="size-1 rounded-full bg-foreground/60"
-          animate={{ y: [0, -2, 0], opacity: [0.4, 1, 0.4] }}
-          transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.15 }}
-        />
-      ))}
+    <span
+      className="kai-typing-dots flex shrink-0 items-center gap-0.5 text-foreground/60"
+      aria-hidden
+    >
+      <span />
+      <span />
+      <span />
     </span>
   );
 }
