@@ -4,6 +4,10 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.2.1]
+
+- Fix: subscription CLI providers (Claude Code / Codex) now resolve on macOS and Linux when KAI is launched from the desktop. The Settings status card probed through a login shell, which finds `claude` in Homebrew or `~/.local/bin`, but the chat spawn searched only the minimal PATH a GUI launch inherits - so the card showed "Installed" and the turn failed with "not installed or not on PATH". The spawn now also searches `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and the npm-global / Volta / mise shim dirs, and passes the augmented PATH to the child.
+
 ## [4.2.0]
 
 - Subscription CLI providers (Option A, docs/subscription-oauth.md section 8): `claude-cli` (Claude Code) and `codex-cli` (Codex) as first-class keyless chat providers - the user's Claude Pro/Max or ChatGPT subscription backs the run through the official CLI, never an API key (Rust bridge scrubs provider API-key env vars so the subscription always bills).
