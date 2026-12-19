@@ -18,6 +18,17 @@ All notable changes to the KAI terminal emulator project are documented in this 
 - Resume after restart: the CLI conversation id is persisted per KAI session - Claude `--resume`, Codex `thread/resume` - so a respawned process continues the thread.
 - Stop path fixes: the abort listener is detached at settle (a later run no longer kills a shared driver), already-aborted signals honoured, dead drivers reaped before reuse; Codex `thread/started` reads the documented `params.thread.id` shape.
 - CLI approval cards are human: CLI tool names (`Bash`, `Edit`, `Write`, `commandExecution`, `fileChange`, `permissions`) get friendly card titles (`Run command (CLI)`, `Edit file (CLI)`) and the command/path detail renders as a code block instead of a JSON dump; CLI commands get the same shell-analyzer warnings. Settings hides "Test model" for CLI providers, and the model picker chips read `Claude CLI` / `Codex CLI`.
+- Settings: the "Subscription CLIs" block now sits directly under Cloud providers (above the Local / LAN endpoint), and the Codex status card reads "Codex (subscription)".
+- Media: Google image model upgraded to Nano Banana 3 (`gemini-nano-banana-3`) with the official NB3 aspect ratios and quality tiers (auto -> 1K, high -> 2K, max -> 8K), plus the full NB3 feature set on `generate_image`: transparent backgrounds, hard mask-based edits (`maskPath`), layer decomposition (`decompose`), dense perception (`perception`), layering to SVG (`svg_layering`), direct upscaling (`task`), thinking levels, and multi-turn chaining (`previousInteractionId` + `store`).
+- Media: new `generate_image_batch` tool - up to 16 prompts in one asynchronous Google Batch job (50% cheaper), created by `requests[]` and polled by `batchName`.
+- MemoChain: capped fold ceiling at 125k tokens for local + no-discount cloud models, now tunable in Settings -> Models (`memoChainHotCeiling`, 20k-500k).
+- Cost tracker: "Saved" / "Without MemoChain" now follow the range selector, and the savings breakdown names which model produced them.
+- Performance: session search offloads scoring to a Web Worker, one shared visibility-aware 1s ticker replaces per-card intervals, animations are compositor-only (no box-shadow keyframes, narrow transition properties).
+- Fix: session search no longer freezes the app - the Rust side greps session archives with a bounded byte budget and caches the append-dedup map instead of pulling every transcript across IPC.
+- Fix: AI chat jitter while typing or streaming - instant scroll-to-bottom, composer height transitions suppressed during typing, layout-effect textarea autoresize.
+- Security: sandbox L2 is now fail-closed for BOTH confined modes (read-only gets an OS profile too: Linux bwrap `--ro-bind / /`, macOS Seatbelt read-only + write subpath, WSL) and a missing runner refuses the command instead of running it unconfined; the untrusted-project read-only seed only applies when a runner exists.
+- Security: Windows control-socket token file gets an owner-only protected DACL, and the Mermaid / DOCX preview HTML sinks are sanitized with DOMPurify.
+- macOS: traffic lights re-centered in the header (config + settings window), header padding made rail-aware; Linux TrustStrip points at the package manager instead of a dead-end Sandbox panel.
 
 ## [4.1.0]
 
