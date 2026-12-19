@@ -30,6 +30,7 @@ import {
   checkShellCommand,
   powerShellFileSurgeryHint,
   powerShellBackslashQuoteHint,
+  powerShellBashDollarHint,
 } from "../lib/security";
 import { IS_WINDOWS } from "@/lib/platform";
 import { checkShellSandbox, sandboxConfinement, type SandboxOverride } from "../lib/sandbox";
@@ -882,6 +883,10 @@ export function buildWatchTools(ctx: ToolContext) {
           ? powerShellBackslashQuoteHint(command)
           : null;
         if (quoteHint) return { error: quoteHint };
+        const dollarHint = IS_WINDOWS && ctx.workspaceEnv?.kind !== "wsl"
+          ? powerShellBashDollarHint(command)
+          : null;
+        if (dollarHint) return { error: dollarHint };
         if (mode === "fire_on_match") {
           const check = evaluateConditionChecked(condition, {
             exit_code: 0,

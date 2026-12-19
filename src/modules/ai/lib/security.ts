@@ -622,6 +622,99 @@ export function powerShellBackslashQuoteHint(command: string): string | null {
   );
 }
 
+/**
+ * Windows PowerShell bash-style `\$` escape guard (2026-12-20).
+ *
+ * THE BUG (same root as the backslash-quote guard above, other symptom):
+ * models write bash-style `\$` inside a PowerShell double-quoted string —
+ *   ssh host "for v in \$(docker volume ls -q); do p=\$(docker volume inspect -f '{{.Mountpoint}}' \$v); ..."
+ * In PowerShell a backslash is NOT an escape inside double quotes. The
+ * string keeps the literal `\` AND PowerShell evaluates `$(...)` and `$var`
+ * LOCALLY before ssh ever starts: the remote command is mangled
+ * (`\$v` -> `\` + local `$v`), and every `\$(...)` EXECUTES ON THE LOCAL
+ * MACHINE (reported: `docker ...` ran locally, "docker is not recognized").
+ *
+ * Detection: inside a PowerShell double-quoted string (same walker rules as
+ * the backslash-quote guard — backtick escapes, `""` is a literal quote,
+ * single-quoted text and here-string bodies are literal and skipped), flag
+ * `\$` followed by `(`, `{`, or an identifier start (`[A-Za-z_]`). A
+ * backslash before `$` never prevents expansion, so in those shapes it is
+ * always a bash habit with a wrong result. `"\$"` at end of string, `"\$1"`
+ * (a digit cannot start a PS variable), and a backtick-escaped `` `\ `` are
+ * NOT flagged.
+ *
+ * PowerShell-ONLY: callers gate it on the Windows-local workspace (Unix/WSL
+ * shells treat `\$` as a literal `$` correctly).
+ */
+export function powerShellBashDollarHint(command: string): string | null {
+  // Here-string bodies are literal text — blank them out (same reason as
+  // the backslash-quote guard: the recommended fix must never be flagged).
+  const src = blankPowerShellHereStrings(command);
+  const n = src.length;
+  let i = 0;
+  let inSingle = false;
+  let hit = false;
+  while (i < n && !hit) {
+    const ch = src[i];
+    if (inSingle) {
+      if (ch === "'") {
+        if (src[i + 1] === "'") {
+          i += 2; // doubled quote = literal quote inside a PS single-quoted string
+          continue;
+        }
+        inSingle = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      // Walk a PowerShell double-quoted string to its closing quote.
+      let j = i + 1;
+      while (j < n) {
+        const c = src[j];
+        if (c === "`") {
+          j += 2; // backtick escapes the next char (including `` `$ ``)
+          continue;
+        }
+        if (c === '"') {
+          if (src[j + 1] === '"') {
+            j += 2; // "" = literal quote
+            continue;
+          }
+          j += 1;
+          break;
+        }
+        if (c === "\\" && src[j + 1] === "$") {
+          const after = src[j + 2] ?? "";
+          // `$(...)`, `${...}`, or `$name` — bash-style escaped expansion
+          // that PowerShell will evaluate locally anyway.
+          if (after === "(" || after === "{" || /[A-Za-z_]/.test(after)) {
+            hit = true;
+            break;
+          }
+        }
+        j += 1;
+      }
+      i = j;
+      continue;
+    }
+    i += 1;
+  }
+  if (!hit) return null;
+  return (
+    "[Kai hint: inside a PowerShell double-quoted string a backslash does NOT escape $. PowerShell keeps the backslash AND still evaluates $(...) / $var LOCALLY before the command runs — your `\\$(...)` EXECUTED ON THIS MACHINE (e.g. `docker ...` ran locally instead of on the ssh host) and `\\$v` was silently expanded to empty. " +
+    "Fixes, most reliable first: (1) wrap the remote script in SINGLE quotes — PowerShell single-quoted strings are literal, so the remote shell expands its own $vars: ssh host 'for v in $(docker volume ls -q); do p=$(docker volume inspect -f ''{{.Mountpoint}}'' $v); echo $v; done' (a literal single quote inside is two: ''); " +
+    "(2) if you need a LOCAL value in the remote command (e.g. a password), keep the remote script single-quoted and feed the value through stdin/env instead of embedding it, or close the quote and concatenate: $pw = $env:SUDO_PW; ssh host ('echo ' + \"'$pw'\" + ' | sudo -S -p '''' du -sh /data'); " +
+    "(3) inside double quotes stop expansion with a BACKTICK before $ (`` `$ ``), never a backslash; " +
+    "(4) for big payloads write_file the script and pipe it: Get-Content script.sh -Raw | ssh host 'bash -s'. Do not write a helper script to work around this - fix the quoting.]"
+  );
+}
+
 export function checkShellCommand(cmd: string): SafetyResult {
   const c = cmd.trim();
   if (c.length === 0) {

@@ -5,6 +5,7 @@ import {
   checkShellCommand,
   powerShellFileSurgeryHint,
   powerShellBackslashQuoteHint,
+  powerShellBashDollarHint,
   checkWritable,
 } from "./security";
 
@@ -351,6 +352,56 @@ describe("powerShellBackslashQuoteHint — backslash-quote argument splitting (2
       "Write-Output $json",
     ].join("\n");
     expect(powerShellBackslashQuoteHint(here)).toBeNull();
+  });
+});
+
+describe("powerShellBashDollarHint — bash-style \\$ inside double quotes (2026-12-20)", () => {
+  it("flags the reported ssh command whose \\$(...) ran docker LOCALLY", () => {
+    // PowerShell evaluated $(docker volume ls -q) on the Windows box (the
+    // string still has the backslash), so docker was not found locally.
+    const command =
+      '$pw = $env:SUDO_PW; ssh bane@sparky.local "for v in \\$(docker volume ls -q); do p=\\$(docker volume inspect -f \'{{.Mountpoint}}\' \\$v); s=\\$(echo \'$pw\' | sudo -S -p \'\' du -sh \\$p 2>/dev/null | cut -f1); echo \\$s \\$v; done"';
+    const hint = powerShellBashDollarHint(command);
+    expect(hint).toContain("PowerShell");
+    expect(hint).toContain("LOCALLY");
+    expect(hint).toContain("SINGLE quotes");
+    expect(hint).toContain("helper script");
+  });
+
+  it("flags \\${...} and bare \\$name too (PowerShell expands both locally)", () => {
+    expect(powerShellBashDollarHint('ssh h "echo \\${HOME}"')).not.toBeNull();
+    expect(powerShellBashDollarHint('ssh h "echo \\$v"')).not.toBeNull();
+  });
+
+  it("passes the single-quoted remote script (the recommended fix)", () => {
+    expect(
+      powerShellBashDollarHint(
+        "ssh bane@sparky.local 'for v in $(docker volume ls -q); do echo $v; done'",
+      ),
+    ).toBeNull();
+  });
+
+  it("passes a backtick-escaped dollar inside double quotes (PS stop-expansion)", () => {
+    expect(powerShellBashDollarHint('ssh h "echo `$(date) `$v"')).toBeNull();
+  });
+
+  it("passes a backslash NOT before a dollar (a Windows path)", () => {
+    expect(powerShellBashDollarHint('Get-ChildItem "C:\\Users\\me"')).toBeNull();
+  });
+
+  it("passes \\$ at end of string and \\$1 (a digit cannot start a PS variable)", () => {
+    expect(powerShellBashDollarHint('Write-Output "price \\$"')).toBeNull();
+    expect(powerShellBashDollarHint('Write-Output "\\$1"')).toBeNull();
+  });
+
+  it("passes ordinary PowerShell $env: / $(...) uses outside a bash-style \\$", () => {
+    expect(powerShellBashDollarHint("$pw = $env:SUDO_PW; Write-Output $pw")).toBeNull();
+    expect(powerShellBashDollarHint("ssh host 'echo $HOME'")).toBeNull();
+  });
+
+  it("does not flag a here-string body containing \\$( (literal text)", () => {
+    const here = ['$script = @"', "for v in \\$(docker volume ls -q); do echo \\$v; done", '"@', "ssh host $script"].join("\n");
+    expect(powerShellBashDollarHint(here)).toBeNull();
   });
 });
 

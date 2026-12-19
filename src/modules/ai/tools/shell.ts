@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { native } from "../lib/native";
-import { checkShellCommand, powerShellFileSurgeryHint, powerShellBackslashQuoteHint } from "../lib/security";
+import { checkShellCommand, powerShellFileSurgeryHint, powerShellBackslashQuoteHint, powerShellBashDollarHint } from "../lib/security";
 import { IS_WINDOWS } from "@/lib/platform";
 import { checkShellSandbox, sandboxConfinement } from "../lib/sandbox";
 import { withExclusiveLock } from "../lib/mutationLock";
@@ -309,6 +309,13 @@ export function buildShellTools(ctx: ToolContext) {
           ? powerShellBackslashQuoteHint(command)
           : null;
         if (quoteHint) return { error: quoteHint };
+        // Windows-local only: bash-style `\$` inside double quotes makes
+        // PowerShell evaluate $(...) LOCALLY (2026-12-20: ssh ... "for v in
+        // \$(docker ...)" ran docker on this machine, not the remote host).
+        const dollarHint = IS_WINDOWS && ctx.workspaceEnv?.kind !== "wsl"
+          ? powerShellBashDollarHint(command)
+          : null;
+        if (dollarHint) return { error: dollarHint };
         const sandbox = await checkShellSandbox(command, await sandboxOverrideForContext(ctx));
         if (!sandbox.ok) return { error: sandbox.reason };
         // Check abort before any work — agent was stopped before we started.
@@ -521,6 +528,10 @@ export function buildShellTools(ctx: ToolContext) {
           ? powerShellBackslashQuoteHint(command)
           : null;
         if (quoteHint) return { error: quoteHint };
+        const dollarHint = IS_WINDOWS && ctx.workspaceEnv?.kind !== "wsl"
+          ? powerShellBashDollarHint(command)
+          : null;
+        if (dollarHint) return { error: dollarHint };
         const sandbox = await checkShellSandbox(command, await sandboxOverrideForContext(ctx));
         if (!sandbox.ok) return { error: sandbox.reason };
         const effectiveCwd = cwd ?? ctx.getCwd();
