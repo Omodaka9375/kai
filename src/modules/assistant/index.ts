@@ -53,6 +53,7 @@ import { buildTools } from "@/modules/ai/tools/tools";
 import type { ToolContext } from "@/modules/ai/tools/context";
 import { getSessionFenceState } from "@/modules/ai/lib/transport";
 import { GROUP_ALLOWED_TOOLS, isToolAllowed } from "./toolCatalog";
+import { withAssistantControlGate } from "./controlGate";
 import { BUILTIN_AGENTS, loadAgents } from "@/modules/ai/lib/agents";
 import { toSpeechText, splitForSpeech, transcribeLocal } from "@/modules/ai/lib/voiceTts";
 import { proxyFetch } from "@/modules/ai/lib/proxyFetch";
@@ -454,6 +455,10 @@ export function describeAssistantCapabilities(
   if (allowed.has("watch_create")) groups.push("periodic watches");
   if (allowed.has("generate_image")) groups.push("image generation");
   if (allowed.has("generate_video")) groups.push("video generation");
+  if (allowed.has("kai_control"))
+    groups.push(
+      "KAI control (list projects/sessions/tabs, read transcripts, check status, chat.send/chat.stop/approval.respond for BOUND projects only)",
+    );
   if (mcpCount > 0) groups.push(`${mcpCount} MCP server toolset(s)`);
   if (groups.length === 0)
     return "You currently have NO tools enabled — answer from the conversation and say so when a task would need one.";
@@ -589,6 +594,20 @@ export async function runAssistantTurn(
   // toolCatalog/HARD_EXCLUDED + the tool's own input checks.
   for (const [id, tool] of Object.entries(all)) {
     if (!isToolAllowed(id, allowed)) continue;
+    // CONTROL PLANE (2026-12-19): the desktop kai_control card is replaced by
+    // the BOUND-PROJECT gate (controlGate.ts) — reads stay open, chat.send/
+    // chat.stop/approval.respond are limited to projects the owner bound for
+    // Telegram from the desktop session menu, everything else is refused.
+    // The gate wraps execute BEFORE the approval-strip so a headless turn
+    // can never drive an unbound session.
+    if (id === "kai_control") {
+      auditAppend(AUDIT_KINDS.assistantExec, "telegram-auto-run", id, "");
+      tools[id] = withAssistantControlGate({
+        ...(tool as Record<string, unknown>),
+        needsApproval: undefined,
+      });
+      continue;
+    }
     if ((tool as { needsApproval?: boolean }).needsApproval === true) {
       // One audit entry per granted auto-run tool per turn: proves the
       // write/execute tier was ACTIVE for this Telegram-originated turn

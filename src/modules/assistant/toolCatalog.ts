@@ -172,6 +172,12 @@ export const TOOL_CATALOG: readonly ToolEntry[] = [
     blurb: "Schedule a recurring command watch.",
   },
   { name: "watch_kill", tier: "execute", blurb: "Stop a watch." },
+  {
+    name: "kai_control",
+    tier: "execute",
+    blurb:
+      "Observe and drive KAI itself: list projects/sessions/tabs, read a session transcript, check chat status, send to or stop a BOUND project's agent, list/answer its approval cards (controlGate.ts: bound projects only).",
+  },
 ] as const;
 
 export const TIER_LABELS: Record<ToolTier, string> = {

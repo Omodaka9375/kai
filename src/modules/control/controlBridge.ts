@@ -512,6 +512,38 @@ const handlers: Record<string, Handler> = {
     return { approvalId, approved };
   },
 
+  "usage.summary": async (args) => {
+    // READ: cost/token spend from the append-only usage ledger (same source
+    // the Cost Tracker UI reads). Optional sinceDays window (1-365; default
+    // 7). Local-endpoint and subscription-CLI rules are the ledger's own
+    // (aggregateUsage): plan rows count tokens, never dollars.
+    const rawDays = Number(args.sinceDays ?? 7);
+    const sinceDays = Number.isFinite(rawDays)
+      ? Math.max(1, Math.min(Math.round(rawDays), 365))
+      : 7;
+    const { readUsageLedger, aggregateUsage } = await import(
+      "@/modules/ai/lib/usageLedger"
+    );
+    const rows = await readUsageLedger(60_000);
+    const cutoff = Date.now() - sinceDays * 86_400_000;
+    const scoped = rows.filter((r) => (r.ts ?? 0) >= cutoff);
+    const report = aggregateUsage(scoped);
+    return {
+      sinceDays,
+      requests: report.totals.requests,
+      spentUsd: report.totals.spentUsd,
+      savedUsd: report.totals.savedUsd,
+      unpricedRequests: report.totals.unpricedRequests,
+      perModel: report.perModel.slice(0, 12).map((m) => ({
+        modelId: m.modelId,
+        provider: m.provider,
+        requests: m.requests,
+        spentUsd: m.spentUsd,
+        tokens: m.tokens,
+      })),
+    };
+  },
+
   "group.list": async () => {
     const { getGroups } = await import("@/modules/ai/store/groupChatStore");
     return {

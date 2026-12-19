@@ -56,7 +56,9 @@ export type ControlAction =
   // ── group surface (P2) ────────────────────────────────────────────
   | { action: "group.list" }
   | { action: "group.send"; groupId: string; text: string; targetProjectId?: string }
-  | { action: "group.end"; groupId: string };
+  | { action: "group.end"; groupId: string }
+  // ── usage surface (READ, 2026-12-19) ──────────────────────────────
+  | { action: "usage.summary"; sinceDays?: number };
 
 export type ControlActionInput =
   | { action: "project.list"; args?: undefined }
@@ -87,7 +89,8 @@ export type ControlActionInput =
     }
   | { action: "group.list"; args?: undefined }
   | { action: "group.send"; args: { groupId: string; text: string; targetProjectId?: string } }
-  | { action: "group.end"; args: { groupId: string } };
+  | { action: "group.end"; args: { groupId: string } }
+  | { action: "usage.summary"; args?: { sinceDays?: number } };
 
 /** Wire shape the bridge receives (event payload). */
 export type ControlRequestPayload = {
@@ -130,6 +133,7 @@ export const CONTROL_ACTIONS: readonly string[] = [
   "group.list",
   "group.send",
   "group.end",
+  "usage.summary",
   "catalog",
 ] as const;
 
