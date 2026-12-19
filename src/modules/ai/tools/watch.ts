@@ -29,6 +29,7 @@ import { nativeForContext, sandboxOverrideForContext, type ToolContext } from ".
 import {
   checkShellCommand,
   powerShellFileSurgeryHint,
+  powerShellBackslashQuoteHint,
 } from "../lib/security";
 import { IS_WINDOWS } from "@/lib/platform";
 import { checkShellSandbox, sandboxConfinement, type SandboxOverride } from "../lib/sandbox";
@@ -877,6 +878,10 @@ export function buildWatchTools(ctx: ToolContext) {
           ? powerShellFileSurgeryHint(command)
           : null;
         if (surgeryHint) return { error: surgeryHint };
+        const quoteHint = IS_WINDOWS && ctx.workspaceEnv?.kind !== "wsl"
+          ? powerShellBackslashQuoteHint(command)
+          : null;
+        if (quoteHint) return { error: quoteHint };
         if (mode === "fire_on_match") {
           const check = evaluateConditionChecked(condition, {
             exit_code: 0,

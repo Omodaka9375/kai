@@ -4,6 +4,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../lib/security", () => ({
   checkShellCommand: vi.fn(() => ({ ok: true })),
   powerShellFileSurgeryHint: vi.fn(() => null),
+  powerShellBackslashQuoteHint: vi.fn(() => null),
 }));
 vi.mock("../lib/sandbox", () => ({
   checkShellSandbox: vi.fn(async () => ({ ok: true })),

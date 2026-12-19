@@ -498,6 +498,130 @@ export function powerShellFileSurgeryHint(command: string): string | null {
   return "Use edit/batch_edit for source-file changes. They preserve line endings, serialize same-file writes, and create an undo checkpoint. PowerShell remains appropriate for builds, tests, installs, git, and creating new artifacts.";
 }
 
+/**
+ * Windows PowerShell silent argument-splitting guard (2026-12-19).
+ *
+ * THE BUG: models write bash-style escaping inside a double-quoted string —
+ *   ssh host "cd ~/p && ./start.sh --kwargs={\"reasoning_effort\":\"low\"}"
+ * In PowerShell `\` is NOT an escape character (the escape is a backtick), so
+ * that `\"` is a literal backslash and the `"` CLOSES the string. The command
+ * still parses (no ParserError — validate_powershell_script lets it through),
+ * but the argument is silently split into several arguments at each `\"`, and
+ * the tool runs a different command than the one on the card. Reproduced
+ * 2026-12-19: one ssh remote command became THREE args.
+ *
+ * Detection: scan with PowerShell's own quoting rules (single quotes literal
+ * with '' doubling; double quotes end at the next unescaped `"`, `` ` `` is the
+ * escape, `""` is a literal quote). Flag a closing `"` that is PRECEDED by a
+ * backslash AND immediately glued to a word character — i.e. the string was
+ * meant to continue (a path legitimately ending in `\` is followed by a
+ * separator or end-of-input, so `"C:\Users\"` is NOT flagged).
+ *
+ * PowerShell-ONLY: callers gate it on the Windows-local workspace. The same
+ * command IS valid bash (there `\"` inside double quotes is a literal quote),
+ * so on Unix / WSL workspaces this must not fire.
+ */
+/** Replace PowerShell here-string bodies (between `@"`/`@'` at end-of-line
+ *  and a line starting with the matching `"@`/`'@`) with spaces, preserving
+ *  length + newlines. An opening `@"` is recognized only when it ends the
+ *  line AND is not glued to a word char (`echo "a@"` is NOT an opener). */
+function blankPowerShellHereStrings(command: string): string {
+  const lines = command.split("\n");
+  let closer: string | null = null;
+  for (let k = 0; k < lines.length; k++) {
+    const line = lines[k];
+    if (closer) {
+      if (line.startsWith(closer)) {
+        lines[k] = " ".repeat(line.length);
+        closer = null;
+      } else {
+        lines[k] = " ".repeat(line.length);
+      }
+      continue;
+    }
+    const trimmed = line.replace(/[ \t\r]+$/, "");
+    if (trimmed.endsWith('@"') || trimmed.endsWith("@'")) {
+      const before = trimmed.length >= 2 ? trimmed[trimmed.length - 3] ?? "" : "";
+      // Only treat it as an opener when the @ is not glued to a word char.
+      if (!/[A-Za-z0-9_]/.test(before)) {
+        closer = trimmed.endsWith('@"') ? '"@' : "'@";
+        // Blank the header's @" too so the scanner does not see it as a
+        // double-quoted string start.
+        lines[k] = trimmed.slice(0, trimmed.length - 2) + "  ";
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+export function powerShellBackslashQuoteHint(command: string): string | null {
+  // Here-strings (@" ... "@ / @' ... '@) are the RECOMMENDED way to carry JSON
+  // payloads; their bodies are literal text, not code. Blank them out so a
+  // `\"` inside a here-string never trips the scanner (the original fix hint
+  // points at here-strings/`write_file`; flagging the fix would be a trap).
+  const src = blankPowerShellHereStrings(command);
+  const n = src.length;
+  let i = 0;
+  let inSingle = false;
+  let hit = false;
+  while (i < n && !hit) {
+    const ch = src[i];
+    if (inSingle) {
+      if (ch === "'") {
+        if (src[i + 1] === "'") {
+          i += 2; // doubled quote = literal quote inside a PS single-quoted string
+          continue;
+        }
+        inSingle = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      // Walk a PowerShell double-quoted string to its closing quote.
+      let j = i + 1;
+      while (j < n) {
+        const c = src[j];
+        if (c === "`") {
+          j += 2; // backtick escapes the next char (including `"`)
+          continue;
+        }
+        if (c === '"') {
+          if (src[j + 1] === '"') {
+            j += 2; // "" = literal quote
+            continue;
+          }
+          // Closing quote. Bash-style escape tell: preceded by a backslash
+          // and immediately followed by word-ish content (the string was
+          // intended to keep going).
+          const next = src[j + 1] ?? "";
+          if (src[j - 1] === "\\" && /[A-Za-z0-9_{(\[]/.test(next)) {
+            hit = true;
+          }
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      i = j;
+      continue;
+    }
+    i += 1;
+  }
+  if (!hit) return null;
+  return (
+    "[Kai hint: PowerShell does not use backslash to escape quotes. Inside a double-quoted string \"\\\" is a literal backslash and the quote ENDS the string, so the command parsed but its argument was split at each \\\" (it ran a DIFFERENT command than written). " +
+    "Fixes, most reliable first: (1) wrap the whole argument in SINGLE quotes - PowerShell single-quoted strings are literal, so the remote shell sees your double quotes and \\\" escapes verbatim: ssh host 'cd ~/p && ./start.sh --flag=\"{\\\"k\\\":\\\"v\\\"}\"' (a literal single quote inside is written as two: ''); " +
+    "(2) inside double quotes escape a quote with a BACKTICK immediately before it, never a backslash; " +
+    "(3) for JSON or big payloads write_file the payload and pass the path. Do not write a helper script to work around this - fix the quoting.]"
+  );
+}
+
 export function checkShellCommand(cmd: string): SafetyResult {
   const c = cmd.trim();
   if (c.length === 0) {

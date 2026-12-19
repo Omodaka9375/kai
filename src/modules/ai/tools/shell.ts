@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { native } from "../lib/native";
-import { checkShellCommand, powerShellFileSurgeryHint } from "../lib/security";
+import { checkShellCommand, powerShellFileSurgeryHint, powerShellBackslashQuoteHint } from "../lib/security";
 import { IS_WINDOWS } from "@/lib/platform";
 import { checkShellSandbox, sandboxConfinement } from "../lib/sandbox";
 import { withExclusiveLock } from "../lib/mutationLock";
@@ -286,7 +286,7 @@ export function buildShellTools(ctx: ToolContext) {
   return {
     bash_run: tool({
       description:
-        "Run a short-lived foreground command (build, test, install, git) in this session's persistent agent shell; cwd persists. Dev servers/watchers → `bash_background`. NEVER interactive tools (vim/less/top). ONE COMMAND PER CALL - no `;`/`&&` chains (timeouts sum, one failure kills all); one responsibility per call, use dedicated tools (grep/edit) over shell pipelines. Pass timeout_secs for slow stages (installs ~120s, builds ~600s, tests ~300s); on timeout, split or raise the budget - never re-run unchanged. Windows = PowerShell: single-quoted strings are literal (literal quote = two quotes); for multiline/JSON use a single-quoted here-string (closing '@ at line start) or write_file the payload and pass the path. Executed verbatim. `elevated: true` only for genuine admin needs.",
+        "Run a short-lived foreground command (build, test, install, git) in this session's persistent agent shell; cwd persists. Dev servers/watchers → `bash_background`. NEVER interactive tools (vim/less/top). ONE COMMAND PER CALL - no `;`/`&&` chains (timeouts sum, one failure kills all); one responsibility per call, use dedicated tools (grep/edit) over shell pipelines. Pass timeout_secs for slow stages (installs ~120s, builds ~600s, tests ~300s); on timeout, split or raise the budget - never re-run unchanged. Windows = PowerShell: single-quoted strings are literal (literal quote = two quotes); for multiline/JSON use a single-quoted here-string (closing '@ at line start) or write_file the payload and pass the path. NEVER escape a quote with a backslash - inside double quotes `\\\"` is a literal backslash followed by the CLOSING quote, so the argument is split; escape with a backtick instead (`` `\" ``) or wrap the whole argument in single quotes. Executed verbatim. `elevated: true` only for genuine admin needs.",
       inputSchema: z.object({
         command: z.string(),
         timeout_secs: z.number().min(1).max(1000).optional(),
@@ -303,6 +303,12 @@ export function buildShellTools(ctx: ToolContext) {
           ? powerShellFileSurgeryHint(command)
           : null;
         if (surgeryHint) return { error: surgeryHint };
+        // Windows-local only: backslash-quote splitting is PowerShell's
+        // behaviour; the same text is valid bash on Unix/WSL workspaces.
+        const quoteHint = IS_WINDOWS && ctx.workspaceEnv?.kind !== "wsl"
+          ? powerShellBackslashQuoteHint(command)
+          : null;
+        if (quoteHint) return { error: quoteHint };
         const sandbox = await checkShellSandbox(command, await sandboxOverrideForContext(ctx));
         if (!sandbox.ok) return { error: sandbox.reason };
         // Check abort before any work — agent was stopped before we started.
@@ -511,6 +517,10 @@ export function buildShellTools(ctx: ToolContext) {
           ? powerShellFileSurgeryHint(command)
           : null;
         if (surgeryHint) return { error: surgeryHint };
+        const quoteHint = IS_WINDOWS && ctx.workspaceEnv?.kind !== "wsl"
+          ? powerShellBackslashQuoteHint(command)
+          : null;
+        if (quoteHint) return { error: quoteHint };
         const sandbox = await checkShellSandbox(command, await sandboxOverrideForContext(ctx));
         if (!sandbox.ok) return { error: sandbox.reason };
         const effectiveCwd = cwd ?? ctx.getCwd();

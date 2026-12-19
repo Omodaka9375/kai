@@ -4,6 +4,7 @@ import {
   checkReadableCanonical,
   checkShellCommand,
   powerShellFileSurgeryHint,
+  powerShellBackslashQuoteHint,
   checkWritable,
 } from "./security";
 
@@ -288,7 +289,72 @@ describe("powerShellFileSurgeryHint — preserve the edit pipeline", () => {
   });
 });
 
-describe("checkWritable — shell-init / credential-file deny-list", () => {
+describe("powerShellBackslashQuoteHint — backslash-quote argument splitting (2026-12-19)", () => {
+  it("flags the reported ssh command whose double-quoted arg was split at \\\"", () => {
+    // Reproduced: PowerShell parsed this fine (no ParserError) but split the
+    // remote command into 3 arguments at each \" — it ran a different command.
+    const command =
+      "ssh bane@sparky2.local \"cd ~/projects/muse-glimmer-15 && ./stop.sh && sleep 3 && CONTEXT=262144 MEM_FRACTION_STATIC=0.55 ./start.sh --language-model-only '--default-chat-template-kwargs={\\\"reasoning_effort\\\":\\\"low\\\"}'\"";
+    const hint = powerShellBackslashQuoteHint(command);
+    expect(hint).toContain("PowerShell");
+    expect(hint).toContain("single-quoted");
+    // The hint tells the model NOT to work around it with a helper script.
+    expect(hint).toContain("helper script");
+  });
+
+  it("passes the fixed form: single-quoted remote command (literal, no splitting)", () => {
+    // PowerShell single-quoted string: remote shell sees the double quotes
+    // and backslash escapes verbatim.
+    expect(
+      powerShellBackslashQuoteHint(
+        "ssh bane@sparky2.local 'cd ~/p && ./start.sh --kwargs=\"{\\\"reasoning_effort\\\":\\\"low\\\"}\"'",
+      ),
+    ).toBeNull();
+  });
+
+  it("passes a PowerShell backtick escape inside double quotes", () => {
+    expect(
+      powerShellBackslashQuoteHint('ssh host "echo `"hello`" now"'),
+    ).toBeNull();
+  });
+
+  it("passes doubled quotes (\"\") inside a double-quoted string", () => {
+    expect(powerShellBackslashQuoteHint('Write-Output "say ""hi"" now"')).toBeNull();
+  });
+
+  it("does not flag a path legitimately ending in a backslash", () => {
+    expect(
+      powerShellBackslashQuoteHint('Get-ChildItem "C:\\Users\\" | Select-Object -First 3'),
+    ).toBeNull();
+  });
+
+  it("passes ordinary PowerShell commands with no ambiguous backslash-quote", () => {
+    expect(powerShellBackslashQuoteHint("pnpm exec tsc --noEmit")).toBeNull();
+    expect(powerShellBackslashQuoteHint("Write-Output 'a\\b'")).toBeNull();
+  });
+
+  it("does not flag a here-string body containing \\\" (the recommended JSON fix)", () => {
+    const here = [
+      '$json = @"',
+      '{"a":"b\\"c"}',
+      '"@',
+      "Write-Output $json",
+    ].join("\n");
+    expect(powerShellBackslashQuoteHint(here)).toBeNull();
+  });
+
+  it("does not flag a single-quoted here-string body either", () => {
+    const here = [
+      "$json = @'",
+      '{"a":"b\\"c"}',
+      "'@",
+      "Write-Output $json",
+    ].join("\n");
+    expect(powerShellBackslashQuoteHint(here)).toBeNull();
+  });
+});
+
+describe("checkWritable - shell-init / credential-file deny-list", () => {
   // These are deliberately NOT in the read list (reading ~/.bashrc is a normal
   // request); they are write-only because they are the persistence target —
   // executed on your next login or git invocation.
