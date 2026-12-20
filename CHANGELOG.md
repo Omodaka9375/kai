@@ -4,6 +4,15 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.2.4]
+
+- Subscription CLI providers: `antigravity-cli` (Antigravity CLI, `agy`) joins Claude Code and Codex as a third keyless chat provider - the user's Google subscription backs the run over the official CLI's Agent Client Protocol (stdio JSON-RPC). Eight Helium/Hydrogen model variants (including xhigh thought levels), permission requests ride KAI's normal approval cards, conversation id persists for `session/load` resume after restart, `GOOGLE_API_KEY` / `GEMINI_API_KEY` / `GOOGLE_APPLICATION_CREDENTIALS` are scrubbed from the child so the subscription login always bills, and the Settings status card probes `agy --version`.
+- CLI tool activity rows: Claude, Codex and Antigravity turns now show completed tool calls as done activity rows (tool name, input, output, error state) instead of only text and approval cards.
+- Fix: DeepSeek's first-party DSML tool-call format (`<|DSML| calls>` / `invoke` / `parameter` - bar prefix, a space between prefix and tag, `calls` instead of `tool_calls`) is now parsed. Before, that markup streamed into the transcript as raw text after a while and the run wedged mid-stream, which also left an in-flight approval card unresponsive until the auto/ask toggle was flipped.
+- Fix: the PowerShell quoting guard now also catches a multi-line double-quoted argument whose `\"` closes the string early (e.g. `python -c "..."` with an embedded regex) instead of letting PowerShell fail with a parse error.
+
+---
+
 ## [4.2.3]
 
 - Performance: app boot no longer pays a serial IPC waterfall - the five independent boot calls (preferences, project layouts, home dir, open-projects store, icon overrides) run concurrently behind one guarded race.
