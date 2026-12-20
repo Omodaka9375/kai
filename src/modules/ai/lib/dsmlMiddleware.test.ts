@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createDsmlMiddleware,
+  hasDsml,
   isContextOverflowError,
   isStallError,
   parseDsmlToolCalls,
@@ -167,5 +168,51 @@ describe("parseDsmlToolCalls regression guard (unchanged by watchdog work)", () 
     expect(calls).toHaveLength(1);
     expect(calls[0].toolName).toBe("edit");
     expect(calls[0].arguments).toEqual({ path: "a.ts" });
+  });
+});
+
+describe("parseDsmlToolCalls DeepSeek first-party DSML variant (2026-12-20 leak)", () => {
+  // User report: DeepSeek V4 emits <｜DSML｜ calls> / <｜DSML｜ invoke ...>
+  // with FULL-WIDTH bar prefix, a space between prefix and tag, and `calls`
+  // (not `tool_calls`). The strict grammar missed it -> the raw markup
+  // streamed into the transcript as visible text and the run wedged.
+  const BAR = "｜";
+
+  it("parses the first-party calls/invoke/parameter shape", () => {
+    const calls = parseDsmlToolCalls(
+      `<${BAR}DSML${BAR} calls><${BAR}DSML${BAR} invoke name="edit"><${BAR}DSML${BAR} parameter name="path" string="true">a.ts</${BAR}DSML${BAR} parameter></${BAR}DSML${BAR} invoke></${BAR}DSML${BAR} calls>`,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].toolName).toBe("edit");
+    expect(calls[0].arguments).toEqual({ path: "a.ts" });
+  });
+
+  it("parses the user's verbatim leaked payload (params after invoke close)", () => {
+    const calls = parseDsmlToolCalls(
+      `<${BAR}DSML${BAR} calls>\n<${BAR}DSML${BAR} invoke name="edit">\n<${BAR}DSML${BAR} parameter name="path" string="true">D:/x/themes.ts</${BAR}DSML${BAR} parameter>\nTEXT\n</${BAR}DSML${BAR} invoke>\n</${BAR}DSML${BAR} calls>`,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].toolName).toBe("edit");
+  });
+
+  it("tolerates omitted string= attribute on parameter", () => {
+    const calls = parseDsmlToolCalls(
+      `<${BAR}DSML${BAR} invoke name="read_file"><${BAR}DSML${BAR} parameter name="path">b.ts</${BAR}DSML${BAR} parameter></${BAR}DSML${BAR} invoke>`,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].arguments).toEqual({ path: "b.ts" });
+  });
+
+  it("matches ASCII-bar prefix too (｜ vs |)", () => {
+    const calls = parseDsmlToolCalls(
+      '<|DSML| calls><|DSML| invoke name="edit"><|DSML| parameter name="path" string="true">a.ts</|DSML| parameter></|DSML| invoke></|DSML| calls>',
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].arguments).toEqual({ path: "a.ts" });
+  });
+
+  it("hasDsml detects the first-party variant", () => {
+    expect(hasDsml(`<${BAR}DSML${BAR} calls>`)).toBe(true);
+    expect(hasDsml(`<${BAR}DSML${BAR} invoke name="edit">`)).toBe(true);
   });
 });

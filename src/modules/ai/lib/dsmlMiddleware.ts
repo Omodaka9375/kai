@@ -263,22 +263,40 @@ type DsmlToolCall = {
 //
 // Where PREFIX is 1-20 non-whitespace, non-`>` characters.
 
-const TOOL_CALLS_OPEN_RE = /<([^\s>]{1,20})tool_calls\s*>/g;
-const INVOKE_OPEN_RE = /<([^\s>]{1,20})invoke\s+name\s*=\s*"([^"]+)"\s*>/gs;
-const PARAM_RE = /<([^\s>]{1,20})parameter\s+name\s*=\s*"([^"]+)"\s+string\s*=\s*"(true|false)"\s*>([\s\S]*?)<\/\1parameter>/gs;
+// 2026-12-20 leak report (DeepSeek FIRST-PARTY ｜DSML｜ variant): the real
+// DeepSeek V4 format is <｜DSML｜ calls> / <｜DSML｜ invoke name="..."> /
+// <｜DSML｜ parameter ...> — full-width bar prefix, a SPACE between prefix
+// and tag name, and `calls` (not `tool_calls`). The original strict
+// regexes (<PREFIXtool_calls>, no space, `tool_calls` only) never matched
+// that variant, so the raw DSML streamed into the transcript as visible
+// text ("tool calls leak out") and no synthetic tool call was injected —
+// the run wedged, stranding any pending approval card. Grammar now allows
+// optional whitespace between prefix and tag name, `calls` OR
+// `tool_calls` wrappers, regex-escaped prefixes in closers (| is special,
+// ｜ is not), and an optional string= attribute.
+const TAG_PREFIX = "[^\\s>]{1,24}";
+const TOOL_CALLS_OPEN_RE = new RegExp(`<(${TAG_PREFIX})\\s*(?:tool_)?calls\\s*>`, "g");
+const INVOKE_OPEN_RE = new RegExp(`<(${TAG_PREFIX})\\s*invoke\\s+name\\s*=\\s*"([^"]+)"\\s*>`, "gs");
+const PARAM_RE = new RegExp(
+  `<(${TAG_PREFIX})\\s*parameter\\s+name\\s*=\\s*"([^"]+)"(?:\\s+string\\s*=\\s*"(true|false)")?\\s*>([\\s\\S]*?)<\\/\\1\\s*parameter\\s*>`,
+  "gs",
+);
 
 /**
- * Given a namespace prefix like "__" or "|DSML|", build the literal
- * closing tag and find it in text from startPos.
+ * Given a namespace prefix like "__" or "｜DSML｜", find its closing tag
+ * (</PREFIX tag>, with optional whitespace inside) in text from startPos.
+ * The prefix is regex-escaped - "|" and "." are regex metacharacters.
  */
 function findClosingTag(
   text: string,
   prefix: string,
   tag: string,
   startPos: number,
-): number {
-  const closer = "</" + prefix + tag + ">";
-  return text.indexOf(closer, startPos);
+): { start: number; end: number } | null {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`</${esc(prefix)}\\s*${esc(tag)}\\s*>`);
+  const m = re.exec(text.slice(startPos));
+  return m ? { start: startPos + m.index, end: startPos + m.index + m[0].length } : null;
 }
 
 /** Extract tool calls from raw model text containing DSML fragments. */
@@ -292,14 +310,17 @@ export function parseDsmlToolCalls(text: string): DsmlToolCall[] {
   while ((blockMatch = TOOL_CALLS_OPEN_RE.exec(text)) !== null) {
     const prefix = blockMatch[1];
     const blockStart = blockMatch.index + blockMatch[0].length;
-    const blockEnd = findClosingTag(text, prefix, "tool_calls", blockStart);
-    if (blockEnd === -1) continue;
+    const closer = findClosingTag(text, prefix, "calls", blockStart);
+    // Older emitters close with </PREFIX tool_calls>; try both tag names.
+    const blockCloser =
+      closer ?? findClosingTag(text, prefix, "tool_calls", blockStart);
+    if (!blockCloser) continue;
 
-    const block = text.slice(blockStart, blockEnd);
+    const block = text.slice(blockStart, blockCloser.start);
     parseInvokesInBlock(block, prefix, calls);
 
     // Advance past this block.
-    TOOL_CALLS_OPEN_RE.lastIndex = blockEnd + prefix.length + 14;
+    TOOL_CALLS_OPEN_RE.lastIndex = blockCloser.end;
   }
 
   // Step 2: If no tool_calls wrapper found, look for bare invoke tags.
@@ -311,9 +332,9 @@ export function parseDsmlToolCalls(text: string): DsmlToolCall[] {
       const toolName = invokeMatch[2];
       const bodyStart = invokeMatch.index + invokeMatch[0].length;
       const bodyEnd = findClosingTag(text, prefix, "invoke", bodyStart);
-      if (bodyEnd === -1) continue;
+      if (!bodyEnd) continue;
 
-      const paramsBody = text.slice(bodyStart, bodyEnd);
+      const paramsBody = text.slice(bodyStart, bodyEnd.start);
       const args = parseParams(paramsBody, prefix);
       calls.push({ toolName, arguments: args });
     }
@@ -337,9 +358,9 @@ function parseInvokesInBlock(
     const toolName = invokeMatch[2];
     const bodyStart = invokeMatch.index + invokeMatch[0].length;
     const bodyEnd = findClosingTag(block, prefix, "invoke", bodyStart);
-    if (bodyEnd === -1) continue;
+    if (!bodyEnd) continue;
 
-    const paramsBody = block.slice(bodyStart, bodyEnd);
+    const paramsBody = block.slice(bodyStart, bodyEnd.start);
     const args = parseParams(paramsBody, prefix);
     out.push({ toolName, arguments: args });
   }
@@ -377,8 +398,8 @@ function parseParams(paramsBody: string, prefix: string): Record<string, unknown
 export function hasDsml(text: string): boolean {
   TOOL_CALLS_OPEN_RE.lastIndex = 0;
   if (TOOL_CALLS_OPEN_RE.test(text)) return true;
-  return /<\/[^\s>]{1,20}invoke\s*>/.test(text) ||
-    /<[^\s>]{1,20}invoke\s+name\s*=\s*"/.test(text);
+  return new RegExp(`</${TAG_PREFIX}\\s*invoke\\s*>`).test(text) ||
+    new RegExp(`<${TAG_PREFIX}\\s*invoke\\s+name\\s*=\\s*"`).test(text);
 }
 
 // ── Stream-level tool-call injection ───────────────────────────────────────
