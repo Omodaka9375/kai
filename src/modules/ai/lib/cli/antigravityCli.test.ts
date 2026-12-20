@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acpNotify,
+  acpPermissionLabel,
   acpRequest,
   acpResponse,
   antigravityConfigFor,
@@ -54,6 +55,20 @@ describe("antigravityCli ACP wire helpers", () => {
       thoughtLevel: "medium",
     });
     expect(antigravityConfigFor("google/gemini-3-pro")).toBeNull();
+  });
+
+  it("labels permissions from live agy 1.6.1 rawInput fields (Path / CommandLine)", () => {
+    const base = { sessionId: "s", options: [] };
+    const edit = acpPermissionLabel({
+      ...base,
+      toolCall: { toolCallId: "1", kind: "edit", title: "Write to shape.txt", rawInput: { Path: "C:\\work\\shape.txt", Content: "ok", Overwrite: true } },
+    });
+    expect(edit).toEqual({ label: "Edit file", detail: "C:\\work\\shape.txt" });
+    const exec = acpPermissionLabel({
+      ...base,
+      toolCall: { toolCallId: "2", kind: "execute", title: "Run command", rawInput: { CommandLine: "echo done" } },
+    });
+    expect(exec).toEqual({ label: "Run command", detail: "echo done" });
   });
 
   it("registers agy-<kind> approval tool names", () => {

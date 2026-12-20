@@ -39,6 +39,7 @@ export interface AcpUsage {
 export interface AcpPromptResult {
   stopReason?: string;
   usage?: AcpUsage;
+  denialCount?: number;
 }
 
 export type AntigravityDecision = "allow_once" | "allow_always" | "reject_once" | "reject_always";
@@ -165,11 +166,21 @@ function parsePermissionRequest(params: Record<string, unknown>): AcpPermissionR
 }
 
 /** Display label + detail for a permission card, from the tool call. */
+/** Live agy 1.6.1 rawInput fields (verified 2026-12-20 shape capture):
+ *  write_file: { Content, Overwrite, Path }; run_command: { CommandLine,
+ *  WaitMsBeforeAsync, toolSummary }. Locations carry the path too. */
 export function acpPermissionLabel(req: AcpPermissionRequest): { label: string; detail: string } {
   const raw = req.toolCall.rawInput ?? {};
   const cmd = typeof raw.CommandLine === "string" ? raw.CommandLine : typeof raw.command === "string" ? raw.command : "";
   const uri = typeof raw.Uri === "string" ? raw.Uri : typeof raw.uri === "string" ? raw.uri : "";
-  const target = typeof raw.TargetFile === "string" ? raw.TargetFile : typeof raw.targetFile === "string" ? raw.targetFile : req.toolCall.locations?.[0]?.path ?? "";
+  const target =
+    typeof raw.Path === "string"
+      ? raw.Path
+      : typeof raw.TargetFile === "string"
+        ? raw.TargetFile
+        : typeof raw.targetFile === "string"
+          ? raw.targetFile
+          : (req.toolCall.locations?.[0]?.path ?? "");
   switch (req.toolCall.kind) {
     case "execute":
       return { label: "Run command", detail: cmd || req.toolCall.title || "" };
@@ -210,6 +221,7 @@ export class AntigravityCliSession {
   private started = false;
   private dead = false;
   private denialCount = 0;
+  /** toolCallId -> display name (for potential diagnostics; not surfaced). */
   private readonly toolCalls = new Map<string, string>();
   private readonly approvalWaits = new Set<() => void>();
 
@@ -265,6 +277,8 @@ export class AntigravityCliSession {
         this.handlers.onSessionStarted?.(sid);
       }
       // Pin model + thinking after session creation (spike verified).
+      // Best-effort: a rejected config option (e.g. older agy without
+      // thought_level) must not kill a usable session - the turn still runs.
       await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: config.model }).catch(() => {});
       await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: config.thoughtLevel }).catch(() => {});
     } catch (err) {
@@ -281,14 +295,23 @@ export class AntigravityCliSession {
     for (const image of images) {
       prompt.push({ type: "image", data: image.data, mimeType: image.mediaType });
     }
-    const res = await this.rpc("session/prompt", { sessionId: this.sessionId, prompt });
-    if (res.error) {
-      this.handlers.onError?.(res.error.message ?? "agy turn failed");
-    } else if (res.result) {
-      this.handlers.onTurnEnd?.({
-        stopReason: typeof res.result.stopReason === "string" ? res.result.stopReason : undefined,
-        usage: res.result.usage as AcpUsage | undefined,
-      });
+    try {
+      const res = await this.rpc("session/prompt", { sessionId: this.sessionId, prompt });
+      if (res.error) {
+        this.handlers.onError?.(res.error.message ?? "agy turn failed");
+        // Error response is not a completed turn - no handleTurnEnd, so the
+        // bridge does not mark the turn finished on a failed prompt.
+        return;
+      }
+      if (res.result) {
+        this.handlers.onTurnEnd?.({
+          stopReason: typeof res.result.stopReason === "string" ? res.result.stopReason : undefined,
+          usage: res.result.usage as AcpUsage | undefined,
+          denialCount: this.denialCount,
+        });
+      }
+    } catch (err) {
+      this.handlers.onError?.(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -403,7 +426,7 @@ export class AntigravityCliSession {
     }
     if (kind === "tool_call_update") {
       const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
-      if (update.status === "completed" || update.status === "failed") {
+      if (id && (update.status === "completed" || update.status === "failed")) {
         this.handlers.onToolEnd?.(id);
         this.toolCalls.delete(id);
       }
@@ -417,7 +440,13 @@ export class AntigravityCliSession {
       return;
     }
     if (this.opts.shouldAutoApprove()) {
-      const allow = req.options.find((o) => o.kind === "allow_once") ?? req.options[0];
+      // Prefer allow_always when offered (one card suppresses repeats this
+      // session - same semantics as the Claude `acceptEdits` path);
+      // fall back to allow_once, then the first offered option.
+      const allow =
+        req.options.find((o) => o.kind === "allow_always") ??
+        req.options.find((o) => o.kind === "allow_once") ??
+        req.options[0];
       if (allow) this.respondPermission(id, allow.kind, req.options);
       return;
     }

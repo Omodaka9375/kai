@@ -418,12 +418,13 @@ own approval protocol and KAI maps every CLI permission request onto a normal KA
 so the user experience is identical to BYOK tool calls: Ask mode -> card per action; Allow mode
 -> auto-approved within the existing carve-outs; Stop interrupts a running turn.
 
-Two new KEYLESS providers (no API key, the CLI holds the subscription login):
+Three KEYLESS providers (no API key, the CLI holds the subscription login):
 
 | Provider id | Label | CLI | Models (from CLI, per plan) |
 |---|---|---|---|
 | `claude-cli` | Claude Code (subscription) | `claude` | `opus`, `sonnet`, `haiku`, `fable`, `opusplan`, `best` (CLI aliases) |
 | `codex-cli` | Codex (ChatGPT) | `codex` | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-6.2-astra`, `gpt-6-astra` |
+| `antigravity-cli` | Antigravity (subscription) | `agy` (ACP) | `gemini-helium` / `gemini-4-hydrogen` x low/medium/high/xhigh thought levels |
 
 Model picker: a separate group ("Subscription CLIs") with only these lists; Settings → Models:
 a status card per CLI (installed? signed in? e-mail/plan) instead of an API-key field.
@@ -506,6 +507,34 @@ Spawn: `codex app-server` (newline-delimited JSON-RPC over stdio). Per KAI sessi
   `"acceptWithExecpolicyAmendment"` = persistent rule in codex config (map to "Always allow").
 - `serverRequest/resolved` notification tells the client a pending approval was resolved
   elsewhere (e.g. auto-review) — drop the KAI card.
+
+### 8.2b Antigravity - ACP JSON-RPC 2.0 (stdio, `agy acp`)
+
+Added 2026-12-20 (agy 1.6.1 spike). Personal accounts moved off Gemini CLI to
+Antigravity CLI on 2026-06-18, so `agy` is the Google subscription path.
+Spawn: `agy acp` (newline-delimited JSON-RPC over stdio, one process per KAI
+session). `GOOGLE_API_KEY` / `GEMINI_API_KEY` / `GOOGLE_APPLICATION_CREDENTIALS`
+are scrubbed in Rust so the CLI bills the Google login, never an API key.
+
+- `initialize` handshake first: `clientCapabilities.fs = { readTextFile: false,
+  writeTextFile: false }` (agy applies edits through its own tool calls).
+- `session/new { cwd }` -> `sessionId`; resume across restarts with
+  `session/load { sessionId, cwd }` (replays history; verified spike).
+- Pin the model after session creation: `session/set_config_option`
+  `configId: "model"` (`gemini-helium` / `gemini-4-hydrogen`) and
+  `configId: "thought_level"` (`low` / `medium` / `high`). Best-effort.
+- A user turn: `session/prompt { sessionId, prompt: [...] }` (text + image
+  blocks). Updates arrive as `session/update` notifications
+  (`agent_message_chunk`, `tool_call`, `tool_call_update`, ...). Stop:
+  `session/cancel` notification. The prompt response carries `stopReason`
+  and `usage` (inputTokens / outputTokens / cached* / thoughtTokens).
+- **Approval requests are server->client JSON-RPC REQUESTS (have an id; the
+  client MUST reply):** `session/request_permission` with `toolCall`
+  (`toolCallId`, `kind`, `title`, `locations`, `rawInput`) and `options`
+  (`optionId` + `kind`: `allow_once` / `allow_always` / `reject_once` /
+  `reject_always`). Reply `{ outcome: { outcome: "selected", optionId } }`.
+  Do NOT use `--dangerously-skip-permissions` (would bypass KAI cards);
+  headless `stream-json` mode has no approval round trip at all.
 
 ### 8.3 Mapping CLI approvals onto KAI's existing card flow
 

@@ -192,6 +192,7 @@ export class CliSessionDriver {
                 outputTokens: result.usage?.outputTokens,
               },
               isError: result.stopReason === "refusal" || result.stopReason === "error",
+              denialCount: result.denialCount,
             });
           },
           onError: (message) => driver.sinks.handleError(message),
