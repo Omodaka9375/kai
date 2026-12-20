@@ -77,6 +77,16 @@ describe("stripLeakedTokens", () => {
     const s = "<|channel|>junk<|channel|>real text";
     expect(stripLeakedTokens(s)).toContain("real text");
   });
+
+  it("strips a stray </thought> closing tag (2026-12-20 leak)", () => {
+    const s = "TL;DR: main pushed.\n\n</thought>";
+    expect(stripLeakedTokens(s)).toBe("TL;DR: main pushed.");
+  });
+
+  it("strips <thought> blocks and stray </reasoning> markers", () => {
+    expect(stripLeakedTokens("Before.<thought>secret</thought>After.")).toBe("Before.After.");
+    expect(stripLeakedTokens("Answer.</reasoning>")).toBe("Answer.");
+  });
 });
 
 describe("splitThinkingBlocks", () => {

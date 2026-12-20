@@ -116,7 +116,7 @@ export function buildQuoteBlock(author: string, quoteText: string): string {
 // Only actual thinking markers are stripped. An earlier `\\n{2}\\s*`
 // alternative treated EVERY Markdown paragraph boundary as a marker and
 // concatenated adjacent paragraphs ("One\\n\\nTwo" → "OneTwo").
-const THINKING_BOUNDARY_RE = /<\/?thinking>|<\|\/?thinking\|>/gi;
+const THINKING_BOUNDARY_RE = /<\/?(?:thinking|thought|reasoning)>|<\|\/?(?:thinking|thought|reasoning)\|?>/gi;
 
 /**
  * Strip orphaned thinking markers from visible text. These can leak when
@@ -239,6 +239,16 @@ export function stripLeakedTokens(text: string): string {
     cleaned = cleaned
       .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "")
       .replace(/<thinking>(?![\s\S]*<\/thinking>)[\s\S]*$/gi, "");
+  }
+  // Stray reasoning markers: models emit a closing </thought> / </reasoning>
+  // with NO opening tag (the opener was consumed upstream as a reasoning
+  // part). Untreated it leaks into the transcript as visible text
+  // (2026-12-20 report: a bare </thought> under the reply).
+  if (cleaned.includes("</thought") || cleaned.includes("</reasoning") ||
+      cleaned.includes("<thought>") || cleaned.includes("<reasoning>")) {
+    cleaned = cleaned
+      .replace(/<(thought|reasoning)>[\s\S]*?<\/\1>/gi, "")
+      .replace(/<\/?(?:thought|reasoning)>/gi, "");
   }
   // NOTE: an earlier "Strip AI SDK thought protocol markers" branch here
   // ran `cleaned.replace(/\n{2}[\s\S]*?\n{2}/gi, "")` on ANY text containing
