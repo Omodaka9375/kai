@@ -4,6 +4,8 @@ import {
   buildClaudeArgs,
   buildDenyResponse,
   buildUserMessage,
+  claudeToolInputDetail,
+  claudeToolResultText,
   isApprovalRequest,
   parseClaudeLine,
   assistantText,
@@ -17,6 +19,7 @@ import {
   buildInitializeParams,
   buildThreadStartParams,
   buildTurnStartParams,
+  codexItemDone,
   isApprovalMethod,
   parseCodexLine,
   rpcRequest,
@@ -116,6 +119,20 @@ describe("claude code stream-json codec", () => {
     const delta = (parsed as { event: { delta?: { text?: string } } }).event.delta;
     expect(delta?.text).toBe("hi");
   });
+
+  it("extracts tool input detail and flattens tool_result content", () => {
+    expect(claudeToolInputDetail({ command: "pnpm test" })).toBe("pnpm test");
+    expect(claudeToolInputDetail({ file_path: "src/a.ts" })).toBe("src/a.ts");
+    expect(claudeToolInputDetail({})).toBeUndefined();
+    expect(claudeToolInputDetail("nope")).toBeUndefined();
+    expect(claudeToolResultText("plain output")).toBe("plain output");
+    expect(
+      claudeToolResultText([
+        { type: "text", text: "line 1" },
+        { type: "text", text: "line 2" },
+      ]),
+    ).toBe("line 1\nline 2");
+  });
 });
 
 describe("codex app-server codec", () => {
@@ -194,6 +211,32 @@ describe("codex app-server codec", () => {
     const deny = JSON.parse(buildApprovalResponse("9", "decline"));
     expect(deny.id).toBe("9");
     expect(deny.result.decision).toBe("decline");
+  });
+
+  it("builds activity rows from item/completed, null for agent text", () => {
+    const cmd = parseCodexLine(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "item/completed",
+        params: { item: { id: "i1", type: "commandExecution", command: "pnpm test", status: "completed", aggregatedOutput: "ok" } },
+      }),
+    );
+    expect(codexItemDone(cmd!)).toEqual({
+      toolCallId: "i1",
+      toolName: "commandExecution",
+      label: "Run command",
+      detail: "pnpm test",
+      isError: false,
+      output: "ok",
+    });
+    const edit = parseCodexLine(
+      JSON.stringify({ jsonrpc: "2.0", method: "item/completed", params: { item: { id: "i2", type: "fileChange", path: "src/a.ts", status: "completed" } } }),
+    );
+    expect(codexItemDone(edit!)?.label).toBe("Edit file");
+    const text = parseCodexLine(
+      JSON.stringify({ jsonrpc: "2.0", method: "item/completed", params: { item: { id: "i3", type: "agentMessage", text: "hi" } } }),
+    );
+    expect(codexItemDone(text!)).toBeNull();
   });
 
   it("extracts agent text deltas and turn usage from notifications", () => {

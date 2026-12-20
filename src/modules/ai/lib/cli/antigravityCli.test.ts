@@ -4,6 +4,8 @@ import {
   acpPermissionLabel,
   acpRequest,
   acpResponse,
+  acpToolCallOutput,
+  acpToolCallStart,
   antigravityConfigFor,
   parseAcpLine,
 } from "./antigravityCli";
@@ -69,6 +71,32 @@ describe("antigravityCli ACP wire helpers", () => {
       toolCall: { toolCallId: "2", kind: "execute", title: "Run command", rawInput: { CommandLine: "echo done" } },
     });
     expect(exec).toEqual({ label: "Run command", detail: "echo done" });
+  });
+
+  it("labels tool_call starts from live agy field shapes", () => {
+    expect(
+      acpToolCallStart({
+        toolCallId: "c1",
+        kind: "edit",
+        title: "Write to shape.txt",
+        locations: [{ path: "C:\\work\\shape.txt" }],
+        rawInput: { Path: "C:\\work\\shape.txt", Content: "ok", Overwrite: true },
+      }),
+    ).toEqual({ toolName: "agy-edit", label: "Edit file", detail: "C:\\work\\shape.txt" });
+    expect(
+      acpToolCallStart({ toolCallId: "c2", kind: "execute", title: "Run command", rawInput: { CommandLine: "echo done" } }),
+    ).toEqual({ toolName: "agy-execute", label: "Run command", detail: "echo done" });
+    expect(acpToolCallStart({ toolCallId: "c3", kind: "search", title: "Search web" })).toEqual({
+      toolName: "agy-search",
+      label: "Search",
+      detail: "Search web",
+    });
+  });
+
+  it("extracts capped output from tool_call_update payloads", () => {
+    expect(acpToolCallOutput({ rawOutput: { output: "done" } })).toBe("done");
+    expect(acpToolCallOutput({ content: [{ content: { type: "text", text: "hi" } }] })).toBe("hi");
+    expect(acpToolCallOutput({})).toBeUndefined();
   });
 
   it("registers agy-<kind> approval tool names", () => {

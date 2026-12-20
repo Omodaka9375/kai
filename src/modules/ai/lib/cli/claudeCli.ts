@@ -188,6 +188,30 @@ export function isApprovalRequest(line: ClaudeCliLine | null): line is ClaudeCan
   );
 }
 
+/** One-line detail for a tool_use block's input (command, path, url, pattern). */
+export function claudeToolInputDetail(input: unknown): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const obj = input as Record<string, unknown>;
+  for (const key of ["command", "file_path", "path", "url", "pattern", "query"]) {
+    if (typeof obj[key] === "string") return obj[key] as string;
+  }
+  return undefined;
+}
+
+/** Flatten a tool_result content (string, or blocks) into capped text. */
+export function claudeToolResultText(content: unknown): string | undefined {
+  if (typeof content === "string") return content.slice(0, 2000) || undefined;
+  if (!Array.isArray(content)) return undefined;
+  const text = content
+    .filter(
+      (b): b is { type: "text"; text: string } =>
+        !!b && typeof b === "object" && (b as Record<string, unknown>).type === "text" && typeof (b as Record<string, unknown>).text === "string",
+    )
+    .map((b) => b.text)
+    .join("\n");
+  return text.slice(0, 2000) || undefined;
+}
+
 /** Extract text from an assistant message's blocks (concatenated text blocks). */
 export function assistantText(msg: ClaudeAssistantMessage): string {
   return msg.message.content
@@ -198,9 +222,20 @@ export function assistantText(msg: ClaudeAssistantMessage): string {
 
 // ── Session wrapper ────────────────────────────────────────────────────────
 
+/** One tool the CLI executed (completed in this message's tool_result). */
+export interface ClaudeToolDone {
+  toolCallId: string;
+  toolName: string;
+  detail?: string;
+  isError?: boolean;
+  output?: string;
+}
+
 export interface ClaudeCliHandlers {
   /** Agent prose delta (assistant text blocks / stream deltas). */
   onText?: (delta: string) => void;
+  /** A tool_use/tool_result pair completed (activity row, not approval). */
+  onToolDone?: (done: ClaudeToolDone) => void;
   /** A tool the CLI wants to run needs permission. */
   onApproval?: (
     approval: ClaudeCanUseToolRequest,
@@ -221,6 +256,8 @@ export interface ClaudeCliHandlers {
 export class ClaudeCliSession {
   private handle: number | null = null;
   private readonly responded = new Set<string>();
+  /** tool_use id -> { name, detail } awaiting its tool_result. */
+  private readonly pendingToolUse = new Map<string, { name: string; detail?: string }>();
 
   private constructor(
     private readonly handlers: ClaudeCliHandlers,
@@ -327,9 +364,42 @@ export class ClaudeCliSession {
           this.handlers.onInit?.(parsed as ClaudeSystemInit);
         }
         break;
-      case "assistant":
-        this.handlers.onText?.(assistantText(parsed as ClaudeAssistantMessage));
+      case "assistant": {
+        const assistant = parsed as ClaudeAssistantMessage;
+        this.handlers.onText?.(assistantText(assistant));
+        // Track tool_use blocks; the matching tool_result in a later
+        // `user`-role message completes the activity row.
+        for (const block of assistant.message.content) {
+          if (block.type === "tool_use") {
+            this.pendingToolUse.set(block.id, {
+              name: block.name,
+              detail: claudeToolInputDetail(block.input),
+            });
+          }
+        }
         break;
+      }
+      case "user": {
+        // tool_results arrive as user-role messages (not to be shown as text).
+        const content = (parsed as { message?: { content?: ClaudeContentBlock[] } }).message?.content;
+        if (Array.isArray(content)) {
+          for (const block of content) {
+            if (block.type !== "tool_result") continue;
+            const pending = this.pendingToolUse.get(block.tool_use_id);
+            this.pendingToolUse.delete(block.tool_use_id);
+            if (pending) {
+              this.handlers.onToolDone?.({
+                toolCallId: block.tool_use_id,
+                toolName: pending.name,
+                detail: pending.detail,
+                isError: block.is_error === true,
+                output: claudeToolResultText(block.content),
+              });
+            }
+          }
+        }
+        break;
+      }
       case "stream_event": {
         const delta = (parsed as ClaudeStreamEvent).event?.delta;
         if (delta?.type === "text_delta" && typeof delta.text === "string") {

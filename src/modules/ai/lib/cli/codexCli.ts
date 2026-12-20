@@ -246,6 +246,60 @@ export function agentMessageDelta(line: ParsedCodexLine): string | null {
   return typeof delta === "string" ? delta : null;
 }
 
+/** Build an activity row from an `item/completed` params payload, or null
+ *  when the item is not a tool-shaped call (agentMessage, reasoning). */
+export function codexItemDone(line: ParsedCodexLine): CodexItemDone | null {
+  if (line.method !== "item/completed") return null;
+  const item = (line.params as Record<string, unknown> | undefined)?.["item"] as
+    | Record<string, unknown>
+    | undefined;
+  if (!item || typeof item["id"] !== "string") return null;
+  const type = typeof item["type"] === "string" ? item["type"] : "";
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  switch (type) {
+    case "commandExecution": {
+      const status = str(item["status"]);
+      return {
+        toolCallId: item["id"] as string,
+        toolName: "commandExecution",
+        label: "Run command",
+        detail: str(item["command"]) ?? str(item["cwd"]),
+        isError: status === "failed" || status === "declined",
+        output: typeof item["aggregatedOutput"] === "string" ? (item["aggregatedOutput"] as string).slice(0, 2000) || undefined : undefined,
+      };
+    }
+    case "fileChange": {
+      return {
+        toolCallId: item["id"] as string,
+        toolName: "fileChange",
+        label: "Edit file",
+        detail: str(item["path"]) ?? str(item["file"]) ?? str(item["cwd"]),
+        isError: str(item["status"]) === "failed",
+      };
+    }
+    case "webSearch": {
+      return {
+        toolCallId: item["id"] as string,
+        toolName: "webSearch",
+        label: "Search",
+        detail: str(item["query"]),
+      };
+    }
+    case "mcpToolCall": {
+      const label = [str(item["server"]), str(item["tool"])].filter(Boolean).join(" / ") || "MCP tool";
+      return {
+        toolCallId: item["id"] as string,
+        toolName: `mcpToolCall`,
+        label,
+        detail: str(item["status"]),
+        isError: str(item["status"]) === "failed",
+      };
+    }
+    default:
+      return null;
+  }
+}
+
 /** Pull usage out of `turn/completed` params. */
 export function turnCompletedUsage(line: ParsedCodexLine): CodexUsage | null {
   if (line.method !== "turn/completed") return null;
@@ -255,9 +309,21 @@ export function turnCompletedUsage(line: ParsedCodexLine): CodexUsage | null {
 
 // ── Session wrapper ────────────────────────────────────────────────────────
 
+/** A completed codex item (command execution / file change / ...). */
+export interface CodexItemDone {
+  toolCallId: string;
+  toolName: string;
+  label: string;
+  detail?: string;
+  isError?: boolean;
+  output?: string;
+}
+
 export interface CodexCliHandlers {
   /** Agent prose delta (`item/agentMessage/delta`). */
   onText?: (delta: string) => void;
+  /** An item finished (`item/completed`) — activity row, not approval. */
+  onItemCompleted?: (done: CodexItemDone) => void;
   /** The CLI wants permission for an action; reply with a decision. */
   onApproval?: (
     line: ParsedCodexLine,
@@ -441,6 +507,11 @@ export class CodexCliSession {
         case "item/agentMessage/delta": {
           const delta = agentMessageDelta(parsed);
           if (delta) this.handlers.onText?.(delta);
+          break;
+        }
+        case "item/completed": {
+          const done = codexItemDone(parsed);
+          if (done) this.handlers.onItemCompleted?.(done);
           break;
         }
         case "turn/completed":

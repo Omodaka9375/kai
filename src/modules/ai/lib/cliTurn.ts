@@ -5,6 +5,7 @@ import {
   CliSessionDriver,
   type CliProviderKind,
   type CliSessionDriverOptions,
+  type CliToolActivity,
 } from "./cli/cliSessionDriver";
 import { newCliApprovalId, registerCliApproval } from "./cli/cliApprovals";
 import {
@@ -28,6 +29,10 @@ import {
  * its protocol into the same UI-message chunk shape the AI SDK transport
  * expects (start -> text deltas -> approval cards -> finish). The CLI's own
  * tools execute the work.
+ *
+ * Completed CLI tool calls are emitted as NATIVE chunks (tool-input-available
+ * + tool-output-available pairs, toolCallId `cli-done-...`) so the transcript
+ * shows a done activity row per tool the CLI executed.
  *
  * Approval cards are emitted as NATIVE chunks (tool-input-available +
  * tool-approval-request): the SDK builds a normal `tool-<name>` part in
@@ -278,6 +283,20 @@ export async function runCliTurnStream(
           emit({ type: "text-delta", id: textId, delta: `\n\n${message}` } as CliChunk);
           settle("error");
         },
+        handleToolActivity: (activity: CliToolActivity) => {
+          if (finished) return;
+          // Completed CLI tool row: NATIVE tool-input + tool-output pair so
+          // the transcript renders a done activity row (AiToolApproval only
+          // shows pending; completed parts render via the tool display).
+          const toolCallId = `cli-done-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          const input = {
+            label: activity.label,
+            detail: activity.detail,
+            ...(activity.output ? { output: activity.output } : {}),
+          };
+          emit({ type: "tool-input-available", toolCallId, toolName: activity.toolName, input } as CliChunk);
+          emit({ type: "tool-output-available", toolCallId, output: activity.output ?? { state: activity.isError ? "error" : "done" } } as CliChunk);
+        },
         emitApproval: (info) => {
           if (finished) return;
           const approvalId = newCliApprovalId();
@@ -305,6 +324,7 @@ export async function runCliTurnStream(
           handleText: driverOpts.handleText,
           handleTurnEnd: driverOpts.handleTurnEnd,
           handleError: driverOpts.handleError,
+          handleToolActivity: driverOpts.handleToolActivity,
         });
         driver.bindApprovalEmitter(driverOpts.emitApproval);
       }

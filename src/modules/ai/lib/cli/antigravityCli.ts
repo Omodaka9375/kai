@@ -63,11 +63,20 @@ export interface AcpPermissionRequest {
   options: AcpPermissionOption[];
 }
 
+/** One completed ACP tool call (activity row). */
+export interface AntigravityToolDone {
+  toolCallId: string;
+  toolName: string;
+  label: string;
+  detail?: string;
+  isError?: boolean;
+  output?: string;
+}
+
 export interface AntigravitySessionHandlers {
   onTextDelta?: (text: string) => void;
   onThought?: (text: string) => void;
-  onToolStart?: (toolCallId: string, name: string) => void;
-  onToolEnd?: (toolCallId: string) => void;
+  onToolDone?: (done: AntigravityToolDone) => void;
   /** Approval card flow: the driver registers the card and answers via the callback. */
   onPermission?: (req: AcpPermissionRequest, respond: (decision: AntigravityDecision) => void) => void;
   onSessionStarted?: (id: string) => void;
@@ -197,6 +206,49 @@ export function acpPermissionLabel(req: AcpPermissionRequest): { label: string; 
   }
 }
 
+/** Start-of-call label/detail from a tool_call or tool_call_update payload
+ *  (live agy 1.6.1: { toolCallId, name, args, status, kind, title, locations,
+ *  rawInput }). Detail prefers rawInput CommandLine/Path, then locations. */
+export function acpToolCallStart(update: Record<string, unknown>): { toolName: string; label: string; detail?: string } {
+  const kind = typeof update.kind === "string" ? update.kind : "tool";
+  const raw = (update.rawInput as Record<string, unknown> | undefined) ?? {};
+  const title = typeof update.title === "string" ? update.title : undefined;
+  const locations = Array.isArray(update.locations) ? update.locations : [];
+  const firstPath = locations.find((l): l is { path: string } => !!l && typeof (l as Record<string, unknown>).path === "string")?.path;
+  const cmd = typeof raw.CommandLine === "string" ? raw.CommandLine : typeof raw.command === "string" ? raw.command : undefined;
+  const path = typeof raw.Path === "string" ? raw.Path : firstPath;
+  switch (kind) {
+    case "execute":
+      return { toolName: "agy-execute", label: "Run command", detail: cmd ?? title };
+    case "edit":
+      return { toolName: "agy-edit", label: "Edit file", detail: path ?? title };
+    case "read":
+      return { toolName: "agy-read", label: "Read file", detail: path ?? title };
+    case "fetch":
+      return { toolName: "agy-fetch", label: "Fetch URL", detail: title };
+    case "search":
+      return { toolName: "agy-search", label: "Search", detail: title };
+    default:
+      return { toolName: "agy-tool", label: title ?? kind, detail: cmd ?? path ?? title };
+  }
+}
+
+/** Capped output excerpt from a completed tool_call_update (rawOutput.output
+ *  string, or nested content text blocks). */
+export function acpToolCallOutput(update: Record<string, unknown>): string | undefined {
+  const rawOutput = update.rawOutput as Record<string, unknown> | undefined;
+  if (typeof rawOutput?.output === "string") return rawOutput.output.slice(0, 2000) || undefined;
+  const content = Array.isArray(update.content) ? update.content : [];
+  const text = content
+    .map((c) => {
+      const inner = (c as Record<string, unknown> | undefined)?.content as Record<string, unknown> | undefined;
+      return inner?.type === "text" && typeof inner.text === "string" ? inner.text : typeof (c as Record<string, unknown> | undefined)?.text === "string" ? ((c as Record<string, unknown>).text as string) : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+  return text.slice(0, 2000) || undefined;
+}
+
 /** Map a KAI model id to the `model` configId + thought_level agy expects. */
 export function antigravityConfigFor(modelId: string): { model: string; thoughtLevel: "low" | "medium" | "high" } | null {
   const alias = cliModelAlias(modelId);
@@ -222,7 +274,8 @@ export class AntigravityCliSession {
   private dead = false;
   private denialCount = 0;
   /** toolCallId -> display name (for potential diagnostics; not surfaced). */
-  private readonly toolCalls = new Map<string, string>();
+  /** toolCallId -> { label, detail, toolName } captured at tool_call start. */
+  private readonly pendingToolCalls = new Map<string, { toolName: string; label: string; detail?: string }>();
   private readonly approvalWaits = new Set<() => void>();
 
   constructor(opts: AntigravitySessionOpts) {
@@ -417,19 +470,25 @@ export class AntigravityCliSession {
     }
     if (kind === "tool_call") {
       const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
-      const name = typeof update.title === "string" ? update.title : typeof update.kind === "string" ? update.kind : "tool";
-      if (id) {
-        this.toolCalls.set(id, name);
-        this.handlers.onToolStart?.(id, name);
-      }
+      if (!id) return;
+      const start = acpToolCallStart(update);
+      this.pendingToolCalls.set(id, start);
       return;
     }
     if (kind === "tool_call_update") {
       const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
-      if (id && (update.status === "completed" || update.status === "failed")) {
-        this.handlers.onToolEnd?.(id);
-        this.toolCalls.delete(id);
-      }
+      if (!id || (update.status !== "completed" && update.status !== "failed")) return;
+      const start = this.pendingToolCalls.get(id) ?? acpToolCallStart(update);
+      this.pendingToolCalls.delete(id);
+      const output = acpToolCallOutput(update);
+      this.handlers.onToolDone?.({
+        toolCallId: id,
+        toolName: start.toolName,
+        label: start.label,
+        detail: start.detail,
+        isError: update.status === "failed",
+        output,
+      });
     }
   }
 

@@ -2,10 +2,12 @@ import {
   ClaudeCliSession,
   type ClaudeCanUseToolRequest,
   type ClaudeResult,
+  type ClaudeToolDone,
 } from "./claudeCli";
 import {
   CodexCliSession,
   type CodexDecision,
+  type CodexItemDone,
   type ParsedCodexLine,
 } from "./codexCli";
 import {
@@ -13,6 +15,7 @@ import {
   acpPermissionLabel,
   type AcpPermissionRequest,
   type AntigravityDecision,
+  type AntigravityToolDone,
 } from "./antigravityCli";
 import {
   cancelPendingCliApprovals,
@@ -67,6 +70,8 @@ export interface CliSessionDriverOptions {
   handleTurnEnd: (info: { usage?: CliUsage; costUsd?: number; isError?: boolean; denialCount?: number }) => void;
   /** Driver-level error surfaced as the message error text. */
   handleError: (message: string) => void;
+  /** Completed tool calls (CLI executed them) -> transcript activity rows. */
+  handleToolActivity?: (activity: CliToolActivity) => void;
   /** Emits an approval card (Ask mode). The implementation (cliTurn) renders
    *  the card as a native tool part via chunk emission and registers the
    *  card id in cliApprovals; the CLI protocol responder is `respond`. */
@@ -81,6 +86,21 @@ export interface CliSessionDriverOptions {
 export interface CliUsage {
   inputTokens?: number;
   outputTokens?: number;
+}
+
+/** A completed CLI tool call, for a transcript activity row (the CLI executed
+ *  it itself; approval cards already cover the permission moment). */
+export interface CliToolActivity {
+  toolCallId: string;
+  /** Provider-native tool name (Bash, commandExecution, agy-edit, ...). */
+  toolName: string;
+  /** Human label (Run command / Edit file / ...). */
+  label: string;
+  /** One-line detail: command, file path, url, ... */
+  detail?: string;
+  isError?: boolean;
+  /** Short output excerpt when the CLI reports one (capped by the adapter). */
+  output?: string;
 }
 
 /** Card label for a Claude tool name. */
@@ -129,7 +149,7 @@ export class CliSessionDriver {
   private running = false;
   /** Current-turn sinks (re-bound by cliTurn per turn); defaults to the
    *  constructor opts so a driver used directly still works. */
-  private sinks: Pick<CliSessionDriverOptions, "handleText" | "handleTurnEnd" | "handleError">;
+  private sinks: Pick<CliSessionDriverOptions, "handleText" | "handleTurnEnd" | "handleError" | "handleToolActivity">;
   /** Current-turn approval emitter (re-bound with the sinks). */
   private emitApproval: CliSessionDriverOptions["emitApproval"];
 
@@ -138,6 +158,7 @@ export class CliSessionDriver {
       handleText: opts.handleText,
       handleTurnEnd: opts.handleTurnEnd,
       handleError: opts.handleError,
+      handleToolActivity: opts.handleToolActivity,
     };
     this.emitApproval = opts.emitApproval;
   }
@@ -149,6 +170,15 @@ export class CliSessionDriver {
         opts.cwd,
         {
           onText: (delta) => driver.sinks.handleText(delta),
+          onToolDone: (done: ClaudeToolDone) =>
+            driver.sinks.handleToolActivity?.({
+              toolCallId: done.toolCallId,
+              toolName: done.toolName,
+              label: done.toolName,
+              detail: done.detail,
+              isError: done.isError,
+              output: done.output,
+            }),
           onApproval: (req, respond) =>
             driver.cardApproval(req, (approved: boolean, note?: string) =>
               respond(approved, note),
@@ -180,8 +210,15 @@ export class CliSessionDriver {
         handlers: {
           onTextDelta: (delta) => driver.sinks.handleText(delta),
           onThought: () => undefined, // thought deltas not surfaced (same as codex)
-          onToolStart: () => undefined,
-          onToolEnd: () => undefined,
+          onToolDone: (done: AntigravityToolDone) =>
+            driver.sinks.handleToolActivity?.({
+              toolCallId: done.toolCallId,
+              toolName: done.toolName,
+              label: done.label,
+              detail: done.detail,
+              isError: done.isError,
+              output: done.output,
+            }),
           onPermission: (req, respond) => driver.antigravityCardApproval(req, respond),
           onSessionStarted: (id) => opts.onConversationId?.({ antigravitySessionId: id }),
           onTurnEnd: (result) => {
@@ -205,6 +242,15 @@ export class CliSessionDriver {
         opts.sandbox ?? "workspaceWrite",
         {
           onText: (delta) => driver.sinks.handleText(delta),
+          onItemCompleted: (done: CodexItemDone) =>
+            driver.sinks.handleToolActivity?.({
+              toolCallId: done.toolCallId,
+              toolName: done.toolName,
+              label: done.label,
+              detail: done.detail,
+              isError: done.isError,
+              output: done.output,
+            }),
           onApproval: (line, summary, respond) =>
             driver.cardApproval({ line, summary, respond } as const),
           onTurnCompleted: (usage) =>
@@ -295,7 +341,7 @@ export class CliSessionDriver {
    * owns them; approval sink stays on the driver). Called by cliTurn before
    * each send so a fresh chunk stream receives the deltas.
    */
-  bindSinks(sinks: Pick<CliSessionDriverOptions, "handleText" | "handleTurnEnd" | "handleError">): void {
+  bindSinks(sinks: Pick<CliSessionDriverOptions, "handleText" | "handleTurnEnd" | "handleError" | "handleToolActivity">): void {
     this.sinks = sinks;
   }
 
