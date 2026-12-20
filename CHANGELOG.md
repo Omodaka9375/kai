@@ -10,6 +10,7 @@ All notable changes to the KAI terminal emulator project are documented in this 
 - CLI tool activity rows: Claude, Codex and Antigravity turns now show completed tool calls as done activity rows (tool name, input, output, error state) instead of only text and approval cards.
 - Fix: DeepSeek's first-party DSML tool-call format (`<|DSML| calls>` / `invoke` / `parameter` - bar prefix, a space between prefix and tag, `calls` instead of `tool_calls`) is now parsed. Before, that markup streamed into the transcript as raw text after a while and the run wedged mid-stream, which also left an in-flight approval card unresponsive until the auto/ask toggle was flipped.
 - Fix: the PowerShell quoting guard now also catches a multi-line double-quoted argument whose `\"` closes the string early (e.g. `python -c "..."` with an embedded regex) instead of letting PowerShell fail with a parse error.
+- Fix: stray `</thought>` / `</reasoning>` closing tags (DeepSeek-style models emit them without an opening tag) no longer leak into the chat transcript as visible text.
 
 ---
 
