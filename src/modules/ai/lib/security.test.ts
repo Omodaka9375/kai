@@ -353,6 +353,29 @@ describe("powerShellBackslashQuoteHint — backslash-quote argument splitting (2
     ].join("\n");
     expect(powerShellBackslashQuoteHint(here)).toBeNull();
   });
+
+  it("flags a multi-line double-quoted argument whose \\\" closes the string early (2026-12-20 python -c)", () => {
+    // Reported: python -c "<multi-line script>" with a regex containing \\"
+    // The closing quote after \\ is preceded by a backslash and followed by a
+    // newline (not a word char), so the old word-char tell MISSED it; the
+    // command ran and PowerShell died with "Missing argument in parameter
+    // list" / "The string is missing the terminator".
+    const command = [
+      'python -c "',
+      "import os,re,collections",
+      "mem=os.path.expanduser('~/.kai/memory')",
+      "m=re.findall(r'D:/Code/2026/[^\\s\\\"",
+      ",)]+', t)",
+      '"',
+    ].join("\n");
+    const hint = powerShellBackslashQuoteHint(command);
+    expect(hint).toContain("PowerShell");
+    expect(hint).toContain("MULTI-LINE");
+  });
+
+  it("does not flag a plain multi-line double-quoted string with no \\\"", () => {
+    expect(powerShellBackslashQuoteHint('$x = "line1\nline2"')).toBeNull();
+  });
 });
 
 describe("powerShellBashDollarHint — bash-style \\$ inside double quotes (2026-12-20)", () => {

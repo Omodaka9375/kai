@@ -597,11 +597,18 @@ export function powerShellBackslashQuoteHint(command: string): string | null {
             continue;
           }
           // Closing quote. Bash-style escape tell: preceded by a backslash
-          // and immediately followed by word-ish content (the string was
-          // intended to keep going).
+          // and EITHER followed by word-ish content (the string was intended
+          // to keep going) OR closing a MULTI-LINE double-quoted string. A
+          // Windows path ending in `\` is never inside a multi-line string;
+          // a bash writer's `"..."` spanning lines with `\"` inside ends the
+          // string early and the rest is parsed as code — often a hard parse
+          // error (2026-12-20: python -c "...[^\s\"<newline>,)]+..." ->
+          // "Missing argument in parameter list" / "The string is missing
+          // the terminator").
           const next = src[j + 1] ?? "";
-          if (src[j - 1] === "\\" && /[A-Za-z0-9_{(\[]/.test(next)) {
-            hit = true;
+          if (src[j - 1] === "\\") {
+            const multiline = src.slice(i + 1, j).includes("\n");
+            if (multiline || /[A-Za-z0-9_{(\[]/.test(next)) hit = true;
           }
           j += 1;
           break;
@@ -618,7 +625,9 @@ export function powerShellBackslashQuoteHint(command: string): string | null {
     "[Kai hint: PowerShell does not use backslash to escape quotes. Inside a double-quoted string \"\\\" is a literal backslash and the quote ENDS the string, so the command parsed but its argument was split at each \\\" (it ran a DIFFERENT command than written). " +
     "Fixes, most reliable first: (1) wrap the whole argument in SINGLE quotes - PowerShell single-quoted strings are literal, so the remote shell sees your double quotes and \\\" escapes verbatim: ssh host 'cd ~/p && ./start.sh --flag=\"{\\\"k\\\":\\\"v\\\"}\"' (a literal single quote inside is written as two: ''); " +
     "(2) inside double quotes escape a quote with a BACKTICK immediately before it, never a backslash; " +
-    "(3) for JSON or big payloads write_file the payload and pass the path. Do not write a helper script to work around this - fix the quoting.]"
+    "(3) for JSON or big payloads write_file the payload and pass the path. " +
+    "(4) for a MULTI-LINE argument (e.g. a python -c script) do NOT put it in a double-quoted string at all: write_file the script and run it, or pipe a single-quoted here-string: @' ... '@ | python -. " +
+    "Do not write a helper script to work around this - fix the quoting.]"
   );
 }
 
