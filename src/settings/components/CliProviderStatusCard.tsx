@@ -98,7 +98,7 @@ export function CliProviderStatusCard({ provider }: Props) {
         </Button>
       </div>
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Runs on your subscription login — no API key.{" "}
+        Your subscription login - no API key.{" "}
         {status === "installed" && version
           ? `Detected ${version}.`
           : status === "missing"
