@@ -42,7 +42,7 @@ Kai is a fast, cross-platform terminal built on **Tauri 2 + Rust** and **React 1
 
 ### Editor
 
-- CodeMirror 6 with 44 languages and find & replace
+- CodeMirror 6 with 74 languages and find & replace
 - Side-by-side AI edit diffs with per-hunk approve/reject
 - 9 editor themes, Vim mode (`:w` / `:q` Ex commands, visual/insert/normal)
 - Image & PDF preview, plus **Open in Live Preview** — right-click an HTML file to serve and preview it in-app
@@ -63,7 +63,7 @@ Kai is a fast, cross-platform terminal built on **Tauri 2 + Rust** and **React 1
 
 ### AI Agent
 
-- **Bring your own key** — 12 providers: OpenAI, Anthropic, Google, Groq, xAI, Cerebras, DeepSeek, Mistral, OpenRouter, and direct Z.ai (GLM), plus any OpenAI-compatible endpoint
+- **Bring your own key** — 11 keyed chat providers: OpenAI, Anthropic, Google, Groq, xAI, Cerebras, DeepSeek, Mistral, OpenRouter, and direct Z.ai (GLM), plus any OpenAI-compatible endpoint — or run on a **subscription CLI** (Claude Code, Codex, Antigravity CLI) with no API key
 - Local models via LM Studio or Ollama — vision models receive images automatically (runtime-name detection + a manual Vision override in Settings)
 - Paste screenshots straight into chat with `Ctrl+V`; attach PDF/DOCX via the + button (text extracted, works on every model)
 - `/compact` — reset the context in place in the same chat when a session runs long; no new chat needed
@@ -100,7 +100,7 @@ Kai is a fast, cross-platform terminal built on **Tauri 2 + Rust** and **React 1
 
 - **MCP** — connect external tool servers and install from the official registry, or hand the agent a setup URL: `mcp_add_server` registers it so it shows up live in the MCP Servers UI
 - File explorer and built-in web preview (with one-tap Stop)
-- REST API tester and 8 UI themes
+- REST API tester and 12 UI themes
 - Voice — spoken input via OpenAI whisper-1 (or the no-key browser fallback) and spoken replies via local Piper (offline), OpenAI TTS, or AssemblyAI; the agent can switch voices itself with `voice_settings`
 - PDF/DOCX reading, image OCR (tesseract), ZIP/JAR listing, and audio metadata
 - Direct PDF export (`convert_to_pdf`) from Markdown/Word

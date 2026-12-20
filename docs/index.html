@@ -404,7 +404,7 @@
         <a href="#install">Install</a>
         <a href="https://github.com/Omodaka9375/kai">GitHub</a>
       </span>
-      <span><span id="heroVersion">v3.1.2</span> · <b id="heroStars">★ open source</b></span>
+      <span><span id="heroVersion">v4.2.4</span> · <b id="heroStars">★ open source</b></span>
     </div>
   </div>
 
@@ -423,7 +423,7 @@
       </div>
       <dl class="specs">
         <div><dt>Platforms</dt><dd>macOS · Linux · Windows</dd></div>
-        <div><dt>AI providers</dt><dd>12, BYOK</dd></div>
+        <div><dt>AI providers</dt><dd>14 chat · BYOK or plan</dd></div>
         <div><dt>Telemetry</dt><dd>0</dd></div>
         <div><dt>License</dt><dd>Apache-2.0</dd></div>
       </dl>
@@ -465,7 +465,7 @@
           <thead><tr><th>Component</th><th>Covers</th></tr></thead>
           <tbody>
             <tr><td>terminal</td><td><b>xterm.js with WebGL rendering.</b> Multi-tab, split panes, and shell integration for bash, zsh, PowerShell, and cmd.</td></tr>
-            <tr><td>editor</td><td><b>CodeMirror 6.</b> 44 languages, find &amp; replace, Vim mode, and 9 color themes.</td></tr>
+            <tr><td>editor</td><td><b>CodeMirror 6.</b> 74 languages, find &amp; replace, Vim mode, and 9 color themes.</td></tr>
             <tr><td>ai agent</td><td><b>Reads, writes, and runs code.</b> Edit-diff approval flow, auto-approve modes, automatic context recovery, long-term reminders, voice dictation, and spoken replies.</td></tr>
             <tr><td>multi-project</td><td><b>Several projects, one window.</b> A left rail of projects, each with its own tabs, tree, chats, and sessions — all alive in the background, one click to switch.</td></tr>
             <tr><td>group chats</td><td><b>Agents that talk to each other.</b> Cross-project group chats: put agents from different projects in one conversation and have them coordinate, review, and split work. Built-in and custom personas join with the core working tools, fenced to a per-group scratch workspace.</td></tr>
@@ -531,10 +531,10 @@
     <section class="stats-sec">
       <div class="wrap">
         <dl class="specs stats">
-          <div><dt>Installer</dt><dd>&lt;10 MB</dd></div>
-          <div><dt>Languages</dt><dd>44</dd></div>
-          <div><dt>AI providers</dt><dd>12</dd></div>
-          <div><dt>Themes</dt><dd>9</dd></div>
+          <div><dt>Installer</dt><dd>~11 MB</dd></div>
+          <div><dt>Languages</dt><dd>74</dd></div>
+          <div><dt>AI providers</dt><dd>14</dd></div>
+          <div><dt>Editor themes</dt><dd>9</dd></div>
           <div><dt>Telemetry</dt><dd>0</dd></div>
         </dl>
       </div>
@@ -556,7 +556,7 @@
         <div class="marquee-track" id="marqueeTrack"></div>
       </div>
       <div class="wrap">
-        <div class="note"><p><b>Also on board.</b> Image generation (GPT Image 2.6 Flare, Nano Banana 3, Grok Imagine Image 2.0) and video generation (Gemini Omni Flash, Grok Imagine Video 1.5 Lite) — Kling, Seedance, and more are one MCP install away. Plus restart-safe long-term reminders, spoken replies (local Piper, OpenAI TTS, or AssemblyAI), and read-only Gmail &amp; X tools.</p></div>
+        <div class="note"><p><b>Also on board.</b> Subscription CLIs (Claude Code, Codex, Antigravity CLI) run on your existing plan with no API key. Image generation (GPT Image 2.6 Flare, Nano Banana 3, Grok Imagine Image 2.0) and video generation (Gemini Omni Flash, Grok Imagine Video 1.5 Lite) — Kling, Seedance, and more are one MCP install away. Plus restart-safe long-term reminders, spoken replies (local Piper, OpenAI TTS, or AssemblyAI), and read-only Gmail &amp; X tools.</p></div>
       </div>
     </section>
 
@@ -587,9 +587,9 @@
         <div class="os-panel" data-os="windows">
           <div class="os-card">
             <h4>Windows</h4>
-            <p>Self-contained installer (no admin required). WebView2 is bundled for offline setup.</p>
+            <p>Self-contained installer (no admin required). WebView2 installs automatically if missing.</p>
             <a href="https://github.com/Omodaka9375/kai/releases/latest" class="btn-primary">↓ Download for Windows</a>
-            <div class="os-meta"><span>Format <b>.exe (NSIS)</b></span><span>Per-user, no admin</span><span>WebView2 bundled</span></div>
+            <div class="os-meta"><span>Format <b>.exe (NSIS)</b></span><span>Per-user, no admin</span><span>WebView2 auto-install</span></div>
           </div>
         </div>
         <div class="os-panel" data-os="linux">
@@ -660,7 +660,7 @@
     if (metaTheme) metaTheme.setAttribute('content', initialMode === 'dark' ? '#101010' : '#ffffff');
 
     /* ───────────────────────────  Providers  ──────────────────────────── */
-    const PROVIDERS = ['OpenAI','Anthropic','Google','Groq','xAI','Cerebras','DeepSeek','Mistral','OpenRouter','z.ai','LM Studio','Ollama','Any OpenAI-compatible'];
+    const PROVIDERS = ['OpenAI','Anthropic','Google','Groq','xAI','Cerebras','DeepSeek','Mistral','OpenRouter','z.ai','LM Studio','Ollama','Any OpenAI-compatible','Claude Code CLI','Codex CLI','Antigravity CLI'];
     const track = document.getElementById('marqueeTrack');
     if (track) {
       const chips = PROVIDERS.map((p) => '<span class="chip">' + p + '</span>').join('');
