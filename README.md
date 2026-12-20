@@ -229,6 +229,16 @@ Notes:
 - **Watches**: `watch_create` with `notify_telegram: true` pings your phone when the watch fires.
 - The desktop app must be running (tray is fine) for the bot to answer.
 
+### 6. Drive KAI from outside (control socket)
+
+KAI exposes a loopback-only control socket (127.0.0.1) — one JSON line per request, token-authed. It rides the same pipeline as the in-app `kai_control` agent tool.
+
+1. Find the port and token in the app-local data directory — `kai-control-port` and `kai-control-token` (`%LOCALAPPDATA%\app.kai.terminal` on Windows, `~/.local/share/app.kai.terminal` on Linux, `~/Library/Application Support/app.kai.terminal` on macOS).
+2. Send `{"action":"catalog","args":{},"token":"<token>"}` first — it returns the live action lists for this build.
+3. Or use the reference client: `python docs/control-client.py catalog`.
+
+Full wire protocol, action list, and recipes: [docs/control-socket.md](docs/control-socket.md).
+
 ## Build from Source
 
 ```bash

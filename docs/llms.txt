@@ -9,6 +9,7 @@ KAI runs the agent loop on top of `streamText`, not an experimental wrapper: per
 - [Landing page](https://kaiide.com/): feature tour, screenshots, and download links.
 - [README](https://github.com/Omodaka9375/kai/blob/main/README.md): quick start, install options per OS, and project overview.
 - [CHANGELOG](https://github.com/Omodaka9375/kai/blob/main/CHANGELOG.md): release history.
+- [Control socket guide](https://github.com/Omodaka9375/kai/blob/main/docs/control-socket.md): driving KAI from an external agent over the loopback control socket.
 
 ## Downloads
 

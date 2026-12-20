@@ -86,11 +86,11 @@ print(s.recv(65536).decode())
 Or keep one connection open and send several requests, one line each:
 the server processes them in order on that connection.
 
-## Quick reference: actions (24)
+## Quick reference: actions (25)
 
 Read-only: `project.list`, `session.list`, `session.read_transcript`,
 `tab.list`, `settings.get`, `chat.status`, `approval.list`, `group.list`,
-`catalog`.
+`usage.summary` (optional `sinceDays` window), `catalog`.
 
 Mutating: `project.open`, `project.close`, `project.activate`,
 `session.create`, `session.activate`, `session.delete`, `session.rename`,
