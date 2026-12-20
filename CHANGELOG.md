@@ -4,6 +4,17 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.2.3]
+
+- Performance: app boot no longer pays a serial IPC waterfall - the five independent boot calls (preferences, project layouts, home dir, open-projects store, icon overrides) run concurrently behind one guarded race.
+- Performance: Format Document loads all needed prettier plugins in parallel instead of one-by-one, and file-tree listings run off the IPC runtime (`spawn_blocking`) so one slow directory cannot stall every command.
+- Performance: the reflex disabled-check on the send path no longer reads localStorage synchronously (cached; the Settings toggle refreshes it).
+- UI: the agent "thinking" indicator is CSS typing dots (the Game-of-Life spinner is retired), and it keeps pulsing under `prefers-reduced-motion` instead of freezing.
+- AI: a message sent while a tool/command is still running is QUEUED for the finished run, not injected as a steering instruction.
+- Shell: two PowerShell quoting traps are refused with a clear error instead of silently mangling the command - backslash-escaped quotes inside double-quoted args, and bash-style `\$` escapes.
+
+---
+
 ## [4.2.2]
 
 - Telegram assistant: the KAI control plane (`kai_control`) is now grantable to the personal assistant (Settings > Assistant, Execute tier, off by default) - list projects / sessions / tabs, read a session transcript, check chat status, prompt or stop a BOUND project's agent, list and answer its approval cards, all from Telegram. No approval cards exist on the headless path, so a gate stands in for them: read actions are an explicit allowlist, `chat.send` / `chat.stop` / `approval.respond` work only for projects the owner bound via "Send to Assistant" (matched by project id, so the same path in a different WSL distro never matches), and desktop reconfiguration (project/session/tab/settings mutations, group actions) is refused. Refusals are audited.
