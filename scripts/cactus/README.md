@@ -64,7 +64,12 @@ The runtime mapper (`localReflex.ts`) range-validates every numeric argument BEF
 (the Cactus decode grammar CLIPS out-of-range values like `font size 96` -> `9`), refuses
 ungrounded slots (empty station, garbage dates), localhost-only previews, and unknown tools.
 
-## Production wiring (2026-11-23, Option A shipped)
+## Production wiring (2026-11-23, Option A shipped — SUPERSEDED 2026-12-15 by Minico M2)
+
+> Historical: the cactus/kai-reflex-v1 wiring below was replaced by Minico M2 (llama.cpp
+> `llama-server`, `reflex.rs`). The cactus `.cact` weights, `publish/` folder, `publish_artifacts.py`
+> and the release `reflex-assets` job were removed 2026-12-20 — nothing in the app reads them.
+> This section stays as a record of the classifier research + benchmarks below.
 
 - **Rust owns the engine lifecycle** (`src-tauri/src/modules/reflex.rs`): `reflex_status`,
   `reflex_setup` (download w/ progress channel), `reflex_remove`, `reflex_ensure_running`
@@ -100,8 +105,7 @@ ungrounded slots (empty station, garbage dates), localhost-only previews, and un
 - `platform_run.py` — Cactus Platform REST pipeline: `upload` (3-call file upload, accepts `--train/--validation/--test` filenames under `data/`), `submit` (fine-tune job, `--yes` gate), `status` / `wait` (poll), `download` (depth variants as `.cact`), `full`.
 - `build_run4_data.py` - Builds the Run #4 mix: Run #2 base data + hand-labeled hard negatives from the live-engine hijack batteries + weak-spot positives with their correct calls. Emits `data/train4.jsonl` / `validation4.jsonl` / `test4.jsonl`.
 - `live-reflex-test.mjs` / `live-reflex-variations.mjs` / `live-reflex-negatives.mjs` - Live-engine batteries (production protocol: POST /complete then POST /reset per prompt). Outputs `data/live-test-*.json` and double as Run #4 mining material.
-- `publish_artifacts.py` - Packages a trained model into `publish/` (weights + manifest with SHA-256) for GitHub release attach; the app's `reflex_setup` re-downloads on manifest version bump.
-- `bench.py` — Runs `cactus-compute` locally on CPU, reports exact-match accuracy, per-domain scores, p50/p95 latency, RAM, and a confidence-threshold sweep (`0.00` to `0.90`) measuring prefill saved vs. coding-prompt hijack rate.
+- `bench.py` - Runs `cactus-compute` locally on CPU, reports exact-match accuracy, per-domain scores, p50/p95 latency, RAM, and a confidence-threshold sweep (`0.00` to `0.90`) measuring prefill saved vs. coding-prompt hijack rate.
 
 ## Quick Start
 

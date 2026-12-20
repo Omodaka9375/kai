@@ -386,46 +386,8 @@ jobs:
             });
             core.info('latest.json re-uploaded with notes.');
 
-
-  # ── 4. Upload Local Reflex runtime assets (weights + tools + manifest) ──
-  #
-  # The app downloads kai-reflex-v1-12L.cact + narrow_tools.json +
-  # reflex-manifest.json from the release's latest/download URL on first
-  # setup. The weights are committed via Git LFS (scripts/cactus/publish/)
-  # so checkout fetches the real blob; this job uploads the three files to
-  # the draft release. An unresolved LFS pointer (file is tiny) or a
-  # missing asset fails the job loudly rather than shipping a broken
-  # release where Local Reflex 404s at setup time.
-  reflex-assets:
-    needs: [create-release, publish-tauri]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: true
-
-      - name: Upload reflex assets to draft release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          assets=()
-          for f in scripts/cactus/publish/kai-reflex-v1-12L.cact \
-                   scripts/cactus/publish/narrow_tools.json \
-                   scripts/cactus/publish/reflex-manifest.json; do
-            if [ -f "$f" ] && [ "$(wc -c < "$f")" -gt 200 ]; then
-              assets+=("$f")
-            elif [ -f "$f" ]; then
-              echo "::error::$f is missing or an unresolved LFS pointer - fetch LFS objects locally and commit the weights before tagging"
-              exit 1
-            else
-              echo "::error::$f is missing from the checkout"
-              exit 1
-            fi
-          done
-          echo "Uploading: ${assets[*]}"
-          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber --repo "${{ github.repository }}"
+  # Local Reflex (Minico M2, llama.cpp) installs on demand from the pins
+  # compiled into src-tauri/src/modules/reflex.rs (llama.cpp b13304 release
+  # assets + the Mincofficial GGUF on Hugging Face). No release assets are
+  # produced here - the old cactus-era reflex-assets job was removed
+  # 2026-12-20 (its kai-reflex-v1-12L.cact weights + manifest were dead).
