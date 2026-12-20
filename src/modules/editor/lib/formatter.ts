@@ -29,7 +29,6 @@ import { native } from "@/modules/ai/lib/native";
  * All imports are dynamic so unused formatters stay out of the editor chunk.
  */
 async function loadPrettierPlugins(parsers: string[]): Promise<Plugin[]> {
-  const plugins: Plugin[] = [];
   const need = new Set(parsers);
 
   /** Script/style blocks inside these are delegated to other parsers. */
@@ -42,6 +41,14 @@ async function loadPrettierPlugins(parsers: string[]): Promise<Plugin[]> {
     need.has("markdown") ||
     need.has("mdx");
 
+  // Collect the needed specifiers first, then load ALL of them in parallel
+  // (2026-12-20 perf): the plugins are independent, so the old one-by-one
+  // `await import(...)` waterfall serialized up to 9 network/disk loads
+  // (~1 MB each) before formatting could start.
+  const specifiers: Array<string> = [];
+  const add = (spec: string) => {
+    if (!specifiers.includes(spec)) specifiers.push(spec);
+  };
   // JS family, plus the ``json`` parsers (they live in the babel plugin and
   // print through the estree printer), plus every embedded-code host.
   if (
@@ -57,23 +64,23 @@ async function loadPrettierPlugins(parsers: string[]): Promise<Plugin[]> {
     need.has("jsonc") ||
     need.has("json5")
   ) {
-    plugins.push((await import("prettier/plugins/babel")) as unknown as Plugin);
-    plugins.push((await import("prettier/plugins/estree")) as unknown as Plugin);
+    add("prettier/plugins/babel");
+    add("prettier/plugins/estree");
   }
   // TypeScript parser is separate from babel's ``babel-ts``. Embedded hosts
   // load it too: a ``<script lang="ts">`` block (or a ```ts fence) is only
   // formatted when its parser is present, otherwise it is left verbatim.
   if (need.has("typescript") || embedsCode) {
-    plugins.push((await import("prettier/plugins/typescript")) as unknown as Plugin);
+    add("prettier/plugins/typescript");
   }
   if (need.has("flow")) {
-    plugins.push((await import("prettier/plugins/flow")) as unknown as Plugin);
+    add("prettier/plugins/flow");
   }
   if (need.has("acorn") || need.has("espree")) {
-    plugins.push((await import("prettier/plugins/acorn")) as unknown as Plugin);
+    add("prettier/plugins/acorn");
   }
   if (need.has("meriyah")) {
-    plugins.push((await import("prettier/plugins/meriyah")) as unknown as Plugin);
+    add("prettier/plugins/meriyah");
   }
   if (
     need.has("html") ||
@@ -82,7 +89,7 @@ async function loadPrettierPlugins(parsers: string[]): Promise<Plugin[]> {
     need.has("lwc") ||
     need.has("mjml")
   ) {
-    plugins.push((await import("prettier/plugins/html")) as unknown as Plugin);
+    add("prettier/plugins/html");
   }
   // style= blocks in html/vue need postcss, so embedsCode pulls it too.
   if (
@@ -92,18 +99,25 @@ async function loadPrettierPlugins(parsers: string[]): Promise<Plugin[]> {
     need.has("less") ||
     need.has("postcss")
   ) {
-    plugins.push((await import("prettier/plugins/postcss")) as unknown as Plugin);
+    add("prettier/plugins/postcss");
   }
   if (need.has("markdown") || need.has("mdx")) {
-    plugins.push((await import("prettier/plugins/markdown")) as unknown as Plugin);
+    add("prettier/plugins/markdown");
   }
   if (need.has("yaml")) {
-    plugins.push((await import("prettier/plugins/yaml")) as unknown as Plugin);
+    add("prettier/plugins/yaml");
   }
   if (need.has("graphql")) {
-    plugins.push((await import("prettier/plugins/graphql")) as unknown as Plugin);
+    add("prettier/plugins/graphql");
   }
-  return plugins;
+  const loaded = await Promise.all(
+    specifiers.map((spec) =>
+      import(/* @vite-ignore */ spec).catch(() => null),
+    ),
+  );
+  // Dynamic-import modules are already cached after the first load; a failed
+  // load returns null and its parser simply becomes unresolvable.
+  return loaded.filter((m): m is Plugin => m !== null);
 }
 
 export type FormattableLanguage =

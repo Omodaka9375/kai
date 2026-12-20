@@ -450,11 +450,28 @@ type EngineReply = {
 let engineDownUntil = 0;
 let engineEnsured = false;
 
+// Cached (2026-12-20 perf): reflexDisabled() is called on the transport
+// request path (transport.ts:268, :489). A sync localStorage read per send
+// is small, but the value only changes in the Settings toggle, which calls
+// setReflexDisabled() below. Cache on first read; invalidate there.
+let reflexDisabledCache: boolean | null = null;
 export function reflexDisabled(): boolean {
+  if (reflexDisabledCache !== null) return reflexDisabledCache;
   try {
-    return localStorage.getItem("kai.localReflex") === "off";
+    reflexDisabledCache = localStorage.getItem("kai.localReflex") === "off";
   } catch {
-    return false;
+    reflexDisabledCache = false;
+  }
+  return reflexDisabledCache;
+}
+
+/** Settings-toggle entry point (ReflexSection) - writes + refreshes cache. */
+export function setReflexDisabled(disabled: boolean): void {
+  reflexDisabledCache = disabled;
+  try {
+    localStorage.setItem("kai.localReflex", disabled ? "off" : "on");
+  } catch {
+    /* localStorage unavailable */
   }
 }
 

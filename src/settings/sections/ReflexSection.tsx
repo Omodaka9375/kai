@@ -7,7 +7,7 @@ import {
   type ReflexSetupEvent,
   type ReflexStatus,
 } from "@/modules/ai/lib/reflexBridge";
-import { resetReflexAvailability } from "@/modules/ai/lib/localReflex";
+import { resetReflexAvailability, setReflexDisabled } from "@/modules/ai/lib/localReflex";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
@@ -113,13 +113,9 @@ export function ReflexSection() {
   };
 
   const onToggle = (enabled: boolean) => {
-    // The transport reads localStorage on every send; flipping it needs no
-    // reload.
-    try {
-      localStorage.setItem(DISABLE_KEY, enabled ? "on" : "off");
-    } catch {
-      /* localStorage unavailable */
-    }
+    // The transport reads reflexDisabled() on every send; flipping it needs
+    // no reload. setReflexDisabled updates the cache so the next send sees it.
+    setReflexDisabled(!enabled);
     setDisabled(!enabled);
   };
 

@@ -139,36 +139,44 @@ export default function App() {
       // leave a permanently blank window. The phase label shows in the
       // placeholder, making the wedge visible in the window itself.
       const launch = getLaunchDir();
+      // PERF (2026-12-20): the boot IPCs are independent (only `prefs` feeds
+      // the `roots` derivation below; `home`/`saved`/`icons` feed nothing
+      // else). Fire them concurrently behind one bootAwait race instead of
+      // the serial waterfall: boot time was the SUM of all IPC round-trips
+      // (preferences + layouts + homeDir + 2 store reads).
       setBootStep("loading preferences");
-      await bootAwait(usePreferencesStore.getState().init(), () => undefined, "preferences.init");
-      const prefs = usePreferencesStore.getState();
-      setBootStep("restoring project layouts");
-      await bootAwait(hydrateProjectLayouts(), () => undefined, "projectLayouts.hydrate");
-      setBootStep("resolving home directory");
-      const home = await bootAwait(
-        homeDir().then((p) => p.replace(/\\/g, "/")),
-        () => "",
-        "homeDir",
-      );
-      setBootStep("restoring open projects");
-      const saved = await bootAwait(
-        openProjectsStore.get<{
+      type BootResults = [
+        unknown,
+        unknown,
+        string,
+        {
           roots?: Array<string | { root: string; env: WorkspaceEnv }>;
           activeId?: string;
-        }>("workspaces"),
-        () => null,
-        "openProjectsStore.get(workspaces)",
-      );
+        } | undefined,
+        Record<string, { icon?: string; color?: string }> | undefined,
+      ];
+      const [_, __, home, saved, savedIconOverrides] = (await bootAwait<BootResults>(
+        Promise.all([
+          usePreferencesStore.getState().init(),
+          hydrateProjectLayouts(),
+          homeDir().then((p) => p.replace(/\\/g, "/")),
+          openProjectsStore.get<{
+            roots?: Array<string | { root: string; env: WorkspaceEnv }>;
+            activeId?: string;
+          }>("workspaces"),
+          openProjectsStore.get<Record<string, { icon?: string; color?: string }>>("projectIcons"),
+        ]),
+        () => [undefined, undefined, "", undefined, {}] as BootResults,
+        "boot",
+      )) as BootResults;
+      void _;
+      void __;
+      const prefs = usePreferencesStore.getState();
       const savedProjects = (saved?.roots ?? []).map((entry) =>
         typeof entry === "string" ? { root: entry, env: LOCAL_WORKSPACE } : entry,
       );
       // Icon overrides are non-critical but boot-coupled (tiles would flash
       // the default glyph otherwise); same guarded race as the roots.
-      const savedIconOverrides = await bootAwait(
-        openProjectsStore.get<Record<string, { icon?: string; color?: string }>>("projectIcons"),
-        () => ({}) as Record<string, { icon?: string; color?: string }>,
-        "openProjectsStore.get(projectIcons)",
-      );
       setProjectIconOverrides(savedIconOverrides ?? {});
       const roots = [
         launch ? { root: launch, env: LOCAL_WORKSPACE } : null,
