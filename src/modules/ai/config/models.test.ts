@@ -25,6 +25,16 @@ const UNPRICED_PLACEHOLDERS: readonly string[] = [
   "codex-cli-astra",
   "codex-cli-sol",
   "codex-cli-luna",
+  // Antigravity CLI (agy) models have no API price - they bill the
+  // subscription through the CLI, same as claude/codex above.
+  "antigravity-cli-helium-xhigh",
+  "antigravity-cli-helium-high",
+  "antigravity-cli-helium-medium",
+  "antigravity-cli-helium-low",
+  "antigravity-cli-hydrogen-xhigh",
+  "antigravity-cli-hydrogen-high",
+  "antigravity-cli-hydrogen-medium",
+  "antigravity-cli-hydrogen-low",
 ];
 
 /** Real models still missing a MODEL_PRICING entry. Every entry here is a

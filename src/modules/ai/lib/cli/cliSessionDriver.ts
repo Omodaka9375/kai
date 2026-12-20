@@ -9,9 +9,16 @@ import {
   type ParsedCodexLine,
 } from "./codexCli";
 import {
+  AntigravityCliSession,
+  acpPermissionLabel,
+  type AcpPermissionRequest,
+  type AntigravityDecision,
+} from "./antigravityCli";
+import {
   cancelPendingCliApprovals,
   registerCliApproval,
 } from "./cliApprovals";
+import { isApprovalDenied } from "@/modules/ai/lib/approvalLatch";
 import type { CliImageInput } from "./cliInput";
 import type { CliConversationIds } from "./cliSessionStore";
 
@@ -34,7 +41,7 @@ import type { CliConversationIds } from "./cliSessionStore";
  * MemoChain, diff tabs and autoVerify do not apply (the CLI has its own).
  */
 
-export type CliProviderKind = "claude-cli" | "codex-cli";
+export type CliProviderKind = "claude-cli" | "codex-cli" | "antigravity-cli";
 
 export interface CliSessionDriverOptions {
   sessionId: string;
@@ -118,6 +125,7 @@ function codexToolLabel(kind: "commandExecution" | "fileChange" | "permissions")
 export class CliSessionDriver {
   private claude: ClaudeCliSession | null = null;
   private codex: CodexCliSession | null = null;
+  private antigravity: AntigravityCliSession | null = null;
   private running = false;
   /** Current-turn sinks (re-bound by cliTurn per turn); defaults to the
    *  constructor opts so a driver used directly still works. */
@@ -161,6 +169,35 @@ export class CliSessionDriver {
         opts.model,
         opts.resume?.claudeSessionId,
       );
+    } else if (opts.provider === "antigravity-cli") {
+      driver.antigravity = new AntigravityCliSession({
+        sessionId: opts.sessionId,
+        cwd: opts.cwd,
+        provider: "antigravity-cli",
+        model: opts.model ?? "",
+        resumeSessionId: opts.resume?.antigravitySessionId,
+        shouldAutoApprove: opts.shouldAutoApprove,
+        handlers: {
+          onTextDelta: (delta) => driver.sinks.handleText(delta),
+          onThought: () => undefined, // thought deltas not surfaced (same as codex)
+          onToolStart: () => undefined,
+          onToolEnd: () => undefined,
+          onPermission: (req, respond) => driver.antigravityCardApproval(req, respond),
+          onSessionStarted: (id) => opts.onConversationId?.({ antigravitySessionId: id }),
+          onTurnEnd: (result) => {
+            driver.running = false;
+            driver.sinks.handleTurnEnd({
+              usage: {
+                inputTokens: result.usage?.inputTokens,
+                outputTokens: result.usage?.outputTokens,
+              },
+              isError: result.stopReason === "refusal" || result.stopReason === "error",
+            });
+          },
+          onError: (message) => driver.sinks.handleError(message),
+        },
+      });
+      await driver.antigravity.start();
     } else {
       driver.codex = await CodexCliSession.start(
         opts.cwd,
@@ -210,6 +247,11 @@ export class CliSessionDriver {
       await this.codex.send(text, images);
       return;
     }
+    if (this.antigravity) {
+      this.running = true;
+      await this.antigravity.sendTurn(text, images);
+      return;
+    }
     throw new Error("CLI driver has no live process (stopped or exited)");
   }
 
@@ -218,6 +260,7 @@ export class CliSessionDriver {
     this.running = false;
     cancelPendingCliApprovals(this.opts.sessionId);
     if (this.codex) await this.codex.interrupt().catch(() => undefined);
+    if (this.antigravity) await this.antigravity.cancel().catch(() => undefined);
     await this.kill();
   }
 
@@ -226,8 +269,10 @@ export class CliSessionDriver {
     this.running = false;
     if (this.claude) await this.claude.stop();
     if (this.codex) await this.codex.stop();
+    if (this.antigravity) await this.antigravity.kill();
     this.claude = null;
     this.codex = null;
+    this.antigravity = null;
   }
 
   get isRunning(): boolean {
@@ -237,7 +282,11 @@ export class CliSessionDriver {
   /** True while the underlying CLI process is alive (a driver whose process
    *  exited/stopped stays in the pool only until the next turn reaps it). */
   get isAlive(): boolean {
-    return (this.claude?.isAlive ?? false) || (this.codex?.isAlive ?? false);
+    return (
+      (this.claude?.isAlive ?? false) ||
+      (this.codex?.isAlive ?? false) ||
+      (this.antigravity !== null && !this.antigravity.isDead)
+    );
   }
 
   /**
@@ -253,6 +302,37 @@ export class CliSessionDriver {
    *  bindSinks when a live driver gets a new chunk stream). */
   bindApprovalEmitter(emit: CliSessionDriverOptions["emitApproval"]): void {
     this.emitApproval = emit;
+  }
+
+  /** Antigravity ACP permission -> KAI approval card (same sink as claude/codex). */
+  private antigravityCardApproval(req: AcpPermissionRequest, respond: (decision: AntigravityDecision) => void): void {
+    const { label, detail } = acpPermissionLabel(req);
+    const toolName = `agy-${req.toolCall.kind ?? "tool"}`;
+    const protocolRespond = (approved: boolean, reason?: string): void => {
+      void reason;
+      if (!approved || isApprovalDenied(req.toolCall.toolCallId)) {
+        respond("reject_once");
+        return;
+      }
+      respond("allow_once");
+    };
+    if (this.opts.shouldAutoApprove()) {
+      registerCliApproval({
+        sessionId: this.opts.sessionId,
+        label: `${label} (Antigravity CLI)`,
+        detail,
+        toolName,
+        respond: protocolRespond,
+        autoApproved: true,
+      });
+      return;
+    }
+    this.emitApproval({
+      label: `${label} (Antigravity CLI)`,
+      detail,
+      toolName,
+      respond: protocolRespond,
+    });
   }
 
   private cardApproval(

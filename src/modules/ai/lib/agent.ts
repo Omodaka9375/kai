@@ -283,12 +283,15 @@ export async function buildLanguageModel(
       );
     }
     case "claude-cli":
-    case "codex-cli": {
+    case "codex-cli":
+    case "antigravity-cli": {
       // Subscription-CLI providers never build a LanguageModel: the run is
       // driven by spawning the official CLI (see lib/cli/). Reaching the
       // chat-model builder means the CLI run path was skipped - a bug.
+      const name =
+        provider === "claude-cli" ? "Claude Code" : provider === "codex-cli" ? "Codex" : "Antigravity";
       throw new Error(
-        `${provider === "claude-cli" ? "Claude Code" : "Codex"} runs through its CLI, not the API. The CLI turn path must handle this model.`,
+        `${name} runs through its CLI, not the API. The CLI turn path must handle this model.`,
       );
     }
     default: {

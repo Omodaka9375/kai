@@ -33,6 +33,7 @@ const ICON_BY_PROVIDER = {
   // Subscription-CLI providers - the CLIs' own logos.
   "claude-cli": ClaudeIcon,
   "codex-cli": ChatGptIcon,
+  "antigravity-cli": GoogleGeminiIcon,
 } as const satisfies Record<ProviderId, typeof ChatGptIcon>;
 
 type Props = {

@@ -15,7 +15,8 @@ export type ProviderId =
   | "assemblyai"
   | "brave"
   | "claude-cli"
-  | "codex-cli";
+  | "codex-cli"
+  | "antigravity-cli";
 
 export type ProviderInfo = {
   id: ProviderId;
@@ -159,6 +160,21 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     consoleUrl: "https://developers.openai.com/codex/",
     cli: { program: "codex", loginHint: "Run `codex login` in a terminal." },
   },
+  {
+    // SUBSCRIPTION-CLI provider: the user's Google sign-in in the Antigravity
+    // CLI (`agy acp`, Agent Client Protocol over stdio) backs the run. Same
+    // contract as claude-cli - status card, no key. Google API-key env vars
+    // are scrubbed by Rust so the subscription, not an API key, is billed.
+    id: "antigravity-cli",
+    label: "Antigravity (subscription)",
+    keyringAccount: "antigravity-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://antigravity.google/",
+    cli: {
+      program: "agy",
+      loginHint: "Install `agy` (antigravity.google) then run `agy login` in a terminal.",
+    },
+  },
 ] as const;
 
 export function getProvider(id: ProviderId): ProviderInfo {
@@ -173,13 +189,14 @@ export const KEYLESS_PROVIDERS: readonly ProviderId[] = [
   "openai-compatible",
   "claude-cli",
   "codex-cli",
+  "antigravity-cli",
 ] as const;
 
-/** True for subscription-CLI providers (claude-cli / codex-cli): the run is
- *  driven by spawning the official CLI; there is no LanguageModel and no
- *  API key. Settings renders a status card for these. */
+/** True for subscription-CLI providers (claude-cli / codex-cli / antigravity-cli):
+ *  the run is driven by spawning the official CLI; there is no LanguageModel
+ *  and no API key. Settings renders a status card for these. */
 export function isCliProvider(id: ProviderId): boolean {
-  return id === "claude-cli" || id === "codex-cli";
+  return id === "claude-cli" || id === "codex-cli" || id === "antigravity-cli";
 }
 
 export function providerNeedsKey(id: ProviderId): boolean {

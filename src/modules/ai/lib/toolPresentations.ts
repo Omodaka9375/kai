@@ -983,6 +983,55 @@ const REGISTRY: Record<string, ToolPresentation> = {
     fence: true,
     remoteSurface: false,
   },
+  // Antigravity ACP (agy) permission kinds
+  "agy-execute": {
+    label: "Run command",
+    approvalLabel: "Run command (Antigravity CLI)",
+    summary: (a) => str(a, "detail"),
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
+  "agy-edit": {
+    label: "Edit file",
+    approvalLabel: "Edit file (Antigravity CLI)",
+    summary: (a) => str(a, "detail"),
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
+  "agy-read": {
+    label: "Read file",
+    approvalLabel: "Read file (Antigravity CLI)",
+    summary: (a) => str(a, "detail"),
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
+  "agy-fetch": {
+    label: "Fetch URL",
+    approvalLabel: "Fetch URL (Antigravity CLI)",
+    summary: (a) => str(a, "detail"),
+    effect: "NONE",
+    fence: true,
+    remoteSurface: true,
+  },
+  "agy-search": {
+    label: "Search",
+    approvalLabel: "Search (Antigravity CLI)",
+    summary: (a) => str(a, "detail"),
+    effect: "NONE",
+    fence: true,
+    remoteSurface: true,
+  },
+  "agy-tool": {
+    label: "Tool",
+    approvalLabel: "Tool (Antigravity CLI)",
+    summary: (a) => str(a, "detail"),
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
 };
 
 /** Every registered tool name, exported for inventory/coverage gates. */

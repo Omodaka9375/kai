@@ -34,6 +34,13 @@ export const CLI_APPROVAL_TOOL_NAMES: ReadonlySet<string> = new Set([
   "commandExecution",
   "fileChange",
   "permissions",
+  // Antigravity ACP (agy) permission kinds -> `agy-<kind>` tool names
+  "agy-edit",
+  "agy-execute",
+  "agy-read",
+  "agy-fetch",
+  "agy-search",
+  "agy-tool",
 ]);
 
 /** True when `toolName` is a CLI approval card (see module doc). */

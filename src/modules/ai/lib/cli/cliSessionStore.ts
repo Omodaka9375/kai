@@ -24,6 +24,7 @@ import { LazyStore } from "@tauri-apps/plugin-store";
 export interface CliConversationIds {
   claudeSessionId?: string;
   codexThreadId?: string;
+  antigravitySessionId?: string;
 }
 
 const store = new LazyStore("kai-cli-sessions.json", { defaults: {}, autoSave: 200 });

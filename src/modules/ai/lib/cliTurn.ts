@@ -56,6 +56,10 @@ export function cliModelAlias(modelId: string): string | null {
   if (modelId.startsWith("codex-cli-")) {
     return `gpt-6.3-${modelId.slice("codex-cli-".length)}`;
   }
+  // antigravity-cli-helium-high -> "helium-high" (configId + thought_level).
+  if (modelId.startsWith("antigravity-cli-")) {
+    return modelId.slice("antigravity-cli-".length);
+  }
   return null;
 }
 
@@ -221,7 +225,11 @@ export async function runCliTurnStream(
         driver = null;
       }
       const providerKind: CliProviderKind =
-        provider === "claude-cli" ? "claude-cli" : "codex-cli";
+        provider === "claude-cli"
+          ? "claude-cli"
+          : provider === "antigravity-cli"
+            ? "antigravity-cli"
+            : "codex-cli";
       // Resume-after-restart: hydrate the persisted conversation ids before
       // the first spawn so a respawned process continues the CLI-side thread.
       if (!driver) await hydrateCliSessionStore();

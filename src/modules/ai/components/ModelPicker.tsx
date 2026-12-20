@@ -73,6 +73,7 @@ const PROVIDER_ICON = {
   // Subscription-CLI providers - the CLIs' own logos.
   "claude-cli": ClaudeIcon,
   "codex-cli": ChatGptIcon,
+  "antigravity-cli": GoogleGeminiIcon,
 } as const satisfies Record<ProviderId, typeof ChatGptIcon>;
 
 /** Non-chat providers (voice/search keys only) have no models and should not
@@ -90,6 +91,7 @@ const PROVIDER_SHORT_LABEL: Partial<Record<ProviderId, string>> = {
   // (subscription)" / "Codex (subscription)") overflow a chip.
   "claude-cli": "Claude CLI",
   "codex-cli": "Codex CLI",
+  "antigravity-cli": "Antigravity CLI",
 };
 
 type Tab = "all" | "favorites" | "recent";

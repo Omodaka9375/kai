@@ -43,6 +43,12 @@ pub const SCRUBBED_ENV: &[&str] = &[
     "CLAUDE_CODE_OAUTH_TOKEN",
     "OPENAI_API_KEY",
     "CODEX_API_KEY",
+    // Google: an API key / service-account creds would make `agy` bill the
+    // Vertex/Gemini API instead of the Google subscription login.
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_APPLICATION_CREDENTIALS_JSON",
     // Alternate-provider switches a subscription user should not inherit.
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
@@ -92,6 +98,7 @@ fn program_for(provider: &str) -> Result<&'static str, String> {
     match provider {
         "claude-cli" => Ok("claude"),
         "codex-cli" => Ok("codex"),
+        "antigravity-cli" => Ok("agy"),
         other => Err(format!("unknown CLI provider: {other}")),
     }
 }
@@ -455,7 +462,16 @@ mod tests {
     fn provider_ids_map_to_their_cli_programs() {
         assert_eq!(program_for("claude-cli").unwrap(), "claude");
         assert_eq!(program_for("codex-cli").unwrap(), "codex");
+        assert_eq!(program_for("antigravity-cli").unwrap(), "agy");
         assert!(program_for("openai").is_err());
+    }
+
+    #[test]
+    fn google_api_key_env_is_scrubbed() {
+        // agy must bill the Google subscription login, never an API key.
+        assert!(is_scrubbed_env_key("GOOGLE_API_KEY"));
+        assert!(is_scrubbed_env_key("GEMINI_API_KEY"));
+        assert!(is_scrubbed_env_key("GOOGLE_APPLICATION_CREDENTIALS"));
     }
 
     #[test]

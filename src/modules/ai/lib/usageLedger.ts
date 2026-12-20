@@ -205,7 +205,7 @@ export function isLocalEndpointRow(
 export function isSubscriptionCliRow(
   r: Pick<UsageLedgerRow, "modelId" | "provider" | "price">,
 ): boolean {
-  return r.provider === "claude-cli" || r.provider === "codex-cli";
+  return r.provider === "claude-cli" || r.provider === "codex-cli" || r.provider === "antigravity-cli";
 }
 
 export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {

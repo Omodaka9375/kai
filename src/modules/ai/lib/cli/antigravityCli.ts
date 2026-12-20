@@ -1,0 +1,449 @@
+import { Channel } from "@tauri-apps/api/core";
+import { native, type CliAgentEvent } from "@/modules/ai/lib/native";
+import type { CliImageInput } from "./cliInput";
+import { cliModelAlias } from "../cliTurn";
+
+/**
+ * Antigravity CLI (`agy acp`, Agent Client Protocol over stdio JSON-RPC).
+ *
+ * Google's subscription-backed agent CLI (personal accounts moved off
+ * Gemini CLI 2026-06-18). Long-lived child process over plain stdio pipes
+ * (no PTY), one JSON-RPC message per line. The spike (2026-12-20, agy
+ * 1.6.1) verified: initialize / session/new, session/prompt turns,
+ * session/request_permission for write + run_command, cross-process
+ * session/load resume, session/cancel, set_config_option model +
+ * thought_level, and usage on the prompt response.
+ *
+ * Auth: the user's interactive `agy` login, cached by the CLI itself.
+ * GOOGLE_API_KEY / GEMINI_API_KEY are scrubbed by Rust (cli_agent.rs)
+ * so the CLI bills the subscription, never an API key.
+ *
+ * FS capabilities are declared FALSE: agy applies edits through its own
+ * tool calls (each permission-gated), so the host must not also claim
+ * to do file IO.
+ */
+
+export interface AcpAgentInfo {
+  name?: string;
+  version?: string;
+}
+
+export interface AcpUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedReadTokens?: number;
+  cachedWriteTokens?: number;
+  thoughtTokens?: number;
+}
+
+export interface AcpPromptResult {
+  stopReason?: string;
+  usage?: AcpUsage;
+}
+
+export type AntigravityDecision = "allow_once" | "allow_always" | "reject_once" | "reject_always";
+
+/** One approval option offered by `session/request_permission`. */
+export interface AcpPermissionOption {
+  optionId: string;
+  kind: AntigravityDecision;
+  name: string;
+}
+
+export interface AcpPermissionRequest {
+  sessionId: string;
+  toolCall: {
+    toolCallId: string;
+    kind?: string;
+    title?: string;
+    locations?: Array<{ path: string; line?: number }>;
+    rawInput?: Record<string, unknown>;
+  };
+  options: AcpPermissionOption[];
+}
+
+export interface AntigravitySessionHandlers {
+  onTextDelta?: (text: string) => void;
+  onThought?: (text: string) => void;
+  onToolStart?: (toolCallId: string, name: string) => void;
+  onToolEnd?: (toolCallId: string) => void;
+  /** Approval card flow: the driver registers the card and answers via the callback. */
+  onPermission?: (req: AcpPermissionRequest, respond: (decision: AntigravityDecision) => void) => void;
+  onSessionStarted?: (id: string) => void;
+  onTurnEnd?: (result: AcpPromptResult) => void;
+  onError?: (message: string) => void;
+}
+
+export interface AntigravitySessionOpts {
+  sessionId: string;
+  cwd: string;
+  provider: "antigravity-cli";
+  /** KAI model id (antigravity-cli-*) -> CLI model configId, e.g. "gemini-helium". */
+  model: string;
+  /** Resume a previously persisted session id (session/load), else session/new. */
+  resumeSessionId?: string;
+  /** KAI tool-input parts to render into the prompt block (unused by ACP; prompt is content blocks). */
+  toolInput?: unknown;
+  /** Trust + approval gate, bound by the caller to effectiveSessionAutoApprove. */
+  shouldAutoApprove: () => boolean;
+  images?: CliImageInput[];
+  handlers: AntigravitySessionHandlers;
+}
+
+interface AcpMessage {
+  jsonrpc?: string;
+  id?: number | string;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: { code?: number; message?: string };
+}
+
+/** Build a JSON-RPC request line. */
+export function acpRequest(id: number, method: string, params?: unknown): string {
+  return JSON.stringify(params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params });
+}
+
+/** Build a JSON-RPC notification line. */
+export function acpNotify(method: string, params?: unknown): string {
+  return JSON.stringify(params === undefined ? { jsonrpc: "2.0", method } : { jsonrpc: "2.0", method, params });
+}
+
+/** Build a JSON-RPC response line (for client -> agent requests). */
+export function acpResponse(id: number | string, result: unknown): string {
+  return JSON.stringify({ jsonrpc: "2.0", id, result });
+}
+
+const DECISION_KINDS: ReadonlySet<string> = new Set(["allow_once", "allow_always", "reject_once", "reject_always"]);
+
+/** Parse one line of ACP stdout into a normalized event. Unknown lines -> null. */
+export function parseAcpLine(line: string): AcpMessage | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as AcpMessage;
+    if (typeof parsed !== "object" || parsed === null || parsed.jsonrpc !== "2.0") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parsePermissionRequest(params: Record<string, unknown>): AcpPermissionRequest | null {
+  const sessionId = params.sessionId;
+  const toolCall = params.toolCall as Record<string, unknown> | undefined;
+  if (typeof sessionId !== "string" || !toolCall || typeof toolCall.toolCallId !== "string") return null;
+  const options = Array.isArray(params.options)
+    ? params.options
+        .map((o): AcpPermissionOption | null => {
+          const opt = o as Record<string, unknown>;
+          if (typeof opt.optionId !== "string" || typeof opt.name !== "string") return null;
+          if (typeof opt.kind !== "string" || !DECISION_KINDS.has(opt.kind)) return null;
+          return { optionId: opt.optionId, kind: opt.kind as AntigravityDecision, name: opt.name };
+        })
+        .filter((o): o is AcpPermissionOption => o !== null)
+    : [];
+  if (options.length === 0) return null;
+  return {
+    sessionId,
+    toolCall: {
+      toolCallId: toolCall.toolCallId,
+      kind: typeof toolCall.kind === "string" ? toolCall.kind : undefined,
+      title: typeof toolCall.title === "string" ? toolCall.title : undefined,
+      locations: Array.isArray(toolCall.locations)
+        ? toolCall.locations
+            .map((l): { path: string; line?: number } | null => {
+              const loc = l as Record<string, unknown>;
+              return typeof loc.path === "string" ? { path: loc.path, line: typeof loc.line === "number" ? loc.line : undefined } : null;
+            })
+            .filter((l): l is { path: string; line?: number } => l !== null)
+        : undefined,
+      rawInput: toolCall.rawInput && typeof toolCall.rawInput === "object" ? (toolCall.rawInput as Record<string, unknown>) : undefined,
+    },
+    options,
+  };
+}
+
+/** Display label + detail for a permission card, from the tool call. */
+export function acpPermissionLabel(req: AcpPermissionRequest): { label: string; detail: string } {
+  const raw = req.toolCall.rawInput ?? {};
+  const cmd = typeof raw.CommandLine === "string" ? raw.CommandLine : typeof raw.command === "string" ? raw.command : "";
+  const uri = typeof raw.Uri === "string" ? raw.Uri : typeof raw.uri === "string" ? raw.uri : "";
+  const target = typeof raw.TargetFile === "string" ? raw.TargetFile : typeof raw.targetFile === "string" ? raw.targetFile : req.toolCall.locations?.[0]?.path ?? "";
+  switch (req.toolCall.kind) {
+    case "execute":
+      return { label: "Run command", detail: cmd || req.toolCall.title || "" };
+    case "edit":
+      return { label: "Edit file", detail: target || req.toolCall.title || "" };
+    case "read":
+      return { label: "Read file", detail: target || req.toolCall.title || "" };
+    case "fetch":
+      return { label: "Fetch URL", detail: uri || req.toolCall.title || "" };
+    case "search":
+      return { label: "Search", detail: req.toolCall.title || "" };
+    default:
+      return { label: req.toolCall.title || req.toolCall.kind || "Tool", detail: target || cmd || uri };
+  }
+}
+
+/** Map a KAI model id to the `model` configId + thought_level agy expects. */
+export function antigravityConfigFor(modelId: string): { model: string; thoughtLevel: "low" | "medium" | "high" } | null {
+  const alias = cliModelAlias(modelId);
+  if (!alias) return null;
+  // alias: "helium-high" | "hydrogen-xhigh" | ...
+  const dash = alias.lastIndexOf("-");
+  if (dash <= 0) return null;
+  const family = alias.slice(0, dash);
+  const level = alias.slice(dash + 1);
+  const model = family === "helium" ? "gemini-helium" : family === "hydrogen" ? "gemini-4-hydrogen" : null;
+  if (!model) return null;
+  return { model, thoughtLevel: level === "xhigh" || level === "high" ? "high" : level === "low" ? "low" : "medium" };
+}
+
+export class AntigravityCliSession {
+  private readonly opts: AntigravitySessionOpts;
+  private readonly handlers: AntigravitySessionHandlers;
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (msg: AcpMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private handle: number | null = null;
+  private sessionId: string | null = null;
+  private started = false;
+  private dead = false;
+  private denialCount = 0;
+  private readonly toolCalls = new Map<string, string>();
+  private readonly approvalWaits = new Set<() => void>();
+
+  constructor(opts: AntigravitySessionOpts) {
+    this.opts = opts;
+    this.handlers = opts.handlers;
+  }
+
+  async start(): Promise<void> {
+    if (this.started) return;
+    this.started = true;
+    try {
+      const channel = new Channel<CliAgentEvent>();
+      channel.onmessage = (event) => this.onEvent(event);
+      this.handle = await native.cliAgentSpawn(
+        "antigravity-cli",
+        this.opts.cwd,
+        ["acp"],
+        channel,
+      );
+    } catch (err) {
+      this.dead = true;
+      this.handlers.onError?.(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+    try {
+      const init = await this.rpc("initialize", {
+        protocolVersion: 1,
+        clientInfo: { name: "kai", version: "1" },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      });
+      if (init.error) throw new Error(init.error.message ?? "agy initialize failed");
+      const config = antigravityConfigFor(this.opts.model);
+      if (!config) throw new Error(`Unknown Antigravity model: ${this.opts.model}`);
+
+      if (this.opts.resumeSessionId) {
+        try {
+          const loaded = await this.rpc("session/load", { sessionId: this.opts.resumeSessionId, cwd: this.opts.cwd });
+          if (loaded.result && typeof loaded.result.sessionId === "string") {
+            this.sessionId = loaded.result.sessionId;
+            this.handlers.onSessionStarted?.(this.sessionId);
+          }
+        } catch {
+          /* fall through to session/new */
+        }
+      }
+      if (!this.sessionId) {
+        const created = await this.rpc("session/new", { cwd: this.opts.cwd });
+        if (created.error) throw new Error(created.error.message ?? "agy session/new failed");
+        const sid = created.result?.sessionId;
+        if (typeof sid !== "string") throw new Error("agy session/new returned no sessionId");
+        this.sessionId = sid;
+        this.handlers.onSessionStarted?.(sid);
+      }
+      // Pin model + thinking after session creation (spike verified).
+      await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: config.model }).catch(() => {});
+      await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: config.thoughtLevel }).catch(() => {});
+    } catch (err) {
+      this.dead = true;
+      this.handlers.onError?.(err instanceof Error ? err.message : String(err));
+      await this.kill();
+      throw err;
+    }
+  }
+
+  async sendTurn(text: string, images: CliImageInput[] = []): Promise<void> {
+    if (!this.sessionId || this.dead) return;
+    const prompt: Array<Record<string, unknown>> = [{ type: "text", text }];
+    for (const image of images) {
+      prompt.push({ type: "image", data: image.data, mimeType: image.mediaType });
+    }
+    const res = await this.rpc("session/prompt", { sessionId: this.sessionId, prompt });
+    if (res.error) {
+      this.handlers.onError?.(res.error.message ?? "agy turn failed");
+    } else if (res.result) {
+      this.handlers.onTurnEnd?.({
+        stopReason: typeof res.result.stopReason === "string" ? res.result.stopReason : undefined,
+        usage: res.result.usage as AcpUsage | undefined,
+      });
+    }
+  }
+
+  async cancel(): Promise<void> {
+    if (this.sessionId && !this.dead) {
+      this.notify("session/cancel", { sessionId: this.sessionId });
+    }
+  }
+
+  get isDead(): boolean {
+    return this.dead;
+  }
+
+  async kill(): Promise<void> {
+    this.dead = true;
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(new Error("agy session killed"));
+    }
+    this.pending.clear();
+    this.wakeApprovals();
+    if (this.handle) {
+      await native.cliAgentKill(this.handle).catch(() => {});
+      this.handle = null;
+    }
+  }
+
+  async dispose(): Promise<void> {
+    await this.kill();
+  }
+
+  private async rpc(method: string, params: unknown): Promise<AcpMessage> {
+    if (!this.handle || this.dead) throw new Error("agy session not started");
+    const id = this.nextId++;
+    const promise = new Promise<AcpMessage>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`agy ${method} timed out`));
+      }, 300_000);
+      this.pending.set(id, { resolve, reject, timer });
+    });
+    await native.cliAgentWrite(this.handle, acpRequest(id, method, params));
+    return promise;
+  }
+
+  private notify(method: string, params?: unknown): void {
+    if (!this.handle || this.dead) return;
+    void native.cliAgentWrite(this.handle, acpNotify(method, params)).catch(() => {});
+  }
+
+  private wakeApprovals(): void {
+    for (const wake of this.approvalWaits) wake();
+    this.approvalWaits.clear();
+  }
+
+  private onEvent(event: CliAgentEvent): void {
+    if (event.kind === "exit") {
+      this.dead = true;
+      this.wakeApprovals();
+      for (const [, p] of this.pending) {
+        clearTimeout(p.timer);
+        p.reject(new Error("agy exited"));
+      }
+      this.pending.clear();
+      return;
+    }
+    if (event.kind === "stderr") {
+      if (event.line.trim()) this.handlers.onError?.(event.line.trim());
+      return;
+    }
+    const msg = parseAcpLine(event.line);
+    if (!msg) return;
+    if (msg.id != null && (msg.result !== undefined || msg.error !== undefined)) {
+      const p = this.pending.get(msg.id as number);
+      if (p) {
+        this.pending.delete(msg.id as number);
+        clearTimeout(p.timer);
+        p.resolve(msg);
+      }
+      return;
+    }
+    if (msg.method === "session/request_permission") {
+      void this.handlePermission(msg.id as number | string, msg.params ?? {});
+      return;
+    }
+    if (msg.method === "session/update") {
+      this.handleUpdate(msg.params?.update as Record<string, unknown> | undefined);
+    }
+  }
+
+  private handleUpdate(update: Record<string, unknown> | undefined): void {
+    if (!update) return;
+    const kind = update.sessionUpdate as string | undefined;
+    if (kind === "agent_message_chunk") {
+      const content = update.content as Record<string, unknown> | undefined;
+      if (content?.type === "text" && typeof content.text === "string") this.handlers.onTextDelta?.(content.text);
+      return;
+    }
+    if (kind === "agent_thought_chunk") {
+      const content = update.content as Record<string, unknown> | undefined;
+      if (content?.type === "text" && typeof content.text === "string") this.handlers.onThought?.(content.text);
+      return;
+    }
+    if (kind === "tool_call") {
+      const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
+      const name = typeof update.title === "string" ? update.title : typeof update.kind === "string" ? update.kind : "tool";
+      if (id) {
+        this.toolCalls.set(id, name);
+        this.handlers.onToolStart?.(id, name);
+      }
+      return;
+    }
+    if (kind === "tool_call_update") {
+      const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
+      if (update.status === "completed" || update.status === "failed") {
+        this.handlers.onToolEnd?.(id);
+        this.toolCalls.delete(id);
+      }
+    }
+  }
+
+  private async handlePermission(id: number | string, params: Record<string, unknown>): Promise<void> {
+    const req = parsePermissionRequest(params);
+    if (!req) {
+      this.respondPermission(id, "reject_once", []);
+      return;
+    }
+    if (this.opts.shouldAutoApprove()) {
+      const allow = req.options.find((o) => o.kind === "allow_once") ?? req.options[0];
+      if (allow) this.respondPermission(id, allow.kind, req.options);
+      return;
+    }
+    let settled = false;
+    const wake = () => {
+      if (settled) return;
+      settled = true;
+      this.respondPermission(id, "reject_once", req.options);
+    };
+    this.approvalWaits.add(wake);
+    this.handlers.onPermission?.(req, (decision) => {
+      if (settled) return;
+      settled = true;
+      this.approvalWaits.delete(wake);
+      if (decision === "reject_once" || decision === "reject_always") this.denialCount += 1;
+      this.respondPermission(id, decision, req.options);
+    });
+  }
+
+  private respondPermission(id: number | string, decision: AntigravityDecision, options: AcpPermissionOption[]): void {
+    if (!this.handle || this.dead) return;
+    const chosen = options.find((o) => o.kind === decision) ?? options[0];
+    if (!chosen) return;
+    void native.cliAgentWrite(
+      this.handle,
+      acpResponse(id, { outcome: { outcome: "selected", optionId: chosen.optionId } }),
+    ).catch(() => {});
+  }
+}
