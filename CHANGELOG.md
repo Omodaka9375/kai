@@ -4,9 +4,13 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
-## [Unreleased]
+## [4.2.5]
 
 - Local Reflex: the on-device classifier is now `kai-reflex` - our LoRA fine-tune of LiquidAI's LFM3-1.7B trained on the exact 28-tool runtime schema (one-shot JSON, no reasoning block, verbatim argument grounding). Held-out eval: 85% exact-match vs 28.3% for the previous stock Minico M2 (0 parse errors vs 3). Weights ship from KAI's own GitHub release (`kai-reflex-Q4_K_M.gguf`, 1.1 GB, SHA-pinned); the Mincofficial HF origin is dropped from the allowlist and the old GGUF is cleaned up on version migration. Training pipeline: `scripts/reflex-finetune/` (data conversion, conservative real-transcript mining, LoRA train, GGUF eval).
+- Local Reflex settings panel: renamed to "Local Reflexes" and redesigned - live status card with download progress, a 3-step "How it works" walkthrough, a full catalogue of the 28 actions it can run (grouped, with example prompts), and an explicit "What it never does" list (no files, no shells, no guessing).
+- Fix: subscription-CLI models (Claude Code, Codex, Antigravity) no longer appear selectable in the model picker when their CLI is not installed. Both pickers now probe `<program> --version` once per provider and gate CLI models until the binary answers.
+- Fix: GLM/Z.ai tool calls in the bare-tag format (`<function=name>` with `<arg_key>` / `<arg_value>` pairs) are now parsed instead of leaking into the transcript as raw text, including the shape where the opening `<` is dropped.
+- Fix: local classifier speed - reasoning is disabled at the engine level (`--reasoning-budget 0`), CLI ordering and manifest publishing were hardened, and subscription CLI description lines in Settings were shortened.
 
 ---
 
