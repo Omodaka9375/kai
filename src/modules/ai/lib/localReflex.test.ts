@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildReflexUserPrompt,
   callGroundedInPrompt,
   decideReflex,
   isClippedByGrammar,
@@ -553,5 +554,24 @@ describe("resolveThemeAlias", () => {
     };
     expect(callGroundedInPrompt("change theme to grovebox", call)).toBe(true);
     expect(callGroundedInPrompt("change theme to kai", call)).toBe(false); // gruvbox not derivable from "kai"
+  });
+});
+
+describe("buildReflexUserPrompt (local datetime fact, 2026-12-21)", () => {
+  // The mapper's schedule_reminder resolves naive dates ("tomorrow at 9am")
+  // against a date fact the engine MUST see in the prompt. Live-tested
+  // 2026-12-21: without the stamp the model guessed a date from training time.
+  it("appends the local date/time + weekday as a bracketed fact", () => {
+    const now = new Date(2026, 11, 21, 1, 5); // 2026-12-21 01:05 local time
+    expect(buildReflexUserPrompt("remind me tomorrow at 9am", now)).toBe(
+      "remind me tomorrow at 9am\n\n[local datetime: 2026-12-21T01:05 Monday]",
+    );
+  });
+
+  it("classifyWithEngine sends the stamped prompt (wiring pin)", () => {
+    const fs = require("node:fs") as typeof import("node:fs");
+    const path = require("node:path") as typeof import("node:path");
+    const src = fs.readFileSync(path.resolve(__dirname, "./localReflex.ts"), "utf-8");
+    expect(src).toContain("native.reflexClassify(buildReflexUserPrompt(prompt))");
   });
 });

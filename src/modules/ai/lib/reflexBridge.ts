@@ -19,7 +19,6 @@ export type ReflexStatus = {
   latestVersion: string | null;
   updateAvailable: boolean;
   installing: boolean;
-  modelDepth: number;
   port: number;
 };
 

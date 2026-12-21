@@ -1,7 +1,7 @@
 /**
  * REFLEX-SAFE core tools (2026-11-23, Run #5 needle expansion).
  *
- * These exist so the LOCAL REFLEX fast path (kai-reflex-v1) can answer
+ * These exist so the LOCAL REFLEX fast path (Minico M2 on-device) can answer
  * zero-argument, every-instance KAI commands without a cloud round-trip:
  * time/date, stop the agent, start a fresh session, and the local
  * list-type reads (personas, sessions, skills).

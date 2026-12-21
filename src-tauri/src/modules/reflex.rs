@@ -750,7 +750,11 @@ pub async fn reflex_classify(
     let system = reflex_system_prompt(&tools_json);
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        // 30s stays under the user's "that froze" threshold while covering
+        // a cold first call (prompt cache still building: ~12s measured on
+        // an 8-core CPU box) plus slow machines. With `--reasoning-budget 0`
+        // warm calls settle in 1-4s.
+        .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
     let body = serde_json::json!({
@@ -759,7 +763,7 @@ pub async fn reflex_classify(
             { "role": "user", "content": prompt }
         ],
         "temperature": 0.0,
-        "max_tokens": 320,
+        "max_tokens": 512,
         // M2-specific: minimal thinking for the latency-critical fast path.
         "chat_template_kwargs": { "reasoning_effort": "low" },
         // Grammar-constrained JSON so the reply is always parseable.
@@ -880,8 +884,30 @@ async fn probe_health() -> bool {
     }
 }
 
+/// Heal a STALE on-disk narrow_tools.json: an older install (e.g. the
+/// reverted set_input_text schema, 29 entries) would otherwise keep
+/// advertising a tool the TS allowlist rejects. Honours a manifest-driven
+/// tools file (tools_url set) and leaves it alone; otherwise rewrites the
+/// embedded schema whenever it differs. Runs before every engine start so
+/// upgrades self-heal with no user action.
+fn sync_embedded_tools_if_stale(dir: &Path) {
+    let manifest_drives_tools = read_manifest_disk(dir)
+        .and_then(|m| m.tools_url)
+        .is_some();
+    if manifest_drives_tools {
+        return;
+    }
+    let path = tools_path(dir);
+    if let Ok(current) = std::fs::read_to_string(&path) {
+        if current != EMBEDDED_NARROW_TOOLS {
+            let _ = std::fs::write(&path, EMBEDDED_NARROW_TOOLS);
+        }
+    }
+}
+
 fn spawn_engine_sync(app: &tauri::AppHandle) -> Result<u32, String> {
     let dir = reflex_dir(app)?;
+    sync_embedded_tools_if_stale(&dir);
     let engine = engine_path(&dir);
     let model = model_path(&dir);
     let tools = tools_path(&dir);
@@ -910,6 +936,13 @@ fn spawn_engine_sync(app: &tauri::AppHandle) -> Result<u32, String> {
         .arg("8192")
         // Match the training-time history shape: earlier reasoning stays out.
         .arg("--no-reasoning-preserve")
+        // The classifier must answer in a few hundred output tokens. Without
+        // this cap M2's thinking loop dominates CPU latency (measured 6-17s
+        // per call on an 8-core box, with reasoning=250-885 chars while the
+        // finished JSON was already in `content`). 0 = end thinking at once.
+        // Same 14/14 classification accuracy measured with the cap on.
+        .arg("--reasoning-budget")
+        .arg("0")
         .arg("--no-webui")
         .arg("--host")
         .arg("127.0.0.1")
@@ -958,6 +991,9 @@ pub async fn reflex_ensure_running(app: tauri::AppHandle) -> Result<ReflexStatus
             port: SERVE_PORT,
         });
     }
+    // Heal a stale tools schema even when the engine is already answering
+    // (the engine does not read it - reflex_classify does).
+    sync_embedded_tools_if_stale(&dir);
     let mut running = probe_health().await;
     if !running {
         spawn_engine_sync(&app)?;
@@ -1181,6 +1217,39 @@ mod tests {
         assert!(dest.exists());
         assert!(dir.join("ggml-base.dll").exists(), "sibling DLL must be extracted");
         assert!(!dir.join("README.txt").exists(), "non-engine files must be skipped");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_narrow_tools_json_is_healed_from_the_embedded_schema() {
+        // 2026-12-21: an older install carried a 29-tool schema (the reverted
+        // set_input_text entry) that the TS allowlist rejects. The engine
+        // start must rewrite the stale file to the embedded schema.
+        let dir = std::env::temp_dir().join(format!("kai-reflex-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let stale = "[\n  {\n    \"name\": \"set_input_text\"\n  }\n]\n";
+        std::fs::write(tools_path(&dir), stale).unwrap();
+        sync_embedded_tools_if_stale(&dir);
+        assert_eq!(
+            std::fs::read_to_string(tools_path(&dir)).unwrap(),
+            EMBEDDED_NARROW_TOOLS,
+            "stale tools file must be replaced by the embedded schema"
+        );
+
+        // A manifest-driven tools file (tools_url set) is left alone.
+        std::fs::write(tools_path(&dir), stale).unwrap();
+        let mut m = ReflexManifest::builtin();
+        m.tools_url = Some("https://github.com/Omodaka9375/kai/releases/x.json".into());
+        std::fs::write(manifest_path(&dir), serde_json::to_string(&m).unwrap()).unwrap();
+        sync_embedded_tools_if_stale(&dir);
+        assert_eq!(
+            std::fs::read_to_string(tools_path(&dir)).unwrap(),
+            stale,
+            "manifest-driven tools file must not be overwritten"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

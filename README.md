@@ -64,7 +64,7 @@ Kai is a fast, cross-platform terminal built on **Tauri 2 + Rust** and **React 1
 ### AI Agent
 
 - **Bring your own key** — 11 keyed chat providers: OpenAI, Anthropic, Google, Groq, xAI, Cerebras, DeepSeek, Mistral, OpenRouter, and direct Z.ai (GLM), plus any OpenAI-compatible endpoint — or run on a **subscription CLI** (Claude Code, Codex, Antigravity CLI) with no API key
-- Local models via LM Studio or Ollama — vision models receive images automatically (runtime-name detection + a manual Vision override in Settings)
+- **Local Reflex** — an optional on-device classifier (Minico M2 1.7B, 1.1 GB one-time download from Settings → Local Reflex) answers short desktop commands — theme switches, radio, reminders, voice, personas — locally with zero cloud tokens, even with no API key configured. Everything else goes to your configured provider as usual
 - Paste screenshots straight into chat with `Ctrl+V`; attach PDF/DOCX via the + button (text extracted, works on every model)
 - `/compact` — reset the context in place in the same chat when a session runs long; no new chat needed
 - Automatic context recovery — long runs re-elide tool output mid-run and self-compact past the model's window, so the run continues instead of dying on a provider error
@@ -238,6 +238,17 @@ KAI exposes a loopback-only control socket (127.0.0.1) — one JSON line per req
 3. Or use the reference client: `python docs/control-client.py catalog`.
 
 Full wire protocol, action list, and recipes: [docs/control-socket.md](docs/control-socket.md).
+
+### 7. Local Reflex (on-device commands)
+
+An optional small local model that classifies short desktop commands before any provider call. It runs on CPU through llama.cpp, needs about 1.1 GB of disk once, and needs no API key.
+
+1. Open **Settings → Local Reflex** and click **Install Minico M2** — downloads the llama.cpp engine and the model (SHA-256 verified) into the app data folder.
+2. Send a short command in chat: `switch to dark mode`, `play groove salad`, `remind me to stretch in 15 minutes`, `what time is it`, `turn on vim mode`, `new chat`.
+3. A confident match runs locally and the reply ends with `*(local)*`. Anything longer, code-shaped, or low-confidence goes to your configured model as usual.
+4. The toggle turns the fast path off (`off` sends every prompt to your configured model), and **Remove** deletes the downloaded files.
+
+What it can do locally: appearance settings (palette, light/dark, editor theme, vim, wrap, hidden files, WebGL, font size, scrollback, zoom), SomaFM radio, voice settings, reminders (timer, scheduled, list, cancel), persona switch, localhost preview, time/date, stop the current run, new session, and listing skills / personas / sessions. Every call is checked against an allowlist and a prompt-grounding filter before it runs.
 
 ## Build from Source
 

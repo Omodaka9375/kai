@@ -1,9 +1,9 @@
 /**
- * Local Reflex - `kai-reflex-v1` pre-LLM fast path.
+ * Local Reflex - Minico M2 (llama.cpp) pre-LLM fast path.
  *
  * Short desktop-control prompts ("switch to dark mode", "play groove salad",
  * "remind me in 15 minutes to stretch") are classified on-device by
- * `kai-reflex-v1` (~100 ms CPU) BEFORE any cloud request.
+ * Minico M2 1.7B (on-device, llama.cpp) BEFORE any cloud request.
  * A confident, auto-approve-safe call executes locally: zero cloud prefill,
  * zero tokens, works offline. Anything else (`[]`, low confidence, engine
  * unreachable, non-allowlisted tool) falls through to the normal LLM path
@@ -13,8 +13,8 @@
  *  - Only AUTO-APPROVE-SAFE tools are executable (settings cosmetics, radio,
  *    voice, reminders, persona switch, localhost preview). Anything else in
  *    the engine output is a fall-through, never an execution.
- *  - RANGE VALIDATION on every numeric argument: the Cactus decode grammar
- *    CLIPS out-of-range numbers ("font size 96" -> 9), so a clipped value
+ *  - RANGE VALIDATION on every numeric argument: the constrained JSON
+ *    grammar CLIPS out-of-range numbers ("font size 96" -> 9), so a clipped value
  *    must be rejected, not executed.
  *  - open_preview accepts only http/https localhost URLs (mirrors the real
  *    tool's own guard).
@@ -44,7 +44,7 @@ export const REFLEX_CONFIDENCE_GATE = 0.75;
  *  coding/workspace-shaped by definition and go straight to the LLM. */
 export const REFLEX_MAX_PROMPT_CHARS = 160;
 
-/** Needle narrow-schema tool names the reflex may execute. Every mapped
+/** Narrow-schema tool names the reflex may execute. Every mapped
  *  canonical target is needsApproval: false in the tool registry (settings
  *  cosmetics, radio, voice, reminders, persona switch, localhost preview) -
  *  verified by localReflex tests against the drift-gated inventory. */
@@ -104,7 +104,7 @@ export const REFLEX_ALLOWED_CANONICAL_TOOLS = new Set([
   "list_sessions",
 ]);
 
-/** Numeric bounds mirrored from the runtime narrow_tools schema. A Needle
+/** Numeric bounds mirrored from the runtime narrow_tools schema. An engine
  *  call outside these bounds was GRAMMAR-CLIPPED, not grounded. */
 const RANGE_CHECKS: Record<string, { min: number; max: number }> = {
   font_size: { min: 8, max: 32 },
@@ -231,7 +231,7 @@ function isLocalhostUrl(raw: unknown): boolean {
 }
 
 /**
- * Map Needle narrow-schema calls to canonical KAI tool calls.
+ * Map narrow-schema calls to canonical KAI tool calls.
  *
  * Consecutive settings calls in one turn merge into a single
  * `settings_update` (multi-intent prompts emit one call per intent). A call
@@ -490,8 +490,20 @@ export function resetReflexAvailability(): void {
   engineEnsured = false;
 }
 
-/** Ask the local Needle engine to classify the prompt. Returns null when the
- *  engine is disabled/unreachable/slow (any of which means "use the LLM").
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** The user message the engine actually sees: the prompt plus TODAY'S local
+ *  date/time. The mapper's schedule_reminder relies on this ("tomorrow at
+ *  9am" -> an absolute ISO timestamp) - without the fact the model guesses a
+ *  date from training time. Pure; `now` is injectable for tests. */
+export function buildReflexUserPrompt(prompt: string, now: Date = new Date()): string {
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}T${p2(now.getHours())}:${p2(now.getMinutes())} ${WEEKDAYS[now.getDay()]}`;
+  return `${prompt}\n\n[local datetime: ${stamp}]`;
+}
+
+/** Ask the local Minico M2 engine to classify the prompt. Returns null when
+ *  the engine is disabled/unreachable/slow (any of which means "use the LLM").
  *  On cold start (first prompt, or after a 60s backoff expires), asks the
  *  Rust bridge to ensure the downloaded engine is running before classifying. */
 export async function classifyWithEngine(
@@ -521,7 +533,7 @@ export async function classifyWithEngine(
   const { native } = await import("./native");
   let reply: EngineReply | null = null;
   try {
-    reply = (await native.reflexClassify(prompt)) as EngineReply;
+    reply = (await native.reflexClassify(buildReflexUserPrompt(prompt))) as EngineReply;
   } catch {
     markEngineUnavailable();
     return null;

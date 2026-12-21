@@ -221,49 +221,20 @@ export function createContextAwareTransport(deps: Deps) {
 
     let extensionStepCount = 0;
 
-    // ── SUBSCRIPTION-CLI turn path (claude-cli / codex-cli) ──────────
-    // A CLI model never runs through streamText: spawn the official CLI
-    // (subscription login) and bridge its protocol into the UI chunk
-    // stream. Its approval requests ride KAI's normal cards (cliApprovals).
-    // A SDK continuation request fired while the CLI turn is still in
+    // ── CLI continuation no-op (claude-cli / codex-cli) ──────────────
+    // An SDK continuation request fired while the CLI turn is still in
     // flight (a card was just answered) is a NO-OP: the CLI continues on
-    // its own once the permission response is sent.
+    // its own once the permission response is sent. Runs BEFORE reflex so
+    // an in-flight CLI turn is never hijacked by a local classification.
     if (cliTurnInFlight(sessionId)) {
       return cliNoopStream();
     }
-    const modelEntry = getModel(modelId as ModelId);
-    if (modelEntry && isCliProvider(modelEntry.provider)) {
-      // UNTRUSTED-PROJECT GATE (v1 limit #3, risk 6 in section 8.7): a CLI
-      // process loads the project's OWN hooks/config before any approval card
-      // can fire (Claude: .mcp.json + hooks via non-bare mode; Codex:
-      // app-server can persist project trust on thread/start). An untrusted
-      // repository must never be handed to a CLI - refuse with an explicit
-      // message instead of spawning. API models keep their sandbox/Ask gate.
-      const cliTrustProject =
-        sessionId !== "unknown" ? projectIdForSession(sessionId) : activeProjectId();
-      if (!isWorkspaceTrusted(cliTrustProject)) {
-        return cliMessageStream(CLI_UNTRUSTED_PROJECT_MESSAGE);
-      }
-      const live = deps.getLive();
-      const cliStream = await runCliTurnStream(modelId, modelEntry.provider, options.messages, {
-        sessionId: sessionId === "unknown" ? `cli-anon-${Date.now().toString(36)}` : sessionId,
-        cwd: live.workspaceRoot ?? live.cwd ?? ".",
-        sandbox: "workspaceWrite",
-        shouldAutoApprove: () =>
-          sessionId !== "unknown" &&
-          effectiveSessionAutoApprove(sessionId) === "all",
-        abortSignal: effectiveSignal,
-      });
-      if (cliStream) {
-        return cliStream;
-      }
-    }
-
-    // ── LOCAL REFLEX fast path (`kai-reflex-v1`) ─────────────────────
+    // ── LOCAL REFLEX fast path (Minico M2 on-device) ─────────────────────
     // Short desktop-control prompts ("switch to dark mode", "play groove
-    // salad") are classified on-device before any cloud request. Confident,
-    // grounded, auto-approve-safe calls execute locally; anything else falls
-    // through to the full LLM run untouched.
+    // salad") are classified on-device before ANY model call - cloud API or
+    // a subscription CLI alike. Confident, grounded, auto-approve-safe calls
+    // execute locally with zero tokens; anything else falls through to the
+    // selected provider untouched.
     if (
       !reflexDisabled() &&
       (options as { trigger?: string }).trigger !== "regenerate-message"
@@ -293,6 +264,46 @@ export function createContextAwareTransport(deps: Deps) {
             return reflexAssistantStream(summary);
           }
         }
+      }
+    }
+
+    // ── SUBSCRIPTION-CLI turn path (claude-cli / codex-cli) ──────────
+    // A CLI model never runs through streamText: spawn the official CLI
+    // (subscription login) and bridge its protocol into the UI chunk
+    // stream. Its approval requests ride KAI's normal cards (cliApprovals).
+    // A SDK continuation request fired while the CLI turn is still in
+    // flight (a card was just answered) is a NO-OP: the CLI continues on
+    // its own once the permission response is sent.
+    // The `cliTurnInFlight` guard runs first (a continuation must never be
+    // re-sent), while the model-is-CLI spawn sits AFTER the reflex block:
+    // short desktop commands answer locally even when a CLI provider is
+    // selected (a CLI turn can never classify them without spending plan
+    // tokens).
+    const modelEntry = getModel(modelId as ModelId);
+    if (modelEntry && isCliProvider(modelEntry.provider)) {
+      // UNTRUSTED-PROJECT GATE (v1 limit #3, risk 6 in section 8.7): a CLI
+      // process loads the project's OWN hooks/config before any approval card
+      // can fire (Claude: .mcp.json + hooks via non-bare mode; Codex:
+      // app-server can persist project trust on thread/start). An untrusted
+      // repository must never be handed to a CLI - refuse with an explicit
+      // message instead of spawning. API models keep their sandbox/Ask gate.
+      const cliTrustProject =
+        sessionId !== "unknown" ? projectIdForSession(sessionId) : activeProjectId();
+      if (!isWorkspaceTrusted(cliTrustProject)) {
+        return cliMessageStream(CLI_UNTRUSTED_PROJECT_MESSAGE);
+      }
+      const liveCli = deps.getLive();
+      const cliStream = await runCliTurnStream(modelId, modelEntry.provider, options.messages, {
+        sessionId: sessionId === "unknown" ? `cli-anon-${Date.now().toString(36)}` : sessionId,
+        cwd: liveCli.workspaceRoot ?? liveCli.cwd ?? ".",
+        sandbox: "workspaceWrite",
+        shouldAutoApprove: () =>
+          sessionId !== "unknown" &&
+          effectiveSessionAutoApprove(sessionId) === "all",
+        abortSignal: effectiveSignal,
+      });
+      if (cliStream) {
+        return cliStream;
       }
     }
 

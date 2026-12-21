@@ -388,6 +388,27 @@ jobs:
 
   # Local Reflex (Minico M2, llama.cpp) installs on demand from the pins
   # compiled into src-tauri/src/modules/reflex.rs (llama.cpp b13304 release
-  # assets + the Mincofficial GGUF on Hugging Face). No release assets are
-  # produced here - the old cactus-era reflex-assets job was removed
-  # 2026-12-20 (its kai-reflex-v1-12L.cact weights + manifest were dead).
+  # assets + the Mincofficial GGUF on Hugging Face). The only asset published
+  # here is the small versioned manifest the app polls for updates
+  # (reflex_status -> releases/latest/download/reflex-manifest.json). The old
+  # cactus-era weights/tools job was removed 2026-12-20.
+  reflex-manifest:
+    needs: [create-release, publish-tauri]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Upload reflex-manifest.json to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ ! -s reflex-manifest.json ]; then
+            echo "::error::reflex-manifest.json is missing from the checkout"
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" reflex-manifest.json --clobber --repo "${{ github.repository }}"

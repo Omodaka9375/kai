@@ -2,7 +2,7 @@
 
 > KAI is a free, open-source (Apache-2.0) AI-native terminal emulator. Tauri 2 + Rust backend with portable-pty sessions, React 19 + TypeScript + xterm.js client, and BYOK AI built on the Vercel AI SDK v6. Bring your own key for OpenAI, Anthropic, Google, Groq, xAI, Cerebras, DeepSeek, Mistral, OpenRouter, z.ai, or any OpenAI-compatible endpoint (LM Studio, Ollama, vLLM, llama.cpp) — or run on a subscription through the official CLIs (Claude Code, Codex, Antigravity CLI). macOS, Linux, and Windows.
 
-KAI runs the agent loop on top of `streamText`, not an experimental wrapper: per-tool approval cards, an append-only security audit trail, optional OS-level sandboxing of agent shells, shadow-mode file isolation, MCP server support, subagents, skills, and an integrated editor, file explorer, git panel, and web preview. Everything the AI does goes through tools that respect explicit user consent.
+KAI runs the agent loop on top of `streamText`, not an experimental wrapper: per-tool approval cards, an append-only security audit trail, optional OS-level sandboxing of agent shells, shadow-mode file isolation, MCP server support, subagents, skills, and an integrated editor, file explorer, git panel, and web preview. Everything the AI does goes through tools that respect explicit user consent. An optional Local Reflex fast path (Minico M2 1.7B on llama.cpp, downloaded from Settings) answers short desktop commands on-device with no API key.
 
 ## Docs
 

@@ -1,6 +1,6 @@
 /**
  * Local Reflex executor - runs canonical KAI tool calls produced by the
- * Needle fast path through the SAME tool implementations the agent uses
+ * Local Reflex fast path through the SAME tool implementations the agent uses
  * (buildCoreTools), with a hard second-layer allowlist. Never imports
  * anything approval-gated: if a tool is missing, lacks execute, or carries
  * needsApproval at runtime, the reflex aborts and the caller falls back to
