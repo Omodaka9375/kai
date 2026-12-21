@@ -55,14 +55,8 @@ Desktop.ini
 # Commit message scratch file used by the agent's `git commit -F` flow
 .git-commit-msg.tmp
 
-# Local Cactus / Needle 3 cached weights and benchmark outputs
-scripts/cactus/.cache/
-scripts/cactus/out/
-scripts/cactus/models/
-scripts/cactus/__pycache__/
-# Regenerated deterministically by build_dataset.py (seed 0)
-scripts/cactus/data/
-*.cact
-!scripts/cactus/publish/kai-reflex-v1-12L.cact
-# cactus finetune downloads the base checkpoint here
-checkpoints/
+# Local Reflex fine-tune outputs (adapters, merged models, converted rows)
+scripts/reflex-finetune/out/
+scripts/reflex-finetune/data/real.jsonl
+scripts/reflex-finetune/__pycache__/
+*.gguf
