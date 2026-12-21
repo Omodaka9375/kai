@@ -4,6 +4,12 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [Unreleased]
+
+- Local Reflex: the on-device classifier is now `kai-reflex` - our LoRA fine-tune of LiquidAI's LFM3-1.7B trained on the exact 28-tool runtime schema (one-shot JSON, no reasoning block, verbatim argument grounding). Held-out eval: 85% exact-match vs 28.3% for the previous stock Minico M2 (0 parse errors vs 3). Weights ship from KAI's own GitHub release (`kai-reflex-Q4_K_M.gguf`, 1.1 GB, SHA-pinned); the Mincofficial HF origin is dropped from the allowlist and the old GGUF is cleaned up on version migration. Training pipeline: `scripts/reflex-finetune/` (data conversion, conservative real-transcript mining, LoRA train, GGUF eval).
+
+---
+
 ## [4.2.4]
 
 - Subscription CLI providers: `antigravity-cli` (Antigravity CLI, `agy`) joins Claude Code and Codex as a third keyless chat provider - the user's Google subscription backs the run over the official CLI's Agent Client Protocol (stdio JSON-RPC). Eight Helium/Hydrogen model variants (including xhigh thought levels), permission requests ride KAI's normal approval cards, conversation id persists for `session/load` resume after restart, `GOOGLE_API_KEY` / `GEMINI_API_KEY` / `GOOGLE_APPLICATION_CREDENTIALS` are scrubbed from the child so the subscription login always bills, and the Settings status card probes `agy --version`.
@@ -1601,3 +1607,4 @@ The agent-learnable skills release, plus a hardening pass
 ## [0.9.13]
 
 - Added: custom selection-aware context menu (copy/paste, split layouts, Ask Kai); spellcheck toggles.
+

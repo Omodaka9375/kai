@@ -229,7 +229,7 @@ export function createContextAwareTransport(deps: Deps) {
     if (cliTurnInFlight(sessionId)) {
       return cliNoopStream();
     }
-    // ── LOCAL REFLEX fast path (Minico M2 on-device) ─────────────────────
+    // ── LOCAL REFLEX fast path (kai-reflex on-device) ─────────────────────
     // Short desktop-control prompts ("switch to dark mode", "play groove
     // salad") are classified on-device before ANY model call - cloud API or
     // a subscription CLI alike. Confident, grounded, auto-approve-safe calls

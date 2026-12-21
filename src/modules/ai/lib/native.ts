@@ -571,7 +571,7 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     invoke<string>("voice_transcribe", { audioBase64 }),
   voiceTts: (text: string, voice?: string) =>
     invoke<string>("voice_tts", { text, voice: voice ?? null }),
-  // ── Local Reflex (Minico M2 on-device command classifier) ──
+  // ── Local Reflex (kai-reflex on-device command classifier) ──
   reflexStatus: () => invoke<ReflexStatus>("reflex_status"),
   reflexSetup: (onEvent: unknown) =>
     invoke<void>("reflex_setup", { onEvent }),

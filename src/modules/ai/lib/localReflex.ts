@@ -1,9 +1,9 @@
 /**
- * Local Reflex - Minico M2 (llama.cpp) pre-LLM fast path.
+ * Local Reflex - kai-reflex (llama.cpp) pre-LLM fast path.
  *
  * Short desktop-control prompts ("switch to dark mode", "play groove salad",
  * "remind me in 15 minutes to stretch") are classified on-device by
- * Minico M2 1.7B (on-device, llama.cpp) BEFORE any cloud request.
+ * kai-reflex 1.7B (on-device, llama.cpp) BEFORE any cloud request.
  * A confident, auto-approve-safe call executes locally: zero cloud prefill,
  * zero tokens, works offline. Anything else (`[]`, low confidence, engine
  * unreachable, non-allowlisted tool) falls through to the normal LLM path
@@ -502,7 +502,7 @@ export function buildReflexUserPrompt(prompt: string, now: Date = new Date()): s
   return `${prompt}\n\n[local datetime: ${stamp}]`;
 }
 
-/** Ask the local Minico M2 engine to classify the prompt. Returns null when
+/** Ask the local kai-reflex engine to classify the prompt. Returns null when
  *  the engine is disabled/unreachable/slow (any of which means "use the LLM").
  *  On cold start (first prompt, or after a 60s backoff expires), asks the
  *  Rust bridge to ensure the downloaded engine is running before classifying. */

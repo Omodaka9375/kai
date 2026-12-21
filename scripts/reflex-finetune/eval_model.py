@@ -23,7 +23,7 @@ import sys
 import time
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
 def load_rows(path: str) -> list[dict]:
@@ -141,7 +141,7 @@ def main() -> int:
             return 1
     try:
         for name in args.files.split(","):
-            rows = load_rows(os.path.join(ROOT, "scripts", "reflex-finetune", "out", f"{name}.jsonl"))
+            rows = load_rows(os.path.join(ROOT, "out", f"{name}.jsonl"))
             result = score(rows, args.port)
             print(f"{name}: {result['exact_match']}/{result['rows']} = {result['accuracy']:.1%} "
                   f"(abstain-correct {result['abstain_correct']}, parse errors {result['parse_errors']})")

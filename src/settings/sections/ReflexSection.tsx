@@ -13,7 +13,7 @@ import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
 
 /**
- * Local Reflex — the on-device `minico-m2-1.7b` classifier that answers short
+ * Local Reflex — the on-device `kai-reflex-1.7b` classifier that answers short
  * desktop-control prompts without a cloud round-trip. Downloaded on demand
  * into app local data and managed as a localhost serve process by Rust.
  */
@@ -27,7 +27,7 @@ function formatBytes(n: number): string {
 function Progress({ ev }: { ev: ReflexSetupEvent }) {
   const phaseLabel =
     ev.phase === "weights"
-      ? "Downloading Minico M2 (1.1 GB)"
+      ? "Downloading kai-reflex (1.1 GB)"
       : ev.phase === "engine"
         ? "Downloading runtime engine"
         : ev.phase === "tools"
@@ -121,7 +121,7 @@ export function ReflexSection() {
 
   const running = status?.running ?? false;
   const installed = status?.installed ?? false;
-  const modelName = status?.modelName ?? "minico-m2-1.7b";
+  const modelName = status?.modelName ?? "kai-reflex-1.7b";
 
   return (
     <div className="flex flex-col gap-4">
@@ -138,7 +138,7 @@ export function ReflexSection() {
 
       <SettingRow
         title="Enable local reflex"
-        description="Off sends every prompt to your configured model. On lets Minico M2 handle confident desktop commands locally."
+        description="Off sends every prompt to your configured model. On lets kai-reflex handle confident desktop commands locally."
       >
         <Switch checked={!disabled} onCheckedChange={onToggle} />
       </SettingRow>
@@ -173,7 +173,7 @@ export function ReflexSection() {
             </Button>
           ) : (
             <Button size="sm" disabled={busy !== ""} onClick={onSetup}>
-              {busy === "setup" ? "Installing…" : "Install Minico M2"}
+              {busy === "setup" ? "Installing…" : "Install kai-reflex"}
             </Button>
           )}
         </div>
@@ -185,7 +185,7 @@ export function ReflexSection() {
           </span>
           <span>
             {!installed
-              ? "Install Minico M2 to run short desktop commands locally with zero cloud latency."
+              ? "Install kai-reflex to run short desktop commands locally with zero cloud latency."
               : running
                 ? "The local engine is running; eligible commands resolve on-device."
                 : "Installed on disk — starts automatically on demand when you send a command."}

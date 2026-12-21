@@ -1,10 +1,10 @@
 {
-  "version": "2026.12.15-m2",
-  "model": "minico-m2-1.7b",
+  "version": "2026.12.21-kai-reflex",
+  "model": "kai-reflex-1.7b",
   "depth": 0,
-  "weights_url": "https://huggingface.co/Mincofficial/Minico-M2-1.7B-GGUF/resolve/main/Minico-M2-1.7B-Q4_K_M.gguf",
-  "weights_sha256": "af08c459099d2cd27863e2f4596967e513a4142d95341e44329b300513a37546",
-  "weights_bytes": 1099628576,
+  "weights_url": "https://github.com/Omodaka9375/kai/releases/download/v4.2.4/kai-reflex-Q4_K_M.gguf",
+  "weights_sha256": "1c90c73f28e62ed7aea970cfcaaeab8cf8b34ea86454d28f341ac05d35571480",
+  "weights_bytes": 1099632928,
   "tools_url": null,
   "engines": {
     "windows-x86_64": {

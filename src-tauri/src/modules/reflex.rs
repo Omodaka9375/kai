@@ -1,7 +1,8 @@
-//! Local Reflex engine (Minico M2 1.7B served by llama.cpp `llama-server`).
+//! Local Reflex engine (kai-reflex 1.7B - our LFM3-1.7B tool-classifier
+//! fine-tune - served by llama.cpp `llama-server`).
 //!
 //! Optional user-installed runtime (same contract as `voice.rs`): nothing
-//! ships in the installer; the `llama-server` engine binary + the Minico M2
+//! ships in the installer; the `llama-server` engine binary + the kai-reflex
 //! GGUF weights are downloaded on demand into `app_local_data_dir()/reflex/`
 //! and spawned as a localhost serve child answering the OpenAI-compatible
 //! `POST /v1/chat/completions` endpoint for the pre-LLM fast path
@@ -9,7 +10,7 @@
 //!
 //! Components in `app_local_data_dir()/reflex/`:
 //!   llama-server(.exe)          pinned llama.cpp b13304 CPU build (15-28 MB)
-//!   Minico-M2-1.7B-Q4_K_M.gguf  Minico M2 1.7B reasoning model (1.1 GB)
+//!   kai-reflex-Q4_K_M.gguf      kai-reflex 1.7B classifier model (1.1 GB)
 //!   narrow_tools.json           embedded 28-tool schema written from binary
 //!   manifest.json               installed version record
 //!
@@ -33,25 +34,25 @@ const MANIFEST_URL: &str =
     "https://github.com/Omodaka9375/kai/releases/latest/download/reflex-manifest.json";
 
 /// Allowed download origins (KAI GitHub releases + the pinned llama.cpp
-/// release tag + the pinned Mincofficial GGUF repo).
+/// release tag).
 const ALLOWED_URL_PREFIXES: &[&str] = &[
     "https://github.com/Omodaka9375/kai/releases/",
     "https://github.com/ggml-org/llama.cpp/releases/download/b13304/",
-    "https://huggingface.co/Mincofficial/Minico-M2-1.7B-GGUF/resolve/",
 ];
 
-/// Shipped model identity (Minico M2, the 1.7B reasoning model fine-tuned
-/// from LiquidAI's LFM3-1.7B by Mincofficial).
-const MODEL_NAME: &str = "minico-m2-1.7b";
-const DEFAULT_VERSION: &str = "2026.12.15-m2";
+/// Shipped model identity (kai-reflex: our LoRA fine-tune of LiquidAI's
+/// LFM3-1.7B trained for the strict tool-classifier role; Minco M2 was the
+/// previous generation, 2026.12.15-m2).
+const MODEL_NAME: &str = "kai-reflex-1.7b";
+const DEFAULT_VERSION: &str = "2026.12.21-kai-reflex";
 
-/// Pinned model fallback (served from Mincofficial's HF GGUF repo if
+/// Pinned model fallback (served from KAI's own GitHub release if
 /// `reflex-manifest.json` isn't fetched or for deterministic defaults).
 const DEFAULT_WEIGHTS_URL: &str =
-    "https://huggingface.co/Mincofficial/Minico-M2-1.7B-GGUF/resolve/main/Minico-M2-1.7B-Q4_K_M.gguf";
+    "https://github.com/Omodaka9375/kai/releases/download/v4.2.4/kai-reflex-Q4_K_M.gguf";
 const DEFAULT_WEIGHTS_SHA256: &str =
-    "af08c459099d2cd27863e2f4596967e513a4142d95341e44329b300513a37546";
-const DEFAULT_WEIGHTS_BYTES: u64 = 1_099_628_576;
+    "1c90c73f28e62ed7aea970cfcaaeab8cf8b34ea86454d28f341ac05d35571480";
+const DEFAULT_WEIGHTS_BYTES: u64 = 1_099_632_928;
 
 /// Embedded 28-tool runtime schema matching `localReflex.ts`.
 const EMBEDDED_NARROW_TOOLS: &str = include_str!("reflex_tools.json");
@@ -122,7 +123,7 @@ fn engine_path(dir: &Path) -> PathBuf {
 }
 
 fn model_path(dir: &Path) -> PathBuf {
-    dir.join("Minico-M2-1.7B-Q4_K_M.gguf")
+    dir.join("kai-reflex-Q4_K_M.gguf")
 }
 
 fn tools_path(dir: &Path) -> PathBuf {
@@ -171,7 +172,7 @@ pub struct ReflexStatus {
     pub installed: bool,
     /// Engine process is live and answering /health.
     pub running: bool,
-    /// Model identifier (`minico-m2-1.7b`).
+    /// Model identifier (`kai-reflex-1.7b`).
     pub model_name: String,
     /// Manifest version on disk (None = not installed yet).
     pub version: Option<String>,
@@ -351,7 +352,7 @@ pub async fn reflex_status(app: tauri::AppHandle) -> Result<ReflexStatus, String
     })
 }
 
-/// Download the `llama-server` engine + Minico M2 GGUF + tools schema.
+/// Download the `llama-server` engine + kai-reflex GGUF + tools schema.
 /// Emits progress events on the channel; safe to re-run (idempotent).
 #[tauri::command]
 pub async fn reflex_setup(
@@ -376,7 +377,7 @@ async fn setup_inner(
     // rebuild), falling back to the built-in manifest if not yet published.
     // A fetched manifest whose URLs fail the trust check (e.g. a stale
     // cactus-era manifest still attached to the latest release) must NOT
-    // hard-fail setup — fall back to the built-in Minico M2 pins.
+    // hard-fail setup — fall back to the built-in kai-reflex pins.
     let manifest = match fetch_manifest(Duration::from_secs(15)).await {
         Ok(m) => match m.resolve_engine() {
             Ok((engine_url, _, _))
@@ -427,7 +428,7 @@ async fn setup_inner(
             "weights",
             0,
             manifest.weights_bytes,
-            Some("Downloading Minico M2 (1.1 GB, one-time)…"),
+        Some("Downloading kai-reflex (1.1 GB, one-time)."),
         );
         download_verified(
             "weights",
@@ -474,7 +475,7 @@ async fn setup_inner(
     let manifest_raw = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     std::fs::write(manifest_path(&dir), manifest_raw).map_err(|e| e.to_string())?;
 
-    emit("done", 1, 1, Some("Minico M2 ready"));
+    emit("done", 1, 1, Some("kai-reflex ready"));
     Ok(())
 }
 
@@ -674,7 +675,7 @@ async fn download_verified(
     replace_file(&part, dest)
 }
 
-/// System prompt turning Minico M2 into a strict tool classifier for the
+/// System prompt turning kai-reflex into a strict tool classifier for the
 /// narrow desktop-control schema. The schema JSON rides in the prompt
 /// (M2 is not tool-call trained; it answers with constrained JSON instead).
 fn reflex_system_prompt(tools_json: &str) -> String {
@@ -734,7 +735,7 @@ fn normalize_reflex_reply(v: &serde_json::Value, allowed: &[String]) -> serde_js
     serde_json::json!({ "function_calls": calls, "confidence": confidence })
 }
 
-/// Classify a prompt through the running llama-server (Minico M2). MUST be
+/// Classify a prompt through the running llama-server (kai-reflex). MUST be
 /// called from Rust, not the webview (the engine serves no CORS headers, so
 /// WebView2 blocks cross-origin fetch to 127.0.0.1:8941).
 #[tauri::command]
@@ -836,11 +837,12 @@ fn schema_tool_names(tools_json: &str) -> Vec<String> {
 pub fn reflex_remove(app: tauri::AppHandle) -> Result<(), String> {
     let dir = reflex_dir(&app)?;
     stop_engine_sync();
-    // Clean up the current Minico M2 artifacts plus the legacy `kai-reflex-v1`
-    // and `kai-desktop-v1` cactus-era files from older installs.
+    // Clean up the current kai-reflex artifacts plus the legacy Minico M2 GGUF,
+    // `kai-reflex-v1`/`kai-desktop-v1` cactus-era files, from older installs.
     for p in [
         engine_path(&dir),
         model_path(&dir),
+        dir.join("Minico-M2-1.7B-Q4_K_M.gguf"),
         dir.join("kai-reflex-v1-12L.cact"),
         dir.join("kai-desktop-v1-12L.cact"),
         dir.join("cactus.exe"),
