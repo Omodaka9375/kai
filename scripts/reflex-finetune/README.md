@@ -1,10 +1,10 @@
-# Local Reflex fine-tune (Minico M2 / LFM3.1-1.7B)
+# Local Reflex fine-tune (Minico M2 / LFM3-1.7B)
 
 Fine-tunes the on-device reflex classifier. **Minico M2 is an LFM3 model, not
 a Qwen model**: `Mincofficial/Minico-M2-1.7B` is a fine-tune of
-`LiquidAI/LFM3-1.7B`. The training base here is `LiquidAI/LFM3.1-1.7B`
-(the current LFM3.1 instruct release); the merged GGUF replaces the stock
-`Minico-M2-1.7B-Q4_K_M.gguf` pinned in `src-tauri/src/modules/reflex.rs`.
+`LiquidAI/LFM3-1.7B` (verified via the `base_model:` tag on Hugging Face).
+The training base is `LiquidAI/LFM3-1.7B`; the merged GGUF replaces the
+stock `Minico-M2-1.7B-Q4_K_M.gguf` pinned in `src-tauri/src/modules/reflex.rs`.
 
 ## Why fine-tune
 
@@ -57,8 +57,7 @@ and `out/merged/` (bf16 safetensors).
 
 ```powershell
 # with a llama.cpp build that has the lfm3 arch (check: llama-server --help | findstr lfm)
-llama-cli -hf LiquidAI/LFM3.1-1.7B --convert-lora-to-llama ...   # if needed
-llama-quantize out/merged Q4_K_M out/kai-reflex-lfm31-Q4_K_M.gguf
+llama-quantize out/merged Q4_K_M out/kai-reflex-lfm3-Q4_K_M.gguf
 python scripts/reflex-finetune/eval_model.py --gguf out/kai-reflex-lfm31-Q4_K_M.gguf
 ```
 

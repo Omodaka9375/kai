@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""LoRA fine-tune LiquidAI/LFM3.1-1.7B for the Local Reflex classifier.
+"""LoRA fine-tune LiquidAI/LFM3-1.7B for the Local Reflex classifier.
 
 The runtime model (Mincoofficial/Minico-M2-1.7B) is itself a fine-tune of
-LiquidAI/LFM3-1.7B. Training from the LFM3.1-1.7B instruct base with the
+LiquidAI/LFM3-1.7B. Training from the LFM3-1.7B instruct model with the
 exact runtime system prompt + assistant JSON target teaches the classifier
 to answer in one shot (the server runs with --reasoning-budget 0), instead
 of spending the budget on a think block.
@@ -26,7 +26,7 @@ same prompt and a 4096-token window; the longest rows are under 6k tokens
 with the schema, so cap at 6144 and drop longer rows.
 
 Usage (RTX 3060 12 GB, bf16 + gradient checkpointing + LoRA r=16):
-  python scripts/reflex-finetune/train_lora.py --base LiquidAI/LFM3.1-1.7B
+  python scripts/reflex-finetune/train_lora.py --base LiquidAI/LFM3-1.7B
   python scripts/reflex-finetune/train_lora.py --smoke   # 20 rows, 1 step
 """
 
@@ -37,9 +37,11 @@ import json
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_DATA = os.path.join(ROOT, "scripts", "reflex-finetune", "out")
-DEFAULT_OUT = os.path.join(ROOT, "scripts", "reflex-finetune", "out")
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Works both in the KAI repo (scripts/reflex-finetune/) and in the standalone
+# Sparky checkout (~/projects/kai-reflex/reflex-finetune/).
+DEFAULT_DATA = os.path.join(HERE, "out")
+DEFAULT_OUT = os.path.join(HERE, "out")
 MAX_LEN = 6144
 
 
@@ -66,7 +68,7 @@ def build_texts(rows: list[dict], tokenizer) -> tuple[list[str], list[int]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default="LiquidAI/LFM3.1-1.7B")
+    ap.add_argument("--base", default="LiquidAI/LFM3-1.7B")
     ap.add_argument("--data", default=DEFAULT_DATA)
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--epochs", type=float, default=3.0)
@@ -103,13 +105,14 @@ def main() -> int:
     texts, prompt_lens = build_texts(train_rows, tokenizer)
     val_texts, val_lens = build_texts(val_rows, tokenizer)
 
-    def collate(batch: dict) -> dict:
+    def collate(features: list[dict]) -> dict:
         enc = tokenizer(
-            batch["text"], truncation=True, max_length=MAX_LEN, padding=True, return_tensors="pt"
+            [f["text"] for f in features], truncation=True, max_length=MAX_LEN,
+            padding=True, return_tensors="pt",
         )
         labels = enc["input_ids"].clone()
-        for i, plen in enumerate(batch["prompt_len"]):
-            labels[i, : min(plen, labels.shape[1])] = -100
+        for i, f in enumerate(features):
+            labels[i, : min(f["prompt_len"], labels.shape[1])] = -100
         # Mask padding too.
         labels[enc["attention_mask"] == 0] = -100
         enc["labels"] = labels
@@ -140,11 +143,12 @@ def main() -> int:
     targs = TrainingArguments(
         output_dir=args.out,
         num_train_epochs=1 if args.smoke else args.epochs,
+        max_steps=1 if args.smoke else -1,
         per_device_train_batch_size=args.batch,
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.03,
+        warmup_steps=10,
         bf16=True,
         logging_steps=10,
         eval_strategy="epoch",
@@ -153,6 +157,7 @@ def main() -> int:
         report_to=[],
         seed=42,
         dataloader_num_workers=0,
+        remove_unused_columns=False,
     )
     trainer = Trainer(
         model=model,
@@ -160,7 +165,6 @@ def main() -> int:
         train_dataset=ds.select(range(min(20, len(ds)))) if args.smoke else ds,
         eval_dataset=val_ds.select(range(min(20, len(val_ds)))) if args.smoke else val_ds,
         data_collator=collate,
-        max_steps=1 if args.smoke else None,
     )
     trainer.train()
 
