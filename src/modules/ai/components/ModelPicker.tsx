@@ -53,6 +53,7 @@ import {
   setModelThinkingMode,
   setOpenaiCompatibleThinkingMode,
 } from "@/modules/settings/store";
+import { ensureCliInstallProbed } from "../lib/cliInstall";
 const PROVIDER_ICON = {
   openai: ChatGptIcon,
   anthropic: ClaudeIcon,
@@ -217,23 +218,49 @@ function ModelDropdown() {
   const [activeProvider, setActiveProvider] = useState<ProviderId | null>(null);
   const [showUnconfigured, setShowUnconfigured] = useState(false);
   const [tab, setTab] = useState<Tab>("all");
+  // Subscription-CLI install state: probed once on mount (cached), so CLI
+  // models only appear as selectable when their CLI binary answers
+  // `<program> --version`. Until the probe resolves, state is "unknown"
+  // and CLI models stay gated (conservative: a missing CLI would fail
+  // mid-turn; a briefly-hidden model is only a momentary annoyance).
+  const [cliInstall, setCliInstall] = useState<Partial<Record<ProviderId, boolean>>>(
+    {},
+  );
+  useEffect(() => {
+    let cancelled = false;
+    void ensureCliInstallProbed().then((map) => {
+      if (cancelled) return;
+      setCliInstall(Object.fromEntries(map) as Partial<Record<ProviderId, boolean>>);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const currentProviderHasKey = providerNeedsKey(current.provider)
     ? !!apiKeys[current.provider]
     : true;
 
-  const hasKeyFor = (id: ProviderId) =>
-    providerNeedsKey(id) ? !!apiKeys[id] : true;
+  // CLI providers are "configured" only when their CLI binary is installed
+  // and answering. A missing CLI belongs with the unconfigured providers
+  // (hidden behind the `+N` affordance unless expanded) - never shown as
+  // selectable. "unknown" (probe in flight) is also not configured.
+  const hasKeyForWithCli = (id: ProviderId) => {
+    if (providerNeedsKey(id)) return !!apiKeys[id];
+    const provider = PROVIDERS.find((p) => p.id === id);
+    if (!provider?.cli) return true;
+    return cliInstall[id] === true;
+  };
 
   const sortedProviders = useMemo(() => {
     const configured: (typeof PROVIDERS)[number][] = [];
     const unconfigured: (typeof PROVIDERS)[number][] = [];
     for (const p of PROVIDERS) {
       if (NON_CHAT_PROVIDERS.has(p.id)) continue;
-      (hasKeyFor(p.id) ? configured : unconfigured).push(p);
+      (hasKeyForWithCli(p.id) ? configured : unconfigured).push(p);
     }
     return { configured, unconfigured };
-  }, [apiKeys]);
+  }, [apiKeys, cliInstall]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -372,9 +399,15 @@ function ModelDropdown() {
               key={p.id}
               icon={PROVIDER_ICON[p.id]}
               label={PROVIDER_SHORT_LABEL[p.id] ?? p.label}
-              title={hasKeyFor(p.id) ? p.label : `${p.label} — not configured`}
+              title={
+                hasKeyForWithCli(p.id)
+                  ? p.label
+                  : p.cli
+                    ? `${p.label} — CLI not installed`
+                    : `${p.label} — not configured`
+              }
               active={activeProvider === p.id}
-              muted={!hasKeyFor(p.id)}
+              muted={!hasKeyForWithCli(p.id)}
               onClick={() =>
                 setActiveProvider((cur) => (cur === p.id ? null : p.id))
               }
@@ -400,7 +433,7 @@ function ModelDropdown() {
 
         {/* Models list — shrinks cleanly to short lists, caps at 20rem */}
         <div className="min-w-0 overflow-y-auto py-1 max-h-[20rem]">
-          {activeProvider !== null && !hasKeyFor(activeProvider) ? (
+          {activeProvider !== null && !hasKeyForWithCli(activeProvider) ? (
             <ProviderConfigureCTA providerId={activeProvider} />
           ) : null}
           {filtered.length === 0 ? (
@@ -417,7 +450,7 @@ function ModelDropdown() {
                 key={m.id}
                 model={m}
                 selected={m.id === selected}
-                hasKey={hasKeyFor(m.provider)}
+                hasKey={hasKeyForWithCli(m.provider)}
                 favorite={favoriteIds.includes(m.id)}
                 showProviderIcon={activeProvider === null}
                 showDescription={pickerWidth >= MODEL_PICKER_DESCRIPTION_MIN}
@@ -425,7 +458,7 @@ function ModelDropdown() {
                 modelThinkingModes={modelThinkingModes}
                 compatThinkingMode={compatThinkingMode}
                 onPick={() => {
-                  if (!hasKeyFor(m.provider)) {
+                  if (!hasKeyForWithCli(m.provider)) {
                     void openSettingsWindow("models");
                     return;
                   }
@@ -534,7 +567,9 @@ function ProviderConfigureCTA({ providerId }: { providerId: ProviderId }) {
     >
       <HugeiconsIcon icon={Settings01Icon} size={13} strokeWidth={1.75} />
       <span className="flex-1 truncate">
-        Configure {p.label} to use these models.
+        {p.cli
+          ? `Install the ${p.cli.program} CLI to use these models.`
+          : `Configure ${p.label} to use these models.`}
       </span>
       <span className="shrink-0 text-[10px] underline-offset-2 group-hover:underline">
         Open

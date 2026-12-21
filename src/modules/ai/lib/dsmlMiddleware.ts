@@ -275,6 +275,26 @@ type DsmlToolCall = {
 // `tool_calls` wrappers, regex-escaped prefixes in closers (| is special,
 // ｜ is not), and an optional string= attribute.
 const TAG_PREFIX = "[^\\s>]{1,24}";
+// GLM/Z.ai (2026-12-21 leak): the bare-tag variant has NO namespace prefix
+// at all and encodes each argument as a PAIR of tags instead of <parameter>:
+//   <function=read_file><arg_key>path</arg_key><arg_value>...</arg_value>
+//   <arg_key>limit</arg_key><arg_value>45</arg_value><end_Of_Function_Call>
+// The bare-tag opening < alone also matches TAG_PREFIX as a 1-char prefix
+// (the regex is permissive), which let the "missing <" report reach us as
+// plain text — the shape above is what parseGlmBareTagCalls below handles.
+// The opening "<" can be dropped by the provider/transcript (the 2026-12-21
+// leak arrived as `read_file<arg_key>...` with no `<function=` at all), so the
+// bare-tag opener tolerates a missing "<" when followed by <arg_key> or an
+// end marker. Group 1 is the tool name.
+const GLM_FUNCTION_RE = new RegExp(
+  `<function\\s*=\\s*([^>\\s]+)>|^(\\w+)\\s*(?=<arg_key>|<end_Of_Function_Call>|<\\/function>)`,
+  "gm",
+);
+const GLM_ARG_PAIR_RE = new RegExp(
+  `<arg_key>\\s*([^<]+?)\\s*</arg_key>\\s*<arg_value>\\s*([\\s\\S]*?)\\s*</arg_value>`,
+  "g",
+);
+const GLM_END_RE = /<\/function>|<end_Of_Function_Call>/i;
 const TOOL_CALLS_OPEN_RE = new RegExp(`<(${TAG_PREFIX})\\s*(?:tool_)?calls\\s*>`, "g");
 const INVOKE_OPEN_RE = new RegExp(`<(${TAG_PREFIX})\\s*invoke\\s+name\\s*=\\s*"([^"]+)"\\s*>`, "gs");
 const PARAM_RE = new RegExp(
@@ -340,7 +360,57 @@ export function parseDsmlToolCalls(text: string): DsmlToolCall[] {
     }
   }
 
+  // Step 3: GLM bare-tag variant (<function=name>...<arg_key>/<arg_value>).
+  if (calls.length === 0) {
+    calls.push(...parseGlmBareTagCalls(text));
+  }
+
   return calls;
+}
+
+/** Parse GLM bare-tag tool calls (Z.ai / OpenRouter GLM):
+ *    <function=read_file><arg_key>path</arg_key><arg_value>D:/x</arg_value>
+ *    <arg_key>limit</arg_key><arg_value>45</arg_value><end_Of_Function_Call>
+ * Values decode as JSON when possible (45 -> number, true -> boolean),
+ * otherwise stay strings; an unterminated call still parses up to the end
+ * of the text (the stream may have truncated it). */
+function parseGlmBareTagCalls(text: string): DsmlToolCall[] {
+  const out: DsmlToolCall[] = [];
+  GLM_FUNCTION_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = GLM_FUNCTION_RE.exec(text)) !== null) {
+    const toolName = (m[1] ?? m[2] ?? "").trim();
+    if (!toolName) continue;
+    const bodyStart = m.index + m[0].length;
+    const rest = text.slice(bodyStart);
+    const endMatch = GLM_END_RE.exec(rest);
+    const body = endMatch ? rest.slice(0, endMatch.index) : rest;
+    const args: Record<string, unknown> = {};
+    GLM_ARG_PAIR_RE.lastIndex = 0;
+    let pair: RegExpExecArray | null;
+    while ((pair = GLM_ARG_PAIR_RE.exec(body)) !== null) {
+      const key = pair[1].trim();
+      const raw = pair[2].trim();
+      if (!key) continue;
+      // GLM has no string="true" attribute like DSML, so disambiguate by
+      // key shape: bare integers decode only for numeric-shaped keys
+      // (limit/offset/max_*/font_size/...) — an etag like if_none_match
+      // must stay a string or it silently becomes a number.
+      try {
+        const parsed = JSON.parse(raw);
+        args[key] =
+          typeof parsed === "number" &&
+          !/^(limit|offset|max_|min_|top_|count|size|width|height|depth|level|page|num_|font_size|scrollback|zoom|timeout|duration|.*_size)$/i.test(key)
+            ? raw
+            : parsed;
+      } catch {
+        args[key] = raw;
+      }
+    }
+    out.push({ toolName, arguments: args });
+    if (endMatch) GLM_FUNCTION_RE.lastIndex = bodyStart + endMatch.index + endMatch[0].length;
+  }
+  return out;
 }
 
 function parseInvokesInBlock(
@@ -398,8 +468,10 @@ function parseParams(paramsBody: string, prefix: string): Record<string, unknown
 export function hasDsml(text: string): boolean {
   TOOL_CALLS_OPEN_RE.lastIndex = 0;
   if (TOOL_CALLS_OPEN_RE.test(text)) return true;
-  return new RegExp(`</${TAG_PREFIX}\\s*invoke\\s*>`).test(text) ||
-    new RegExp(`<${TAG_PREFIX}\\s*invoke\\s+name\\s*=\\s*"`).test(text);
+  if (new RegExp(`</${TAG_PREFIX}\\s*invoke\\s*>`).test(text)) return true;
+  if (new RegExp(`<${TAG_PREFIX}\\s*invoke\\s+name\\s*=\\s*"`).test(text)) return true;
+  // GLM bare-tag variant: <function=name> ... <arg_key>...</arg_key>
+  return GLM_FUNCTION_RE.test(text) || /<arg_key>/.test(text);
 }
 
 // ── Stream-level tool-call injection ───────────────────────────────────────

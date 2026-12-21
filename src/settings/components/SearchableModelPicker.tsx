@@ -26,6 +26,10 @@ import {
 } from "@/modules/ai/config";
 import { useOpenRouterModelsStore } from "@/modules/ai/store/openrouterModelsStore";
 import { getAllKeys, type ProviderKeys } from "@/modules/ai/lib/keyring";
+import {
+  ensureCliInstallProbed,
+  isCliProviderId,
+} from "@/modules/ai/lib/cliInstall";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { ProviderIcon } from "./ProviderIcon";
 
@@ -63,6 +67,7 @@ function currentSelection(value: string | null, defaultModelId: ModelId): {
 export function SearchableModelPicker({ value, onChange, disabled }: Props) {
   const [open, setOpen] = useState(false);
   const [keys, setKeys] = useState<ProviderKeys | null>(null);
+  const [cliInstalled, setCliInstalled] = useState<Record<string, boolean>>({});
 
   const defaultModelId = usePreferencesStore((s) => s.defaultModelId);
   const openaiCompatibleModelId = usePreferencesStore(
@@ -78,6 +83,12 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
     if (!open) return;
     void getAllKeys().then(setKeys);
     void orFetch();
+    // CLI providers have no key: availability is install state. Probe once
+    // on open (session-cached); CLI models whose binary is missing are
+    // disabled like keyless providers.
+    void ensureCliInstallProbed().then((map) => {
+      setCliInstalled(Object.fromEntries(map));
+    });
   }, [open, orFetch]);
 
   // Group the merged catalog by provider, keeping PROVIDERS order. The
@@ -98,6 +109,11 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
   const isAvailable = (id: string, provider: ProviderId): boolean => {
     if (id === "openai-compatible-custom")
       return !!openaiCompatibleModelId.trim();
+    if (isCliProviderId(provider)) {
+      // Probe in flight -> keep enabled (don't flash). Once probed, only
+      // installed CLIs make their models available.
+      return provider in cliInstalled ? !!cliInstalled[provider] : true;
+    }
     if (!providerNeedsKey(provider)) return true;
     // Keys still loading → don't flash everything disabled.
     return keys == null || !!keys[provider];
@@ -182,7 +198,9 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
                       </span>
                       {!available ? (
                         <span className="shrink-0 pt-0.5 text-[9.5px] text-muted-foreground/70">
-                          no key
+                          {isCliProviderId(m.provider)
+                            ? "CLI not installed"
+                            : "no key"}
                         </span>
                       ) : null}
                     </CommandItem>

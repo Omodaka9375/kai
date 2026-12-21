@@ -216,3 +216,48 @@ describe("parseDsmlToolCalls DeepSeek first-party DSML variant (2026-12-20 leak)
     expect(hasDsml(`<${BAR}DSML${BAR} invoke name="edit">`)).toBe(true);
   });
 });
+
+describe("parseDsmlToolCalls GLM bare-tag variant (2026-12-21 leak)", () => {
+  // User report: GLM emitted <function=read_file><arg_key>path</arg_key>
+  // <arg_value>...</arg_value>...<end_Of_Function_Call> with NO namespace
+  // prefix and the opening "<" visually dropped in the transcript. It
+  // matched nothing in the DSML grammar and streamed as plain text.
+  const LEAKED =
+    "read_file<arg_key>path</arg_key><arg_value>D:/Code/2026/Toki/src/lib/Onboarding.svelte</arg_value><arg_key>limit</arg_key><arg_value>45</arg_value><arg_key>force</arg_key><arg_value>true</arg_value><arg_key>if_none_match</arg_key><arg_value>3611490762</arg_value><arg_key>offset</arg_key> 160</arg_value>";
+
+  it("parses the user's verbatim leaked payload (missing opening <)", () => {
+    const calls = parseDsmlToolCalls(LEAKED);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].toolName).toBe("read_file");
+    expect(calls[0].arguments).toMatchObject({
+      path: "D:/Code/2026/Toki/src/lib/Onboarding.svelte",
+      limit: 45,
+      force: true,
+      if_none_match: "3611490762",
+    });
+  });
+
+  it("parses the well-formed <function=name> shape with end marker", () => {
+    const calls = parseDsmlToolCalls(
+      "<function=read_file><arg_key>path</arg_key><arg_value>a.ts</arg_value><arg_key>limit</arg_key><arg_value>45</arg_value><end_Of_Function_Call>",
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual({
+      toolName: "read_file",
+      arguments: { path: "a.ts", limit: 45 },
+    });
+  });
+
+  it("parses the </function> closing variant", () => {
+    const calls = parseDsmlToolCalls(
+      "<function=get_time></function>",
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].arguments).toEqual({});
+  });
+
+  it("hasDsml detects the bare-tag variant", () => {
+    expect(hasDsml("<function=read_file>")).toBe(true);
+    expect(hasDsml("<arg_key>path</arg_key>")).toBe(true);
+  });
+});
