@@ -55,7 +55,7 @@ const TABS: TabDef[] =
     { id: "vault", label: "Vault", icon: LockKeyIcon, component: VaultSection },
     { id: "staff", label: "Staff", icon: UserGroupIcon, component: StaffSection },
     { id: "voice", label: "Voice", icon: Mic01Icon, component: VoiceSection },
-    { id: "reflex", label: "Local Reflex", icon: AiScanIcon, component: ReflexSection },
+    { id: "reflex", label: "Local Reflexes", icon: AiScanIcon, component: ReflexSection },
     { id: "social", label: "Social", icon: UserMultiple02Icon, component: SocialSection },
     { id: "assistant", label: "Assistant", icon: GlobeIcon, component: ExternalSection },
     { id: "about", label: "About", icon: InformationCircleIcon, component: AboutSection },
