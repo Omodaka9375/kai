@@ -428,7 +428,7 @@ async fn setup_inner(
             "weights",
             0,
             manifest.weights_bytes,
-        Some("Downloading kai-reflex (1.1 GB, one-time)."),
+            Some("Downloading kai-reflex (1.1 GB, one-time)…"),
         );
         download_verified(
             "weights",
