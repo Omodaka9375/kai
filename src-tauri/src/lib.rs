@@ -906,6 +906,9 @@ pub fn run() {
                 }
             }
             screen::sweep_stale_screens();
+            // Session messages: split legacy in-store blobs into per-session
+            // files (the 20-53 MB store files that stalled parallel runs).
+            modules::session_messages::sweep_legacy_store_blobs(app.handle());
             // Voice: sweep crash-leftover download .part files.
             modules::voice::sweep_stale_voice_parts(app.handle());
             // One-shot shell commands run via script files (not
@@ -1051,6 +1054,9 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
             modules::session_archive::session_archive_read,
             modules::session_archive::session_archive_clear,
             modules::session_archive::session_archive_grep,
+            modules::session_messages::session_messages_read,
+            modules::session_messages::session_messages_write,
+            modules::session_messages::session_messages_delete,
             modules::usage_ledger::usage_ledger_append,
             modules::usage_ledger::usage_ledger_read,
             modules::usage_ledger::usage_ledger_clear,

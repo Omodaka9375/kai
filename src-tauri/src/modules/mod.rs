@@ -22,6 +22,7 @@ pub mod startup_env;
 pub mod secrets;
 pub mod session_archive;
 pub mod session_journal;
+pub mod session_messages;
 pub mod shell;
 pub mod telegram;
 pub mod tray;

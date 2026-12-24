@@ -1,5 +1,6 @@
 import type { UIMessage } from "@ai-sdk/react";
 import { LazyStore } from "@tauri-apps/plugin-store";
+import { invoke } from "@tauri-apps/api/core";
 import { normalizeWorkspacePath } from "./workspacePath";
 import { workspaceScopeKey, type WorkspaceEnv } from "@/modules/workspace/env";
 import { splitQuoteBlock } from "./chatText";
@@ -30,7 +31,85 @@ const BACKUP_STORE_PATH = "kai-sessions.backup.json";
 const KEY_SESSIONS = "sessions";
 const KEY_ACTIVE = "activeId";
 const MIGRATION_MARKER = "__migrated_to_projects__";
+/** Legacy key — message blobs used to live inside the shared store. Kept only
+ *  for the one-time read-migration to per-session files. */
 const messagesKey = (id: string) => `messages:${id}`;
+
+// PER-SESSION MESSAGE FILES (2026-12-24 freeze fix).
+//
+// Message blobs used to be `messages:<id>` keys inside the project's shared
+// JSON store. tauri-plugin-store rewrites the WHOLE file on every save(), and
+// a project with 50 sessions reached 20-53 MB: every ~300 ms streaming flush
+// from a background Workspaces project re-serialized the entire map on the IPC
+// worker (0.35 s measured for 53 MB vs a 300 ms debounce -> permanently busy),
+// so the app stalled with parallel runs.
+//
+// Now ONE file per session, written by Rust `session_messages_*` (atomic temp
+// + rename). The shared store keeps only the session meta list + activeId
+// (a few KB), and a message write touches exactly one session's bytes.
+// Cross-scope re-routing is no longer needed for messages: the file is keyed
+// by session id alone.
+const FILE_KEYS = "session_messages";
+
+async function readBlobFile(id: string): Promise<unknown[] | null> {
+  try {
+    const raw = await invoke<string | null>(`${FILE_KEYS}_read`, {
+      sessionId: id,
+    });
+    if (typeof raw !== "string" || raw.length === 0) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeBlobFile(id: string, toStore: unknown[]): Promise<void> {
+  await invoke(`${FILE_KEYS}_write`, {
+    sessionId: id,
+    json: JSON.stringify(toStore),
+  });
+}
+
+async function deleteBlobFile(id: string): Promise<void> {
+  try {
+    await invoke(`${FILE_KEYS}_delete`, { sessionId: id });
+  } catch {
+    // best effort
+  }
+}
+
+/** Session ids whose legacy in-store blob has already been migrated in this
+ *  process (so the delete is done once, not on every flush). */
+const legacyMigrated = new Set<string>();
+
+/** Read a legacy `messages:<id>` blob out of a shared store and MIGRATE it to
+ *  the per-session file (then drop the key). Returns null when absent. */
+async function takeLegacyBlob(
+  target: LazyStore,
+  id: string,
+): Promise<unknown[] | null> {
+  let raw: unknown = null;
+  try {
+    raw = await target.get<unknown>(messagesKey(id));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  try {
+    await writeBlobFile(id, raw);
+  } catch {
+    // Keep the legacy copy if the migration write failed.
+    return raw;
+  }
+  legacyMigrated.add(id);
+  try {
+    await target.delete(messagesKey(id));
+  } catch {
+    // harmless: the legacy key is ignored once the file exists
+  }
+  return raw;
+}
 
 // The active store. Swapped by `setSessionsScope` to a per-project file so two
 // projects never write one file (see setSessionsScope).
@@ -201,9 +280,9 @@ async function migrateLegacyToProjects(): Promise<void> {
     await target.set(KEY_SESSIONS, merged);
     for (const m of members) {
       const msgs = await legacy.get<unknown>(messagesKey(m.id)).catch(() => null);
-      if (msgs != null) {
-        await target.set(messagesKey(m.id), msgs);
-        await backup.set(messagesKey(m.id), msgs);
+      if (Array.isArray(msgs)) {
+        // Messages now live in per-session files, not in the scoped store.
+        await writeBlobFile(m.id, msgs).catch(() => {});
       }
     }
     // Preserve the last-active session within its migrated project.
@@ -218,7 +297,7 @@ async function migrateLegacyToProjects(): Promise<void> {
     if (key) continue;
     for (const m of members) {
       const msgs = await legacy.get<unknown>(messagesKey(m.id)).catch(() => null);
-      if (msgs != null) await backup.set(messagesKey(m.id), msgs);
+      if (Array.isArray(msgs)) await writeBlobFile(m.id, msgs).catch(() => {});
     }
   }
   await backup.save().catch(() => {});
@@ -283,10 +362,16 @@ export async function loadAllForRoot(root: string | null | undefined, env?: Work
 }
 
 export async function loadMessagesForRoot(root: string | null | undefined, id: string, env?: WorkspaceEnv): Promise<UIMessage[] | null> {
-  if (scopedPath(root, env) === currentScopePath) return loadMessages(id);
-  const scoped = scopedStore(scopedPath(root, env));
-  const raw = await scoped.get<unknown>(messagesKey(id)).catch(() => null);
-  if (!Array.isArray(raw)) return null;
+  // Message blobs are keyed by session id alone (per-session files), so the
+  // root only matters for the one-time legacy fallback below.
+  return loadMessagesForRootUnscoped(scopedPath(root, env), id);
+}
+
+async function loadMessagesForRootUnscoped(path: string, id: string): Promise<UIMessage[] | null> {
+  if (path === currentScopePath) return loadMessages(id);
+  const fromFile = await readBlobFile(id);
+  const raw = fromFile ?? (await takeLegacyBlob(scopedStore(path), id));
+  if (!raw) return null;
   // LEGACY BLOAT SLIM + LOAD CAP (2026-12-03 freeze): this cross-scope path
   // served by hydrateSessions(root, runtime) in Workspaces multi-project mode
   // previously returned the RAW blob. A session persisted before the media
@@ -308,20 +393,23 @@ export async function saveSessionsListForRoot(root: string | null | undefined, s
     (s.workspaceEnv?.kind ?? "local") === (env?.kind ?? "local") &&
     (s.workspaceEnv?.kind !== "wsl" || s.workspaceEnv.distro === (env?.kind === "wsl" ? env.distro : "")),
   );
+  // DEBOUNCED SAVE (2026-12-24): `set` arms plugin-store's autoSave debounce
+  // (200 ms). The old explicit `save()` forced an immediate full-file rewrite
+  // on every background-project meta change; with message blobs moved to
+  // per-session files (see FILE_KEYS above) the shared store is a few KB, and
+  // a burst of meta writes now coalesces into one write.
   await scoped.set(KEY_SESSIONS, own);
-  await scoped.save().catch(() => {});
 }
 
 export async function saveActiveIdForRoot(root: string | null | undefined, id: string | null, env?: WorkspaceEnv): Promise<void> {
   if (scopedPath(root, env) === currentScopePath) return saveActiveId(id);
   const scoped = scopedStore(scopedPath(root, env));
   await scoped.set(KEY_ACTIVE, id);
-  await scoped.save().catch(() => {});
 }
 
 export async function loadMessages(id: string): Promise<UIMessage[] | null> {
   try {
-    const raw = await store.get<unknown>(messagesKey(id));
+    const raw = (await readBlobFile(id)) ?? (await takeLegacyBlob(store, id));
     if (!raw) return null;
     // Basic shape validation: must be an array of objects with a `role` field.
     if (!Array.isArray(raw)) {
@@ -403,7 +491,7 @@ export async function saveActiveId(id: string | null): Promise<void> {
       // Foreign id — write it to its own project file instead.
       const s = scopedStore(scopedPath(meta?.workspaceRoot, meta?.workspaceEnv));
       await s.set(KEY_ACTIVE, id);
-      await s.save().catch(() => {});
+      // set() arms plugin-store's 200 ms autoSave debounce; no forced save.
       return;
     }
   }
@@ -618,7 +706,13 @@ async function refuseEmptyOverwrite(
   toStore: unknown[],
 ): Promise<boolean> {
   if (toStore.length > 0) return false;
-  const existing = await target.get<unknown>(messagesKey(id)).catch(() => null);
+  // Check BOTH homes: the per-session file (current) and the legacy in-store
+  // key (a session persisted by an older build, not yet migrated on read).
+  const fromFile = await readBlobFile(id);
+  const existing =
+    fromFile && fromFile.length > 0
+      ? fromFile
+      : await target.get<unknown>(messagesKey(id)).catch(() => null);
   const hadContent = Array.isArray(existing) && existing.length > 0;
   if (!hadContent) return false; // nothing to protect
   console.warn(
@@ -735,28 +829,29 @@ function prepareMessagesForStore(messages: UIMessage[]): unknown[] | null {
   return out;
 }
 
-/** Write a prepared message blob into the store file at `path`. Uses the
- *  module store when `path` is the current scope (the common case); uses the
- *  per-path CACHED LazyStore for the re-routed cross-scope case (2026-12-05
- *  freeze fix - a fresh LazyStore per call re-read + re-parsed the whole
- *  multi-MB session file on every ~300ms flush of every background project). */
+/** Write a prepared message blob. `path` is accepted for call-site
+ *  compatibility only: since 2026-12-24 the blob is a PER-SESSION FILE keyed
+ *  by session id alone, so a background project's write neither rewrites nor
+ *  re-routes a shared multi-MB store file. */
 async function writePreparedMessages(
   path: string,
   id: string,
   toStore: unknown[],
 ): Promise<void> {
-  if (path !== currentScopePath) {
-    const s = scopedStore(path);
-    await s.set(messagesKey(id), toStore as UIMessage[]);
-    await s.save().catch(() => {});
-    return;
-  }
-  await store.set(messagesKey(id), toStore as UIMessage[]);
+  void path;
+  await writeBlobFile(id, toStore);
 }
 
 export async function deleteSessionData(id: string): Promise<void> {
   clearSessionArchive(id);
-  await store.delete(messagesKey(id));
+  legacyMigrated.delete(id);
+  await deleteBlobFile(id);
+  // Legacy in-store key (older builds) — also removed if it is still there.
+  try {
+    await store.delete(messagesKey(id));
+  } catch {
+    // a store that was never loaded has nothing to delete
+  }
 }
 
 export function newSessionId(): string {

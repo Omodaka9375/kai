@@ -22,7 +22,12 @@ const GET_MEDIA_TIMEOUT_MS = 8_000;
 const TRANSCRIBE_TIMEOUT_BASE_MS = 45_000;
 /** If the Speech API fires neither `onend` nor `onerror` after starting (e.g.
  *  a permission prompt is never answered), force a stop so the toggle resets. */
-const SPEECH_WATCHDOG_MS = 20_000;function pickMime(): string | undefined {
+const SPEECH_WATCHDOG_MS = 20_000;
+/** Cap on ONE local (whisper.cpp) dictation: 5 minutes at any sample rate
+ *  (~58 MB float32 at 48 kHz). Silent overflow appended unbounded audio to the
+ *  WAV and pushed a multi-minute clip into whisper.cpp - the decode that hung. */
+const LOCAL_RECORDING_CAP_S = 300;
+const LOCAL_RECORDING_CAP_SAMPLES = 48000 * LOCAL_RECORDING_CAP_S;function pickMime(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   for (const m of MIME_CANDIDATES) {
     if (MediaRecorder.isTypeSupported(m)) return m;
@@ -590,14 +595,24 @@ export function useWhisperRecording({
       pcmRef.current = [];
       // Silence auto-end (local route): same PCM tap feeds the detector.
       const detector = makeDetector();
-      proc.onaudioprocess = (e) => {
-        // Copy — the buffer is reused by the audio thread.
-        const copy = new Float32Array(e.inputBuffer.getChannelData(0));
-        pcmRef.current.push(copy);
-        if (detector) {
-          detector.feed(frameRms(copy), (copy.length / ctx.sampleRate) * 1000);
-        }
-      };
+        proc.onaudioprocess = (e) => {
+          // Copy — the buffer is reused by the audio thread.
+          const copy = new Float32Array(e.inputBuffer.getChannelData(0));
+          pcmRef.current.push(copy);
+          // RECORDING CAP (2026-12-24): a forgotten mic button grew the PCM
+          // buffer without bound and pushed a huge WAV into whisper.cpp (the
+          // decode that hung). 5 minutes of 48 kHz mono is ~58 MB of float32;
+          // past the cap the capture is dropped and the user is told.
+          if (pcmRef.current.length * copy.length > LOCAL_RECORDING_CAP_SAMPLES) {
+            pcmRef.current = [];
+            setError(`Recording stopped at the ${LOCAL_RECORDING_CAP_S / 60} minute limit.`);
+            stopLocalRef.current?.();
+            return;
+          }
+          if (detector) {
+            detector.feed(frameRms(copy), (copy.length / ctx.sampleRate) * 1000);
+          }
+        };
       src.connect(proc);
       // ScriptProcessor requires a destination to pump; a muted gain avoids
       // speaker feedback while keeping the graph live.

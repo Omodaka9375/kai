@@ -16,11 +16,30 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 // Path-keyed fake of the tauri store so per-project session files
 // (kai-sessions-<hash>.json) behave like real disk — each LazyStore instance
 // reads/writes its own map. Hoisted: vi.mock factories run before imports.
-const { sessionFiles } = vi.hoisted(() => ({
+const { sessionFiles, messageBlobs } = vi.hoisted(() => ({
   sessionFiles: new Map<string, Map<string, unknown>>(),
+  // Per-session message files (Rust session_messages_* commands).
+  messageBlobs: new Map<string, string>(),
 }));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === "session_messages_read") {
+      const id = String(args?.sessionId ?? "");
+      return messageBlobs.get(id) ?? null;
+    }
+    if (cmd === "session_messages_write") {
+      const id = String(args?.sessionId ?? "");
+      messageBlobs.set(id, String(args?.json ?? "[]"));
+      return null;
+    }
+    if (cmd === "session_messages_delete") {
+      messageBlobs.delete(String(args?.sessionId ?? ""));
+      return null;
+    }
+    return undefined;
+  }),
+}));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
@@ -434,8 +453,13 @@ describe("chatStore exports", () => {
       await vi.waitFor(() => expect(store.getState().activeSessionId).toBe(sessionId));
 
       expect(mod.getOrCreateChat(sessionId).messages[0]?.id).toBe("saved-message");
-      // This assertion proves the current file is still the OUTGOING one.
-      expect(await loadMessages(sessionId)).toBeNull();
+      // 2026-12-24: message blobs are PER-SESSION FILES keyed by session id
+      // alone, so history is readable from any scope (that is what removed the
+      // cross-scope re-route and the multi-MB store rewrite). The shared store
+      // now holds only the meta list + activeId.
+      expect((await loadMessages(sessionId))?.length).toBe(1);
+      const { sessionsScopeFile } = await import("../lib/sessions");
+      expect(sessionsScopeFile()).toContain("kai-sessions-");
       await setSessionsScope(restoredRoot);
     });
 
@@ -551,12 +575,16 @@ describe("chatStore exports", () => {
       store.getState().persistMessages(sessionA, msg("CORRUPT"));
       flushPersist(sessionA);
 
-      // While scoped to B, reading the A session's blob from B's store must
-      // find nothing — the re-routed write never landed in B's file.
-      expect(await loadMessages(sessionA)).toBeNull();
+      // 2026-12-24: message blobs are per-session files keyed by session id
+      // alone. The A session is therefore still readable while B is scoped,
+      // and B's shared store file must NOT contain an A message key.
+      expect((await loadMessages(sessionA))?.length).toBe(1);
+      const { scopedPath } = await import("../lib/sessions");
+      const bFile = sessionFiles.get(scopedPath("D:/persist-b")) ?? new Map();
+      const bKeys = Array.from(bFile.keys()).filter((k) => k.startsWith("messages:"));
+      expect(bKeys).toEqual([]);
 
-      // And the re-routed write landed in A's OWN file: switch back and the
-      // A session holds the LATEST (re-routed) content, not a stale copy.
+      // Switch back and the A session holds the LATEST content, not a stale copy.
       await store.getState().hydrateSessions("D:/persist-a");
       const restored = await loadMessages(sessionA);
       expect(

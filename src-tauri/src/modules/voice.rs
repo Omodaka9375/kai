@@ -19,6 +19,8 @@
 //! what "unavailable" means (fall back to API/Browser STT, disable TTS).
 
 use std::io::Write;
+#[cfg(any(windows, target_os = "linux"))]
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -88,6 +90,14 @@ const SILERO_URL: &str =
     "https://huggingface.co/ggml-org/silero-v5.1.2/resolve/main/ggml-silero-v5.1.2.bin";
 
 static SETUP_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Hard cap on one whisper-cli decode. Sits just BELOW the frontend's 120 s
+/// `withTimeout` so the kill fires first and the user gets a real error
+/// ("timed out ... killed") instead of a promise the UI abandoned while the
+/// child kept running. A 1-2 minute dictation on the small.en model finishes
+/// well inside this.
+#[cfg(any(windows, target_os = "linux"))]
+const WHISPER_TIMEOUT_SECS: u64 = 110;
 
 fn voice_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
@@ -564,15 +574,54 @@ pub async fn voice_transcribe(
 
     let run = tokio::task::spawn_blocking(move || -> Result<String, String> {
         let result = (|| -> Result<String, String> {
-            let child = cmd.spawn().map_err(|e| format!("spawn whisper-cli: {e}"))?;
-            let out = child
-                .wait_with_output()
-                .map_err(|e| format!("whisper-cli run: {e}"))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr);
+            let mut child = cmd.spawn().map_err(|e| format!("spawn whisper-cli: {e}"))?;
+            // Drain BOTH pipes on reader threads so a chatty stderr can never
+            // block the child while we poll for exit (the classic pipe
+            // deadlock of "wait without reading").
+            let mut out_pipe = child.stdout.take();
+            let mut err_pipe = child.stderr.take();
+            let out_thread = std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(p) = out_pipe.as_mut() {
+                    let _ = p.read_to_end(&mut buf);
+                }
+                buf
+            });
+            let err_thread = std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(p) = err_pipe.as_mut() {
+                    let _ = p.read_to_end(&mut buf);
+                }
+                buf
+            });
+            // WHISPER TIMEOUT (2026-12-24): wait_with_output() had no deadline.
+            // A runaway decode kept the child + this blocking thread alive
+            // forever (the frontend gave up at 120 s but the process leaked and
+            // the temp WAV stayed on disk). Poll with a hard cap, then KILL the
+            // child so the threads unwind and the file is removed.
+            let deadline = std::time::Instant::now() + Duration::from_secs(WHISPER_TIMEOUT_SECS);
+            let status = loop {
+                match child.try_wait().map_err(|e| format!("whisper-cli wait: {e}"))? {
+                    Some(st) => break st,
+                    None => {
+                        if std::time::Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return Err(format!(
+                                "whisper-cli timed out after {WHISPER_TIMEOUT_SECS}s (killed)"
+                            ));
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            };
+            let out_bytes = out_thread.join().unwrap_or_default();
+            let err_bytes = err_thread.join().unwrap_or_default();
+            if !status.success() {
+                let err = String::from_utf8_lossy(&err_bytes);
                 return Err(format!("whisper-cli failed: {}", err.trim().chars().take(400).collect::<String>()));
             }
-            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            Ok(String::from_utf8_lossy(&out_bytes).trim().to_string())
         })();
         let _ = std::fs::remove_file(&tmp_wav);
         result
