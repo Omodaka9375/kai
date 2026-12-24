@@ -4,6 +4,15 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.2.6]
+
+- Fix: the app no longer freezes when several workspaces run at once. Session messages moved out of the shared store file into one file per session (`session-messages/<id>.json`), so a streaming reply writes only that session's bytes instead of re-serializing a 20-53 MB store every ~300 ms. The shared store keeps only the session list + active id (a few KB); old in-store message blobs are migrated out at boot (measured: 53 MB store -> 7.7 KB).
+- Fix: `rename ... os error 2` popups while a reply streams. Two overlapping flushes of the same session shared one temp file name; each write now gets a unique temp name and a per-session lock, and a failed rename can no longer delete the good file. A failed persist is logged instead of surfacing as an unhandled rejection.
+- Fix: dictation could hang. Local transcription now has a hard 110 s timeout (the child is killed and the temp WAV removed on every path), and a local recording is capped at 5 minutes.
+- Fix: an MCP server defined with a bare command (`uvx browserr-mcp`, `npx ...`) failed to start on macOS/Linux with `spawn failed: No such file or directory` when KAI was launched from Dock or a desktop launcher - those inherit a minimal PATH. The command is now resolved through the same install-dir search the subscription CLIs use (Homebrew, `/usr/local/bin`, `~/.local/bin`, Volta, mise) and the child gets that augmented PATH.
+
+---
+
 ## [4.2.5]
 
 - Local Reflex: the on-device classifier is now `kai-reflex` - our LoRA fine-tune of LiquidAI's LFM3-1.7B trained on the exact 28-tool runtime schema (one-shot JSON, no reasoning block, verbatim argument grounding). Held-out eval: 85% exact-match vs 28.3% for the previous stock Minico M2 (0 parse errors vs 3). Weights ship from KAI's own GitHub release (`kai-reflex-Q4_K_M.gguf`, 1.1 GB, SHA-pinned); the Mincofficial HF origin is dropped from the allowlist and the old GGUF is cleaned up on version migration. Training pipeline: `scripts/reflex-finetune/` (data conversion, conservative real-transcript mining, LoRA train, GGUF eval).
