@@ -118,7 +118,7 @@ export const useOpenRouterModelsStore = create<State>((set, get) => ({
       const { models: parsed, contextLimits, pricing } = parseOpenRouterModels(raw);
       const merged = mergeModels(parsed);
       // Register a lookup so getModel() can resolve dynamically-fetched models.
-      registerExternalModelLookup((id) => merged.find((m) => m.id === id));
+      registerExternalModelLookup(orModelLookup);
       announceCatalogToModelConsumers();
       // Register context limits and pricing from fetched data so dynamic
       // models get accurate context windows and cost estimates.
@@ -143,6 +143,12 @@ export const useOpenRouterModelsStore = create<State>((set, get) => ({
     }
   },
 }));
+
+/** Stable lookup fn handed to the model registry (never re-created, so the
+ *  registry keeps ONE OpenRouter source across re-fetches). */
+function orModelLookup(id: string): ModelInfo | undefined {
+  return useOpenRouterModelsStore.getState().models.find((m) => m.id === id);
+}
 
 /** Schedule up to `remaining` re-fetch attempts after a failure. The pending
  *  timer is cancelled by any manual refresh(). */
@@ -401,7 +407,7 @@ async function hydrateFromDisk(set: (partial: Partial<State>) => void): Promise<
     const catalog = reviveCatalog(raw);
     if (!catalog) return;
     const merged = mergeModels(catalog.models);
-    registerExternalModelLookup((id) => merged.find((m) => m.id === id));
+    registerExternalModelLookup(orModelLookup);
     announceCatalogToModelConsumers();
     registerDynamicContextLimits(catalog.contextLimits);
     registerDynamicPricing(catalog.pricing);

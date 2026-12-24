@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import {
   PROVIDERS,
   getModel,
+  localCompatEndpointModelInfos,
   providerNeedsKey,
   type ModelId,
   type ModelInfo,
@@ -75,6 +76,7 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
   );
   const orModels = useOpenRouterModelsStore((s) => s.models);
   const orFetch = useOpenRouterModelsStore((s) => s.fetch);
+  const localEndpoints = usePreferencesStore((s) => s.localCompatEndpoints);
 
   // Fresh key availability + catalog sync each time the popover opens -
   // both can change elsewhere without this component re-rendering. The
@@ -95,7 +97,10 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
   // store already dedupes hardcoded ids against fetched ones.
   const grouped = useMemo(() => {
     const byProvider = new Map<ProviderId, ModelInfo[]>();
-    for (const m of orModels) {
+    const pool: readonly ModelInfo[] = localEndpoints.length
+      ? [...orModels, ...localCompatEndpointModelInfos()]
+      : orModels;
+    for (const m of pool) {
       const list = byProvider.get(m.provider);
       if (list) list.push(m);
       else byProvider.set(m.provider, [m]);
@@ -104,11 +109,12 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
       provider: p,
       models: byProvider.get(p.id) as ModelInfo[],
     }));
-  }, [orModels]);
+  }, [localEndpoints.length, orModels]);
 
   const isAvailable = (id: string, provider: ProviderId): boolean => {
     if (id === "openai-compatible-custom")
       return !!openaiCompatibleModelId.trim();
+    if (id.startsWith("local-")) return true;
     if (isCliProviderId(provider)) {
       // Probe in flight -> keep enabled (don't flash). Once probed, only
       // installed CLIs make their models available.

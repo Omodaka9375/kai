@@ -17,7 +17,12 @@ import {
   type ChatTransport,
   lastAssistantMessageIsCompleteWithApprovalResponses,
 } from "ai";
-import { getModel, getModelContextLimit, type ModelId } from "../config";
+import {
+  getModel,
+  getModelContextLimit,
+  getLocalCompatEndpointForModel,
+  type ModelId,
+} from "../config";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { BUILTIN_AGENTS } from "../lib/agents";
 import { useAgentsStore } from "../store/agentsStore";
@@ -304,12 +309,17 @@ export function makeChatSync(
       canSeeImages: () => {
         const selectedModelId = deps.getSelectedModelId();
         const prefs = usePreferencesStore.getState();
+        // Legacy slot or a "+ endpoint" entry: the served model name drives
+        // the vision heuristic.
+        const localEp = getLocalCompatEndpointForModel(selectedModelId);
         const runtimeModelName =
           selectedModelId === "openai-compatible-custom"
             ? prefs.openaiCompatibleModelId
-            : null;
+            : localEp
+              ? localEp.modelId
+              : null;
         const visionOverride =
-          selectedModelId === "openai-compatible-custom"
+          selectedModelId === "openai-compatible-custom" || localEp
             ? (prefs.openaiCompatibleVision ?? "auto")
             : null;
         return modelCanSee(
@@ -363,16 +373,28 @@ export function makeChatSync(
       };
     },
     getPlanMode: () => usePlanStore.getState().active,
-    getOpenaiCompatibleBaseURL: () =>
-      usePreferencesStore.getState().openaiCompatibleBaseURL,
-    getOpenaiCompatibleModelId: () =>
-      usePreferencesStore.getState().openaiCompatibleModelId,
+    // Compat endpoint resolution: a "+ endpoint" selection (local-<id>)
+    // resolves to THAT endpoint's URL/model; the legacy slot keeps the
+    // single-slot prefs.
+    getOpenaiCompatibleBaseURL: () => {
+      const localEp = getLocalCompatEndpointForModel(deps.getSelectedModelId());
+      if (localEp) return localEp.baseURL;
+      return usePreferencesStore.getState().openaiCompatibleBaseURL;
+    },
+    getOpenaiCompatibleModelId: () => {
+      const localEp = getLocalCompatEndpointForModel(deps.getSelectedModelId());
+      if (localEp) return localEp.modelId;
+      return usePreferencesStore.getState().openaiCompatibleModelId;
+    },
     // Vision capability for custom endpoints: explicit user override wins,
     // else the name heuristic runs (both resolved inside modelTextOnly).
     getCustomVisionOverride: () => {
       const prefs = usePreferencesStore.getState();
       const selectedModelId = deps.getSelectedModelId();
-      if (selectedModelId === "openai-compatible-custom")
+      if (
+        selectedModelId === "openai-compatible-custom" ||
+        getLocalCompatEndpointForModel(selectedModelId)
+      )
         return prefs.openaiCompatibleVision ?? "auto";
       return null;
     },
@@ -387,6 +409,9 @@ export function makeChatSync(
       // thinking mode so local endpoints (vLLM, Ollama, etc.) can
       // control reasoning effort without a model-specific override.
       if (selectedModelId === "openai-compatible-custom") {
+        return prefs.openaiCompatibleThinkingMode ?? "off";
+      }
+      if (getLocalCompatEndpointForModel(selectedModelId)) {
         return prefs.openaiCompatibleThinkingMode ?? "off";
       }
       return (

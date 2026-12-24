@@ -21,6 +21,7 @@ vi.mock("ai", () => ({
 vi.mock("../config", () => ({
   DEFAULT_MODEL_ID: "m",
   getModel: () => ({ id: "m", provider: "openai" }),
+  getLocalCompatEndpointForModel: () => undefined,
 }));
 
 vi.mock("../lib/agent", () => ({ buildLanguageModel: vi.fn(async () => ({})) }));

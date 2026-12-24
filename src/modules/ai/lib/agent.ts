@@ -13,6 +13,7 @@ import {
   DEFAULT_MODEL_ID,
   getModel,
   getModelContextLimit,
+  getLocalCompatEndpointForModel,
   hasCustomContextLimit,
   cacheHasNoDiscount,
   MAX_AGENT_STEPS,
@@ -312,7 +313,21 @@ export function buildConfiguredLanguageModel(
 ): Promise<LanguageModel> {
   const m = getModel(modelId);
   let resolvedId: string = m.id;
-  if (m.id === "openai-compatible-custom") {
+  // A "+ endpoint" selection (local-<id>) carries its own URL/model in the
+  // registry; override whatever the caller passed (several callers read the
+  // LEGACY slot prefs and would route a local-* selection to the wrong
+  // server - the registry is the source of truth here).
+  const localEp = getLocalCompatEndpointForModel(m.id);
+  let baseURL = openaiCompatibleBaseURL;
+  if (localEp) {
+    if (!localEp.baseURL.trim() || !localEp.modelId.trim()) {
+      throw new Error(
+        "OpenAI-compatible endpoint is incomplete. Open Settings → Models → More endpoints.",
+      );
+    }
+    baseURL = localEp.baseURL;
+    resolvedId = localEp.modelId;
+  } else if (m.id === "openai-compatible-custom") {
     if (!openaiCompatibleModelId?.trim()) {
       throw new Error(
         "OpenAI-compatible: no model id set. Open Settings → Models.",
@@ -321,7 +336,7 @@ export function buildConfiguredLanguageModel(
     resolvedId = openaiCompatibleModelId.trim();
   }
   return buildLanguageModel(m.provider, keys, resolvedId, {
-    openaiCompatibleBaseURL,
+    openaiCompatibleBaseURL: baseURL,
     sessionId,
   });
 }
@@ -818,11 +833,19 @@ function sanitizeModelMessages(messages: ModelMessage[]): ModelMessage[] {
 
 export async function runAgentStream(opts: RunAgentOptions) {
   const modelId = opts.modelId ?? DEFAULT_MODEL_ID;
+  // Local "+ endpoint" selections carry their own URL/model; the registry
+  // entry wins over the legacy-slot opts (chatRuntime already resolves them,
+  // but buildConfiguredLanguageModel enforces it for every caller).
+  const localRuntimeEndpoint = getLocalCompatEndpointForModel(modelId);
   const model = await buildConfiguredLanguageModel(
     modelId,
     opts.keys,
-    opts.openaiCompatibleBaseURL,
-    opts.openaiCompatibleModelId,
+    localRuntimeEndpoint
+      ? localRuntimeEndpoint.baseURL
+      : opts.openaiCompatibleBaseURL,
+    localRuntimeEndpoint
+      ? localRuntimeEndpoint.modelId
+      : opts.openaiCompatibleModelId,
     opts.sessionId ?? null,
   );
   const provider = getModel(modelId).provider;
@@ -900,7 +923,7 @@ export async function runAgentStream(opts: RunAgentOptions) {
   const runtimeModelName =
     modelId === "openai-compatible-custom"
       ? opts.openaiCompatibleModelId
-      : null;
+      : localRuntimeEndpoint?.modelId ?? null;
   const canSee = modelCanSee(
     modelId,
     runtimeModelName,

@@ -3,6 +3,7 @@ import {
   setCustomContextLimit,
   setMemoChainDefault,
   setMemoChainHotCeiling,
+  registerLocalEndpoints,
 } from "@/modules/ai/config";
 import { create } from "zustand";
 import {
@@ -20,6 +21,12 @@ type State = Preferences & {
 
 function syncContextOverrides(prefs: Preferences) {
   setCustomContextLimit("openai-compatible-custom", prefs.openaiCompatibleContextSize ?? 0);
+}
+
+/** Push the local/LAN endpoint list into the model registry so the picker
+ *  and getModel() resolve every "+ endpoint" entry. */
+function syncLocalEndpoints(prefs: Preferences) {
+  registerLocalEndpoints(prefs.localCompatEndpoints ?? []);
 }
 
 /** Push the global MemoChain default into the config module so
@@ -68,6 +75,8 @@ export const usePreferencesStore = create<State>((set) => ({
     set({ ...prefs, hydrated: true });
     // Push custom context sizes into the config module.
     syncContextOverrides(prefs);
+    // Push the local/LAN endpoint list into the model registry.
+    syncLocalEndpoints(prefs);
     // Push the global MemoChain default into the config module.
     syncMemoChainDefault(prefs);
     // Push the tunable MemoChain fold ceiling into the config module.
@@ -82,6 +91,9 @@ export const usePreferencesStore = create<State>((set) => ({
           ...usePreferencesStore.getState(),
           [key]: value as number,
         });
+      }
+      if (key === "localCompatEndpoints") {
+        syncLocalEndpoints(usePreferencesStore.getState());
       }
       if (key === "memoChainEnabled") {
         syncMemoChainDefault({

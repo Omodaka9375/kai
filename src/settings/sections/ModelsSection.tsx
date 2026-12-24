@@ -44,6 +44,7 @@ import {
   MEMOCHAIN_HOT_CEILING_MIN,
   setCodeModeEnabled,
   setDefaultModel,
+  setLocalCompatEndpoints,
   setMemoChainEnabled,
   setMemoChainHotCeiling,
   setOpenaiCompatibleBaseURL,
@@ -62,6 +63,7 @@ import { useEffect, useState } from "react";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { CliProviderStatusCard } from "../components/CliProviderStatusCard";
 import { isCliProvider } from "@/modules/ai/config/providers";
+import type { LocalCompatEndpoint } from "@/modules/ai/config";
 import { ProviderKeyCard } from "../components/ProviderKeyCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { FitCheckDialog } from "../components/FitCheckDialog";
@@ -157,6 +159,8 @@ export function ModelsSection() {
         onSaveKey={(v) => onSave("openai-compatible", v)}
         onClearKey={() => onClear("openai-compatible")}
       />
+
+      <LocalCompatEndpointsBlock />
 
       <MemoChainBlock />
       <CodeModeBlock />
@@ -428,6 +432,133 @@ const LOCAL_SERVER_PRESETS = [
   { label: "vLLM", url: "http://127.0.0.1:8000/v1" },
   { label: "LM Studio", url: "http://127.0.0.1:1234/v1" },
 ] as const;
+
+/** Additional OpenAI-compatible endpoints (the "+" list). Each row is a
+ *  separate picker entry, so several local/LAN servers can run side by side.
+ *  Shared vision/thinking/context prefs above apply to all of them. */
+function LocalCompatEndpointsBlock() {
+  const endpoints = usePreferencesStore((s) => s.localCompatEndpoints);
+  const [draft, setDraft] = useState<LocalCompatEndpoint | null>(null);
+
+  const nextId = () => {
+    let i = endpoints.length + 1;
+    while (endpoints.some((ep) => ep.id === `ep${i}`)) i += 1;
+    return `ep${i}`;
+  };
+
+  const startAdd = () => {
+    setDraft({ id: nextId(), name: "", baseURL: "", modelId: "" });
+  };
+
+  const saveDraft = async () => {
+    if (!draft) return;
+    const name = draft.name.trim() || `Endpoint ${draft.id}`;
+    const next = [...endpoints, { ...draft, name }];
+    setDraft(null);
+    await setLocalCompatEndpoints(next);
+  };
+
+  const saveRow = async (
+    id: string,
+    patch: Partial<LocalCompatEndpoint>,
+  ) => {
+    await setLocalCompatEndpoints(
+      endpoints.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)),
+    );
+  };
+
+  const removeRow = async (id: string) => {
+    await setLocalCompatEndpoints(endpoints.filter((ep) => ep.id !== id));
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <Label>More endpoints</Label>
+        <Button type="button" variant="outline" size="sm" onClick={startAdd}>
+          + Endpoint
+        </Button>
+      </div>
+
+      {endpoints.length === 0 && !draft && (
+        <p className="text-xs text-muted-foreground">
+          Run more than one local or LAN server? Add each as its own endpoint;
+          every entry shows up as its own model in the picker.
+        </p>
+      )}
+
+      {endpoints.map((ep) => (
+        <div
+          key={ep.id}
+          className="grid grid-cols-1 gap-2 rounded-lg border border-border/70 p-2 sm:grid-cols-[1fr_2fr_1fr_auto]"
+        >
+          <Input
+            aria-label="Name"
+            value={ep.name}
+            placeholder="Name"
+            onChange={(e) => void saveRow(ep.id, { name: e.target.value })}
+          />
+          <Input
+            aria-label="Base URL"
+            value={ep.baseURL}
+            placeholder="http://host:port/v1"
+            onChange={(e) => void saveRow(ep.id, { baseURL: e.target.value })}
+          />
+          <Input
+            aria-label="Model id"
+            value={ep.modelId}
+            placeholder="model id"
+            onChange={(e) => void saveRow(ep.id, { modelId: e.target.value })}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void removeRow(ep.id)}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+
+      {draft && (
+        <div className="grid grid-cols-1 gap-2 rounded-lg border border-border p-2 sm:grid-cols-[1fr_2fr_1fr_auto]">
+          <Input
+            aria-label="Name"
+            value={draft.name}
+            placeholder="Name (e.g. LM Studio)"
+            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+          />
+          <Input
+            aria-label="Base URL"
+            value={draft.baseURL}
+            placeholder="http://host:port/v1"
+            onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })}
+          />
+          <Input
+            aria-label="Model id"
+            value={draft.modelId}
+            placeholder="model id"
+            onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
+          />
+          <div className="flex gap-1">
+            <Button type="button" size="sm" onClick={() => void saveDraft()}>
+              Add
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setDraft(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function OpenAICompatibleBlock({
   compatKey,

@@ -1,5 +1,10 @@
 import { generateText, stepCountIs } from "ai";
-import { DEFAULT_MODEL_ID, getModel, type ModelId } from "../config";
+import {
+  DEFAULT_MODEL_ID,
+  getModel,
+  getLocalCompatEndpointForModel,
+  type ModelId,
+} from "../config";
 import { buildLanguageModel } from "../lib/agent";
 import type { ProviderKeys } from "../lib/keyring";
 import type { ToolContext } from "../tools/context";
@@ -80,10 +85,20 @@ export async function runSubagent({
   const fenceState = createFenceState();
   const guardedTools = withToolGuard(redactedTools, fenceState, null);
 
-  // Resolve model id for local providers that use a user-configured model name.
+  // Resolve model id for local providers that use a user-configured model
+  // name. A "+ endpoint" selection (local-<id>) carries its own URL/model in
+  // the registry — that wins over the legacy-slot opts.
   const m = getModel(modelId);
+  const localEp = getLocalCompatEndpointForModel(m.id);
   let resolvedModelId = m.id;
-  if (m.id === "openai-compatible-custom" && openaiCompatibleModelId?.trim()) {
+  let resolvedBaseURL = openaiCompatibleBaseURL;
+  if (localEp && localEp.modelId.trim() && localEp.baseURL.trim()) {
+    resolvedModelId = localEp.modelId;
+    resolvedBaseURL = localEp.baseURL;
+  } else if (
+    m.id === "openai-compatible-custom" &&
+    openaiCompatibleModelId?.trim()
+  ) {
     resolvedModelId = openaiCompatibleModelId.trim();
   }
 
@@ -91,7 +106,7 @@ export async function runSubagent({
     m.provider,
     keys,
     resolvedModelId,
-    { openaiCompatibleBaseURL },
+    { openaiCompatibleBaseURL: resolvedBaseURL },
   );
   // No x-session-id here (deliberate): subagents are one-shot read-only
   // investigations; a per-run memory capsule from a proxy would be useless

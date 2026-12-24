@@ -4,6 +4,7 @@ import {
   MEMOCHAIN_HOT_CEILING_MAX as CONFIG_MEMOCHAIN_HOT_CEILING_MAX,
   MEMOCHAIN_HOT_CEILING_MIN as CONFIG_MEMOCHAIN_HOT_CEILING_MIN,
   OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
+  type LocalCompatEndpoint,
   type ModelId,
   type ThinkingMode,
   type VisionOverride,
@@ -93,6 +94,9 @@ export type Preferences = {
    *  detect from the model name (vl/vision/llava/…); "on"/"off" override
    *  the detection. */
   openaiCompatibleVision: VisionOverride;
+  /** Local/LAN OpenAI-compatible endpoints added via Settings → Models →
+   *  "+ endpoint". Each becomes its own picker entry (`local-<id>`). */
+  localCompatEndpoints: LocalCompatEndpoint[];
   /** Active UI color theme. "default" uses the built-in Kai palette. */
   uiThemeId: string;
   /** List of recently opened projects/folders. */
@@ -228,6 +232,7 @@ const KEY_RECENT_PROJECTS = "recentProjects";
 const KEY_COMPAT_CTX_SIZE = "openaiCompatibleContextSize";
 const KEY_COMPAT_THINKING = "openaiCompatibleThinkingMode";
 const KEY_COMPAT_VISION = "openaiCompatibleVision";
+const KEY_LOCAL_COMPAT_ENDPOINTS = "localCompatEndpoints";
 const KEY_UI_THEME = "uiThemeId";
 const KEY_SUBAGENT_MAX_STEPS = "subagentMaxSteps";
 const KEY_THINKING_MODE = "thinkingMode";
@@ -238,6 +243,31 @@ const KEY_COMMIT_SIGNING_KEY = "commitSigningKey";
 const KEY_SIDEBAR_WIDTH = "sidebarWidth";
 const KEY_MODEL_PICKER_WIDTH = "modelPickerWidth";
 const KEY_SIDEBAR_VIEW = "sidebarView";
+
+/** Persisted-shape guard for the local/LAN endpoint list (Settings → Models →
+ *  "+ endpoint"): drops malformed rows, trims fields, dedupes ids (slug), and
+ *  keeps entry order stable so the picker list matches the settings list. */
+function sanitizeLocalCompatEndpoints(
+  raw: LocalCompatEndpoint[] | undefined | null,
+): LocalCompatEndpoint[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: LocalCompatEndpoint[] = [];
+  for (const row of raw) {
+    if (!row || typeof row !== "object") continue;
+    const ep: LocalCompatEndpoint = {
+      id: String(row.id ?? "").trim(),
+      name: String(row.name ?? "").trim(),
+      baseURL: String(row.baseURL ?? "").trim(),
+      modelId: String(row.modelId ?? "").trim(),
+    };
+    if (!ep.id || seen.has(ep.id)) continue;
+    seen.add(ep.id);
+    out.push(ep);
+  }
+  return out;
+}
+
 
 const KEY_UPDATER_LAST_CHECK = "updaterLastCheck";
 const KEY_CHAT_FONT_SIZE = "chatFontSize";
@@ -333,6 +363,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openaiCompatibleContextSize: 0,
   openaiCompatibleThinkingMode: "off" as ThinkingMode,
   openaiCompatibleVision: "auto" as VisionOverride,
+  localCompatEndpoints: [] as LocalCompatEndpoint[],
   uiThemeId: "default",
   recentProjects: [],
   gridOrder: [],
@@ -470,6 +501,9 @@ export async function loadPreferences(): Promise<Preferences> {
     openaiCompatibleVision:
       get<VisionOverride>(KEY_COMPAT_VISION) ??
       DEFAULT_PREFERENCES.openaiCompatibleVision,
+    localCompatEndpoints: sanitizeLocalCompatEndpoints(
+      get<LocalCompatEndpoint[]>(KEY_LOCAL_COMPAT_ENDPOINTS),
+    ),
     uiThemeId:
       get<string>(KEY_UI_THEME) ?? DEFAULT_PREFERENCES.uiThemeId,
     recentProjects:
@@ -935,6 +969,12 @@ export async function setOpenaiCompatibleVision(value: VisionOverride): Promise<
   await writePref(KEY_COMPAT_VISION, value);
 }
 
+export async function setLocalCompatEndpoints(
+  value: LocalCompatEndpoint[],
+): Promise<void> {
+  await writePref(KEY_LOCAL_COMPAT_ENDPOINTS, sanitizeLocalCompatEndpoints(value));
+}
+
 export async function setUiThemeId(value: string): Promise<void> {
   await writePref(KEY_UI_THEME, value);
 }
@@ -1058,6 +1098,7 @@ export async function onPreferencesChange(
     [KEY_COMPAT_CTX_SIZE]: "openaiCompatibleContextSize",
     [KEY_COMPAT_THINKING]: "openaiCompatibleThinkingMode",
     [KEY_COMPAT_VISION]: "openaiCompatibleVision",
+    [KEY_LOCAL_COMPAT_ENDPOINTS]: "localCompatEndpoints",
     [KEY_MEMOCHAIN_ENABLED]: "memoChainEnabled",
     [KEY_MEMOCHAIN_HOT_CEILING]: "memoChainHotCeiling",
     [KEY_CODE_MODE_ENABLED]: "codeModeEnabled",

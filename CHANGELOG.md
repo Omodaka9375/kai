@@ -6,6 +6,8 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ## [4.2.6]
 
+- Feature: multiple local/LAN OpenAI-compatible endpoints. Settings → Models → "More endpoints" gains a "+ Endpoint" button; each entry (name, base URL, model id) becomes its own model row in the picker, so LM Studio and a LAN vLLM server can run side by side. Vision/thinking/context preferences and the single API key are shared across all endpoints; the legacy "Custom endpoint" slot keeps working unchanged.
+
 - Fix: the app no longer freezes when several workspaces run at once. Session messages moved out of the shared store file into one file per session (`session-messages/<id>.json`), so a streaming reply writes only that session's bytes instead of re-serializing a 20-53 MB store every ~300 ms. The shared store keeps only the session list + active id (a few KB); old in-store message blobs are migrated out at boot (measured: 53 MB store -> 7.7 KB).
 - Fix: `rename ... os error 2` popups while a reply streams. Two overlapping flushes of the same session shared one temp file name; each write now gets a unique temp name and a per-session lock, and a failed rename can no longer delete the good file. A failed persist is logged instead of surfacing as an unhandled rejection.
 - Fix: dictation could hang. Local transcription now has a hard 110 s timeout (the child is killed and the temp WAV removed on every path), and a local recording is capped at 5 minutes.

@@ -907,12 +907,102 @@ export const MODELS = [
 
 export type ModelId = (typeof MODELS)[number]["id"];
 
-/** Resolver populated by the OpenRouter models store so getModel() can find
- *  models that were fetched dynamically and aren't in the hardcoded MODELS array. */
-let externalModelLookup: ((id: string) => ModelInfo | undefined) | null = null;
+/** Resolvers populated by dynamic model sources (the OpenRouter models store,
+ *  the local OpenAI-compatible endpoint store) so getModel() can find models
+ *  that aren't in the hardcoded MODELS array. */
+const externalModelLookups: Array<(id: string) => ModelInfo | undefined> = [];
 export function registerExternalModelLookup(fn: (id: string) => ModelInfo | undefined): void {
-  externalModelLookup = fn;
+  // Replace an existing source rather than stacking duplicates (the OpenRouter
+  // store registers repeatedly on each fetch).
+  const i = externalModelLookups.indexOf(fn);
+  if (i >= 0) externalModelLookups[i] = fn;
+  else externalModelLookups.push(fn);
 }
+function lookupExternal(id: string): ModelInfo | undefined {
+  for (const fn of externalModelLookups) {
+    const hit = fn(id);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+// ── Local / LAN OpenAI-compatible endpoints (2026-12-24) ────────────────────
+
+/** Legacy single custom-endpoint slot id (Settings → Models → "Custom
+ *  endpoint"). Stays in the hardcoded registry; every "+"-added endpoint
+ *  (below) is a SEPARATE picker entry so several local/LAN servers can run
+ *  side by side (e.g. LM Studio on :1234 AND vLLM on sparky.local:8000). */
+export const LEGACY_COMPAT_MODEL_ID = "openai-compatible-custom";
+
+/** One user-defined OpenAI-compatible endpoint (Settings → Models →
+ *  "+ Local / LAN endpoint"). `id` is a stable slug; the picker/registry id
+ *  is `local-${id}` so a saved selection survives label edits. */
+export type LocalCompatEndpoint = {
+  id: string;
+  /** Short label shown in the picker. */
+  name: string;
+  /** Base URL, e.g. http://127.0.0.1:1234/v1 or http://sparky.local:8000/v1. */
+  baseURL: string;
+  /** Model id the endpoint serves (sent as the OpenAI `model` param). */
+  modelId: string;
+};
+
+export function localEndpointModelId(epId: string): string {
+  return `local-${epId}`;
+}
+
+/** Mirror of the persisted endpoint list (pushed by the preferences sync). */
+const localEndpoints = new Map<string, LocalCompatEndpoint>();
+
+/** Push the current endpoint list (Settings → Models) into the registry.
+ *  Full replace — removed endpoints must not linger in the picker. */
+export function registerLocalEndpoints(
+  eps: readonly LocalCompatEndpoint[],
+): void {
+  localEndpoints.clear();
+  for (const ep of eps) {
+    if (!ep.id) continue;
+    localEndpoints.set(ep.id, ep);
+  }
+}
+
+/** Resolve a picker model id (`local-<endpoint id>`) back to its endpoint. */
+export function getLocalCompatEndpointForModel(
+  modelId: string,
+): LocalCompatEndpoint | undefined {
+  if (!modelId.startsWith("local-")) return undefined;
+  return localEndpoints.get(modelId.slice("local-".length));
+}
+
+export function localCompatEndpointModelInfo(
+  ep: LocalCompatEndpoint,
+): ModelInfo {
+  return {
+    id: localEndpointModelId(ep.id),
+    provider: "openai-compatible",
+    label: ep.name.trim() || `Local (${ep.id})`,
+    hint: "Local / LAN",
+    description: `OpenAI-compatible endpoint at ${
+      ep.baseURL.trim() || "(no URL)"
+    }, model id "${ep.modelId.trim() || "(unset)"}".`,
+    capabilities: { intelligence: 3, speed: 3, cost: 3 },
+    tags: ["tools"],
+  };
+}
+
+/** Picker pool for the current endpoint list (in persisted order). */
+export function localCompatEndpointModelInfos(): ModelInfo[] {
+  return [...localEndpoints.values()].map(localCompatEndpointModelInfo);
+}
+
+// Stable fn: registered ONCE so getModel()/isKnownModelId() resolve endpoint
+// entries from the live map above (the list registry replaces by identity,
+// so re-registration per sync would stack duplicates).
+function localEndpointLookup(id: string): ModelInfo | undefined {
+  const ep = getLocalCompatEndpointForModel(id);
+  return ep ? localCompatEndpointModelInfo(ep) : undefined;
+}
+registerExternalModelLookup(localEndpointLookup);
 
 /** True when the id resolves to a REAL catalog entry (hardcoded registry or
  *  a dynamic OpenRouter model), false when getModel would fall back to the
@@ -924,7 +1014,7 @@ export function registerExternalModelLookup(fn: (id: string) => ModelInfo | unde
 export function isKnownModelId(id: string): boolean {
   return (
     (MODELS as readonly ModelInfo[]).some((x) => x.id === id) ||
-    externalModelLookup?.(id) !== undefined
+    lookupExternal(id) !== undefined
   );
 }
 
@@ -935,7 +1025,7 @@ export function getModel(id: ModelId): ModelInfo {
   // Check hardcoded models first.
   const m =
     (MODELS as readonly ModelInfo[]).find((x) => x.id === id) ??
-    externalModelLookup?.(id);
+    lookupExternal(id);
   if (!m) {
     // Fall back to a synthetic entry instead of crashing. A saved session
     // may reference a model that was removed from MODELS or hasn't loaded

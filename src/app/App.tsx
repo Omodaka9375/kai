@@ -39,6 +39,7 @@ import { isWorkspaceTrusted } from "@/modules/workspace/workspaceTrust";
 import { registerProjectRuntime, setProjectLive, setProjectActiveSession, projectIdForSession, stopSession } from "@/modules/ai/store/chatStore";
 import { setSessionPreferences } from "@/modules/ai/store/sessionPreferences";
 import { native } from "@/modules/ai/lib/native";
+import { getLocalCompatEndpointForModel } from "@/modules/ai/config";
 import { WorkspaceActivationGate } from "./workspaceActivation";
 import {
   AiDiffStack,
@@ -652,9 +653,15 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   const openaiCompatibleBaseURL = usePreferencesStore(
     (s) => s.openaiCompatibleBaseURL,
   );
+  const localCompatEndpoints = usePreferencesStore(
+    (s) => s.localCompatEndpoints,
+  );
   const hasLocalModel =
-    openaiCompatibleBaseURL.trim().length > 0 &&
-    openaiCompatibleModelId.trim().length > 0;
+    (openaiCompatibleBaseURL.trim().length > 0 &&
+      openaiCompatibleModelId.trim().length > 0) ||
+    localCompatEndpoints.some(
+      (ep) => ep.baseURL.trim() && ep.modelId.trim(),
+    );
   const hasComposer = hasAnyKey(apiKeys) || hasLocalModel;
 
   const [keysLoaded, setKeysLoaded] = useState(false);
@@ -737,8 +744,11 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
   // verdict (the generation bump inside also voids an in-flight probe).
   const compatSelected =
     selectedModelId === "openai-compatible-custom" ||
+    getLocalCompatEndpointForModel(selectedModelId) != null ||
     Object.values(projectModelIds ?? {}).some(
-      (m) => m === "openai-compatible-custom",
+      (m) =>
+        m === "openai-compatible-custom" ||
+        getLocalCompatEndpointForModel(m) != null,
     );
   useEffect(() => {
     if (!prefsHydrated) return;
@@ -746,7 +756,12 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
       clearLocalModelProbe();
       return;
     }
-    void runLocalModelProbe(compatBaseURL, compatModelId);
+    // A "+ endpoint" selection probes ITS endpoint, not the legacy slot.
+    const localEp = getLocalCompatEndpointForModel(selectedModelId);
+    void runLocalModelProbe(
+      localEp ? localEp.baseURL : compatBaseURL,
+      localEp ? localEp.modelId : compatModelId,
+    );
   }, [prefsHydrated, compatSelected, compatBaseURL, compatModelId]);
 
   const hydrateSessions = useChatStore((s) => s.hydrateSessions);

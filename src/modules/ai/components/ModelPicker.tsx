@@ -32,6 +32,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getModel,
+  localCompatEndpointModelInfos,
   providerNeedsKey,
   PROVIDERS,
   type ModelCapabilities,
@@ -210,6 +211,13 @@ function ModelDropdown() {
   useEffect(() => {
     if (hasOpenRouterKey) void orFetch();
   }, [hasOpenRouterKey, orFetch]);
+  // Local/LAN endpoints (Settings → Models → "+ endpoint"): each entry is
+  // its own model row, so several servers can run side by side.
+  const localEndpoints = usePreferencesStore((s) => s.localCompatEndpoints);
+  const localModelInfos = useMemo(
+    () => localCompatEndpointModelInfos(),
+    [localEndpoints],
+  );
   const displayLabel =
     current.id === "openai-compatible-custom" && compatModelId.trim()
       ? compatModelId.trim()
@@ -264,7 +272,9 @@ function ModelDropdown() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let pool: readonly ModelInfo[] = orModels;
+    let pool: readonly ModelInfo[] = localEndpoints.length
+      ? [...orModels, ...localModelInfos]
+      : orModels;
     if (tab === "favorites") {
       pool = pool.filter((m) => favoriteIds.includes(m.id));
     } else if (tab === "recent") {
@@ -288,7 +298,16 @@ function ModelDropdown() {
       );
     }
     return pool;
-  }, [activeProvider, favoriteIds, orModels, recentIds, search, tab]);
+  }, [
+    activeProvider,
+    favoriteIds,
+    localEndpoints.length,
+    localModelInfos,
+    orModels,
+    recentIds,
+    search,
+    tab,
+  ]);
 
   const visibleProviders = showUnconfigured
     ? [...sortedProviders.configured, ...sortedProviders.unconfigured]
