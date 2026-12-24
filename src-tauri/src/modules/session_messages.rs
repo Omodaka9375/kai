@@ -16,12 +16,35 @@
 //! truncated transcript. Size cap is enforced here as a backstop; the frontend
 //! already trims to 512 KB per session before calling.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use tauri::Manager;
 
 /// Backstop cap for one session blob (the frontend trims to 512 KB first).
 const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+
+/// Monotonic counter for unique temp-file names. A FIXED temp name per session
+/// was the bug (2026-12-24 "rename ... os error 2"): two overlapping flushes of
+/// the same session (a debounced persist racing a hydrate or a merge) wrote the
+/// same `<id>.json.tmp`; the first rename consumed it and the second found it
+/// gone. Each write now gets its own temp file.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Per-session write locks: overlapping writes of the SAME session are
+/// serialized (no interleaved write+rename, no lost update); different
+/// sessions stay parallel.
+static WRITE_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn session_lock(path: &Path) -> Arc<Mutex<()>> {
+    let mut map = WRITE_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    map.entry(path.to_path_buf())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 fn messages_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -62,19 +85,33 @@ fn write_core(dir: &Path, session_id: &str, json: &str) -> Result<(), String> {
             json.len()
         ));
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    let name = safe_file_name(session_id)?;
     let path = blob_path(dir, session_id)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    // Atomic swap. On Windows a rename over an existing file can fail; remove
-    // the old file first (the tmp copy is complete, so the window is tiny and
-    // the fallback path is only hit when a stale reader held the target).
-    if let Err(e) = std::fs::rename(&tmp, &path) {
-        let _ = std::fs::remove_file(&path);
-        std::fs::rename(&tmp, &path)
-            .map_err(|e2| format!("rename {}: {e2} (after {e})", path.display()))?;
+    let lock = session_lock(&path);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    // Unique per write: a shared `<id>.json.tmp` let two concurrent flushes of
+    // the same session consume each other's temp file (rename -> os error 2).
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!("{name}.{}.{seq}.tmp", std::process::id()));
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("write {}: {e}", tmp.display())
+    })?;
+    // Atomic swap with a short retry: on Windows a rename can be refused while
+    // a reader or an AV scanner holds the target for a few ms.
+    let mut last = String::new();
+    for attempt in 0..5u64 {
+        match std::fs::rename(&tmp, &path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = e.to_string();
+                std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+            }
+        }
     }
-    Ok(())
+    let _ = std::fs::remove_file(&tmp);
+    Err(format!("rename {}: {last}", path.display()))
 }
 
 fn read_core(dir: &Path, session_id: &str) -> Result<Option<String>, String> {
@@ -88,6 +125,8 @@ fn read_core(dir: &Path, session_id: &str) -> Result<Option<String>, String> {
 
 fn delete_core(dir: &Path, session_id: &str) -> Result<(), String> {
     let path = blob_path(dir, session_id)?;
+    let lock = session_lock(&path);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -139,6 +178,16 @@ pub async fn session_messages_delete(
 /// session whose per-session file already exists is not overwritten.
 pub fn sweep_legacy_store_blobs(app: &tauri::AppHandle) {
     let Ok(local) = messages_dir(app) else { return };
+    // Drop temp files a crash (or the pre-fix temp-name race) left behind.
+    for entry in std::fs::read_dir(&local).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     let Ok(data_dir) = app.path().app_data_dir() else { return };
     let Ok(entries) = std::fs::read_dir(&data_dir) else { return };
     for entry in entries.flatten() {
@@ -273,6 +322,32 @@ mod tests {
     fn no_temp_file_is_left_behind() {
         let dir = temp_dir("tmp");
         write_core(&dir, "s-tmp", "[1]").expect("write");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file leaked: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-12-24 "rename ... os error 2": concurrent flushes of the SAME
+    /// session must all succeed (unique temp names + per-session lock).
+    #[test]
+    fn concurrent_writes_of_one_session_never_collide() {
+        let dir = temp_dir("concurrent");
+        let mut handles = Vec::new();
+        for i in 0..16 {
+            let d = dir.clone();
+            handles.push(std::thread::spawn(move || {
+                write_core(&d, "s-race", &format!("[{i}]"))
+            }));
+        }
+        for h in handles {
+            h.join().unwrap().expect("concurrent write must succeed");
+        }
+        let got = read_core(&dir, "s-race").unwrap().unwrap();
+        assert!(got.starts_with('[') && got.ends_with(']'));
         let leftovers: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()

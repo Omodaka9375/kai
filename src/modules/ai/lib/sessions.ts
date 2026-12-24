@@ -71,6 +71,31 @@ async function writeBlobFile(id: string, toStore: unknown[]): Promise<void> {
   });
 }
 
+/** Serialize blob writes per session: overlapping flushes (debounce + hydrate +
+ *  merge) used to race inside Rust and, BEFORE the fix, even collided on one
+ *  shared temp name ("rename ... os error 2"). The chain also preserves order:
+ *  the LAST flush always wins, never an older one that landed late. */
+const writeChains = new Map<string, Promise<void>>();
+
+function queueBlobWrite(id: string, toStore: unknown[]): Promise<void> {
+  const prev = writeChains.get(id) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(() => writeBlobFile(id, toStore))
+    // A failed persist must not become an unhandled rejection (that is how
+    // the 2026-12-24 temp-name race surfaced in the UI). Log it instead; the
+    // in-memory chat keeps the messages and the next flush retries.
+    .catch((e) => {
+      console.error(`[saveMessages] persist failed for ${id}:`, e);
+    });
+  writeChains.set(id, next);
+  // Drop the chain entry when it settles idle so the map cannot grow forever.
+  void next.finally(() => {
+    if (writeChains.get(id) === next) writeChains.delete(id);
+  });
+  return next;
+}
+
 async function deleteBlobFile(id: string): Promise<void> {
   try {
     await invoke(`${FILE_KEYS}_delete`, { sessionId: id });
@@ -839,7 +864,7 @@ async function writePreparedMessages(
   toStore: unknown[],
 ): Promise<void> {
   void path;
-  await writeBlobFile(id, toStore);
+  await queueBlobWrite(id, toStore);
 }
 
 export async function deleteSessionData(id: string): Promise<void> {

@@ -54,7 +54,21 @@ describe("session messages live in per-session files", () => {
     const body = SESSIONS.slice(start, start + 900);
     expect(body).not.toContain("scopedStore");
     expect(body).not.toContain("save()");
-    expect(body).toContain("writeBlobFile");
+    expect(body).toContain("queueBlobWrite");
+  });
+
+  it("serializes blob writes per session (overlapping flushes cannot race)", () => {
+    expect(SESSIONS).toContain("const writeChains = new Map<string, Promise<void>>();");
+    expect(SESSIONS).toContain("function queueBlobWrite");
+    expect(RUST_MSG).toContain("WRITE_LOCKS");
+    expect(RUST_MSG).toContain("TMP_SEQ");
+    // The blob temp name must be unique per write — a shared `<id>.json.tmp`
+    // is what caused `rename ... os error 2` on 2026-12-24. The ONE remaining
+    // fixed-name temp is the boot sweep's store rewrite (single-threaded, runs
+    // before the webview loads).
+    expect(RUST_MSG).toContain("TMP_SEQ.fetch_add");
+    const fixedTemps = RUST_MSG.split('with_extension("json.tmp")').length - 1;
+    expect(fixedTemps).toBe(1);
   });
 
   it("still keeps the empty-overwrite guard (both homes)", () => {
