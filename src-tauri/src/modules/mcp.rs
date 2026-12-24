@@ -69,6 +69,23 @@ pub struct McpState {
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
+/// Resolve an MCP server program name to an absolute path when it can be
+/// found (PATH plus the Unix well-known install dirs), so a GUI-launched app
+/// with launchd's minimal PATH still finds `uvx`/`npx`. A command that
+/// already carries a path separator is used verbatim.
+///
+/// Windows calls are cfg'd out (mcp_stdio_open uses cmd.exe there), so the
+/// Windows build only carries this for the cross-platform unit tests.
+#[cfg_attr(windows, allow(dead_code))]
+fn spawn_program(command: &str) -> String {
+    if command.contains('/') || command.contains('\\') {
+        return command.to_string();
+    }
+    crate::modules::cli_agent::resolve_program(command)
+        .map(|(path, _)| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| command.to_string())
+}
+
 /// Spawn a stdio MCP server child process.
 ///
 /// Returns a session id. Incoming JSON-RPC messages from stdout are streamed
@@ -113,10 +130,21 @@ pub fn mcp_stdio_open(
         c.args(["/D", "/S", "/C", &full]);
         c
     };
+    // On Unix a GUI-launched KAI (Dock on macOS, desktop launcher on Linux)
+    // inherits a MINIMAL PATH from launchd (/usr/bin:/bin:/usr/sbin:/sbin),
+    // so a bare `uvx`/`npx`/`uv` in kai-mcp.json died with
+    // "spawn failed: No such file or directory (os error 2)" even though the
+    // user's terminal found it. Resolve the program through the same
+    // well-known-dir search the CLI-agent providers use, and hand the child
+    // that augmented PATH so its own siblings/runtimes resolve too.
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
-        let mut c = Command::new(&command);
+        let mut c = Command::new(spawn_program(&command));
         c.args(&args);
+        #[cfg(unix)]
+        if let Some(path) = crate::modules::cli_agent::augmented_path() {
+            c.env("PATH", path);
+        }
         c
     };
 
@@ -291,5 +319,50 @@ fn truncate(s: &str, max: usize) -> &str {
         // floor_char_boundary avoids panicking when `max` splits a multi-byte
         // char (e.g. €, emoji) — a panic would kill the stderr reader thread.
         &s[..s.floor_char_boundary(max)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The macOS Dock-launch box: KAI gets launchd's minimal PATH, `uvx`
+    /// lives in ~/.local/bin or /opt/homebrew/bin. Both must be on the child's
+    /// PATH, otherwise `uvx browserr-mcp` dies with os error 2.
+    #[cfg(unix)]
+    #[test]
+    fn child_path_includes_gui_launch_gaps() {
+        let path = crate::modules::cli_agent::augmented_path().expect("augmented PATH");
+        let s = path.to_string_lossy();
+        assert!(s.contains("/opt/homebrew/bin"), "missing homebrew dir: {s}");
+        assert!(s.contains("/usr/local/bin"), "missing /usr/local/bin: {s}");
+    }
+
+    #[test]
+    fn explicit_paths_are_not_rewritten() {
+        assert_eq!(spawn_program("/usr/bin/env"), "/usr/bin/env");
+        assert_eq!(spawn_program("./server"), "./server");
+    }
+
+    #[test]
+    fn unknown_bare_name_falls_back_to_input() {
+        // Let Command::new produce the OS error instead of inventing a path.
+        assert_eq!(spawn_program("kai-no-such-binary-xyz"), "kai-no-such-binary-xyz");
+    }
+
+    /// A bare name that DOES exist on PATH must resolve to an absolute path —
+    /// that is what makes the launchd-minimal PATH irrelevant.
+    #[cfg(unix)]
+    #[test]
+    fn bare_name_present_on_path_resolves_to_absolute() {
+        let got = spawn_program("sh");
+        assert!(got.starts_with('/'), "expected absolute path, got {got}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bare_name_present_on_path_resolves_to_absolute() {
+        let got = spawn_program("cmd");
+        assert!(got.to_ascii_lowercase().contains("cmd.exe"), "got {got}");
     }
 }

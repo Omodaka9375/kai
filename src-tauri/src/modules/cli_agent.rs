@@ -166,9 +166,12 @@ fn search_dirs() -> Vec<PathBuf> {
 
 /// The search_dirs list joined as a PATH string, so the child (an npm JS
 /// shim needs `node`, a Homebrew binary may need sibling tools) sees the
-/// same locations the resolver searched. Unix only.
+/// same locations the resolver searched. Unix only. Also the PATH used by
+/// the MCP stdio spawn: a Dock/launchd-launched KAI on macOS gets a minimal
+/// PATH (/usr/bin:/bin), so a bare `uvx`/`npx` in kai-mcp.json fails with
+/// "spawn failed: No such file or directory" without this.
 #[cfg(unix)]
-fn augmented_path() -> Option<std::ffi::OsString> {
+pub(crate) fn augmented_path() -> Option<std::ffi::OsString> {
     let dirs = search_dirs();
     if dirs.is_empty() {
         return None;
@@ -223,7 +226,7 @@ fn resolve_in_dirs(program: &str, dirs: &[PathBuf]) -> Option<(PathBuf, bool)> {
 }
 
 /// Resolve `program` on PATH plus the Unix well-known install dirs.
-fn resolve_program(program: &str) -> Option<(PathBuf, bool)> {
+pub(crate) fn resolve_program(program: &str) -> Option<(PathBuf, bool)> {
     resolve_in_dirs(program, &search_dirs())
 }
 
