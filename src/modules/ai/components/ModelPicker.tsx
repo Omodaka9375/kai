@@ -464,7 +464,13 @@ function ModelDropdown() {
                   : "No models match."}
             </div>
           ) : (
-            filtered.map((m) => (
+            // PERF (2026-12-25): cap rendered rows. The full OpenRouter
+            // catalog is 300+ entries; every DropdownMenuItem registers with
+            // Radix's collection context, so rendering them all made the
+            // open/click path visibly lag. 100 rows fills the 20rem list
+            // several times over; searches and provider filters narrow long
+            // before this cap bites.
+            filtered.slice(0, 100).map((m) => (
               <ModelRow
                 key={m.id}
                 model={m}

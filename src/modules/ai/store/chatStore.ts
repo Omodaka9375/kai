@@ -1309,6 +1309,14 @@ export function setProjectSelectedModelId(
   const activeRt = getActiveProjectRuntime();
   if (activeRt?.id === projectId) {
     useChatStore.getState().setSelectedModelId(modelId);
+    // setSelectedModelId stamps the COMPOSER's active session. A Workspaces
+    // card reads the CARD session's preference (getProjectEffectiveModelId
+    // with the card's sessionId), and that session can differ from the
+    // composer's - in that case the pick "didn't switch" on the card.
+    // Stamp the project's active session too so both surfaces update.
+    const sid = getProjectActiveSession(projectId);
+    const activeSid = useChatStore.getState().activeSessionId;
+    if (sid && sid !== activeSid) setSessionPreferences(sid, { modelId });
     return;
   }
   const sid = getProjectActiveSession(projectId);
