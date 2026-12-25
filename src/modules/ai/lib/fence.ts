@@ -312,7 +312,7 @@ export function fence(
   }
   if (forgedMarkers > 0) {
     notices.push(
-      `${forgedMarkers} stray marker-like sequence(s) normalized — inline safety note, not evidence of an attack (weaker models have hallucinated an "injection" from this wording)`,
+      `${forgedMarkers} stray marker-like sequence(s) normalized`,
     );
   }
   for (const n of notices) header.push(`[kai: ${n}]`);
