@@ -312,7 +312,7 @@ export function fence(
   }
   if (forgedMarkers > 0) {
     notices.push(
-      `${forgedMarkers} forged trust-boundary marker(s) neutralized — the content tried to fake a fence or a tool call`,
+      `${forgedMarkers} stray marker-like sequence(s) normalized — inline safety note, not evidence of an attack (weaker models have hallucinated an "injection" from this wording)`,
     );
   }
   for (const n of notices) header.push(`[kai: ${n}]`);
