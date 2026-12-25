@@ -581,11 +581,36 @@ function stripIncompleteToolCalls(messages: UIMessage[]): UIMessage[] {
     return false;
   };
 
+  // A reasoning-only assistant message (parts are step-start / reasoning /
+  // file-metadata but NO text and NO tool part) serializes to
+  // `content: null, tool_calls: undefined` with only `reasoning_content` on
+  // the openai-compatible wire — and providers whose backend validates the
+  // assistant shape (Mistral-family routes, several OpenRouter upstreams)
+  // reject the WHOLE request with 400 "Assistant message must have either
+  // content or tool_calls, but not none." Such a message is born when a
+  // stream dies after emitting only reasoning (stall/abort/retry), and it is
+  // PERMANENTLY poisonous: it lives in the persisted history, so every retry
+  // re-sends it. Drop it at the UI layer like the malformed-tool case.
+  const isReasoningOnly = (m: UIMessage): boolean => {
+    for (const p of m.parts) {
+      const ptype = (p as { type?: string }).type ?? "";
+      if (
+        ptype === "text" &&
+        String((p as { text?: unknown }).text ?? "").length > 0
+      )
+        return false;
+      if (ptype.startsWith("tool-") || ptype === "dynamic-tool") return false;
+      if (ptype === "file") return false;
+    }
+    return true;
+  };
+
   // Scan ALL assistant messages, not just the last — failed edit retries
   // and dismissed approvals can leave orphaned tool calls anywhere.
   const out = messages.filter((m) => {
     if (m.role !== "assistant") return true;
     if (hasMalformedToolPart(m)) return false;
+    if (isReasoningOnly(m)) return false;
     for (const p of m.parts) {
       const ptype = (p as { type?: string }).type ?? "";
       if (!ptype.startsWith("tool-") && ptype !== "dynamic-tool") continue;
