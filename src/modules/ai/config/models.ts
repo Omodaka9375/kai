@@ -781,7 +781,7 @@ export const MODELS = [
     hint: "Max",
     description: "Claude Code on your Claude subscription. Opus-class model; the CLI runs the tools.",
     capabilities: { intelligence: 5, speed: 2, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"], // vision: CLI sends images natively
   },
   {
     id: "claude-sonnet-cli",
@@ -790,7 +790,7 @@ export const MODELS = [
     hint: "Balanced",
     description: "Claude Code on your Claude subscription. Sonnet-class model; the CLI runs the tools.",
     capabilities: { intelligence: 4, speed: 4, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "claude-haiku-cli",
@@ -799,7 +799,7 @@ export const MODELS = [
     hint: "Fast",
     description: "Claude Code on your Claude subscription. Haiku-class model; the CLI runs the tools.",
     capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "codex-cli-astra",
@@ -808,7 +808,7 @@ export const MODELS = [
     hint: "Flagship",
     description: "Codex on your ChatGPT subscription. Top-tier model; the CLI runs the tools.",
     capabilities: { intelligence: 5, speed: 3, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "codex-cli-sol",
@@ -817,7 +817,7 @@ export const MODELS = [
     hint: "Balanced",
     description: "Codex on your ChatGPT subscription. Balanced model; the CLI runs the tools.",
     capabilities: { intelligence: 4, speed: 4, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "codex-cli-luna",
@@ -826,7 +826,7 @@ export const MODELS = [
     hint: "Fast",
     description: "Codex on your ChatGPT subscription. Fast tier; the CLI runs the tools.",
     capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   // Antigravity CLI (agy acp) — subscription models, verified 2026-12-20
   // via `agy models` (Helium / Hydrogen families; cliModelAlias maps
@@ -838,7 +838,7 @@ export const MODELS = [
     hint: "Flagship",
     description: "Antigravity on your Google subscription. Gemini Helium, maximum thinking; the CLI runs the tools.",
     capabilities: { intelligence: 5, speed: 2, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "antigravity-cli-helium-high",
@@ -847,7 +847,7 @@ export const MODELS = [
     hint: "Balanced",
     description: "Antigravity on your Google subscription. Gemini Helium, high thinking; the CLI runs the tools.",
     capabilities: { intelligence: 5, speed: 3, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "antigravity-cli-helium-medium",
@@ -856,7 +856,7 @@ export const MODELS = [
     hint: "Balanced",
     description: "Antigravity on your Google subscription. Gemini Helium, medium thinking; the CLI runs the tools.",
     capabilities: { intelligence: 4, speed: 4, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "antigravity-cli-helium-low",
@@ -865,7 +865,7 @@ export const MODELS = [
     hint: "Fast",
     description: "Antigravity on your Google subscription. Gemini Helium, low thinking; the CLI runs the tools.",
     capabilities: { intelligence: 4, speed: 5, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "antigravity-cli-hydrogen-xhigh",
@@ -874,7 +874,7 @@ export const MODELS = [
     hint: "Flagship",
     description: "Antigravity on your Google subscription. Gemini 4 Hydrogen, maximum thinking; the CLI runs the tools.",
     capabilities: { intelligence: 5, speed: 2, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "antigravity-cli-hydrogen-high",
@@ -883,7 +883,7 @@ export const MODELS = [
     hint: "Balanced",
     description: "Antigravity on your Google subscription. Gemini 4 Hydrogen, high thinking; the CLI runs the tools.",
     capabilities: { intelligence: 4, speed: 3, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "antigravity-cli-hydrogen-medium",
@@ -892,7 +892,7 @@ export const MODELS = [
     hint: "Balanced",
     description: "Antigravity on your Google subscription. Gemini 4 Hydrogen, medium thinking; the CLI runs the tools.",
     capabilities: { intelligence: 4, speed: 4, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
   {
     id: "antigravity-cli-hydrogen-low",
@@ -901,7 +901,7 @@ export const MODELS = [
     hint: "Fast",
     description: "Antigravity on your Google subscription. Gemini 4 Hydrogen, low thinking; the CLI runs the tools.",
     capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["tools", "coding"],
+    tags: ["vision", "tools", "coding"],
   },
 ] as const satisfies readonly ModelInfo[];
 
