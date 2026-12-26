@@ -4,6 +4,12 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.6.8]
+
+- Fix: the CLI providers (Claude Code, Codex, Antigravity) were wrongly flagged as text-only. All their model rows are now tagged vision-capable, so attaching an image no longer shows the false "will receive extracted text" warning — the CLIs send the picture natively.
+
+---
+
 ## [4.6.7]
 
 - Feature: multiple local/LAN OpenAI-compatible endpoints. Settings → Models → "More endpoints" gains a "+ Endpoint" button; each entry (name, base URL, model id) becomes its own model row in the picker, so LM Studio and a LAN vLLM server can run side by side. Vision/thinking/context preferences and the single API key are shared across all endpoints; the legacy "Custom endpoint" slot keeps working unchanged.
