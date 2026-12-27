@@ -1,3 +1,6 @@
+import { MermaidBlock } from "@/components/ai-elements/chat-mermaid";
+import { MarkdownCode } from "@/components/ai-elements/markdown-code";
+// Streamdown's code override preserves safe Mermaid rendering in file previews.
 import { native } from "@/modules/ai/lib/native";
 import { useEffect, useMemo, useState } from "react";
 import { Streamdown, type Components } from "streamdown";
@@ -151,11 +154,20 @@ export function MarkdownPreviewPane({ path, visible }: Props) {
         const resolved = typeof src === "string" ? images.get(src) : undefined;
         return <img {...rest} src={resolved ?? src} alt={alt} />;
       },
+      code: MarkdownCode,
     }),
     [images],
   );
 
   if (!visible) return null;
+
+  if (/\.(?:mmd|mermaid)$/i.test(path) && content !== null) {
+    return (
+      <div className="h-full overflow-auto rounded-md border border-border/60 bg-background p-6">
+        <MermaidBlock code={content} />
+      </div>
+    );
+  }
 
   if (error) {
     return (

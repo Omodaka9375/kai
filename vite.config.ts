@@ -11,6 +11,11 @@ export default defineConfig(async ({ mode }) => ({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // This package ships the CSS but does not export it through package.json.
+      "@betteroffice/docx-react/styles.css": path.resolve(
+        __dirname,
+        "./node_modules/@betteroffice/docx-react/dist/styles.css",
+      ),
     },
   },
   esbuild: {

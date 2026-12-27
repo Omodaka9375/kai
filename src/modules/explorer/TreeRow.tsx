@@ -244,7 +244,7 @@ function EntryRowImpl(props: EntryRowProps) {
                 Open in Live Preview
               </ContextMenuItem>
             )}
-            {!isDir && /\.md$/i.test(name) && onPreviewMarkdown && (
+            {!isDir && /\.(?:md|markdown|mmd|mermaid)$/i.test(name) && onPreviewMarkdown && (
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => onPreviewMarkdown(path)}

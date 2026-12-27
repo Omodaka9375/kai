@@ -36,7 +36,11 @@ import { resolveLanguage } from "./lib/languageResolver";
 import { useDocument } from "./lib/useDocument";
 import type { SaveOutcome } from "./lib/useDocument";
 import { DocxPreview } from "./DocxPreview";
-import { SpreadsheetView } from "./SpreadsheetView";
+import { EpubPreview } from "./EpubPreview";
+import { FontPreview } from "./FontPreview";
+import { ImagePreview } from "./ImagePreview";
+import { PptxPreview } from "./PptxPreview";
+import { XlsxPreview } from "./XlsxPreview";
 import { invoke } from "@tauri-apps/api/core";
 import { currentWorkspaceEnv, useProjectRuntime } from "@/modules/workspace";
 import {
@@ -51,10 +55,14 @@ import {
  *  mount. AiDiffPane/GitDiffPane already share theirs this way. */
 const SHARED_EXT = buildSharedExtensions();
 
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "tif", "tiff", "heic", "heif"]);
 const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "mkv", "avi"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "oga", "flac", "aac", "m4a", "opus", "aiff"]);
 const PDF_EXT = "pdf";
 const DOCX_EXT = "docx";
+const PPTX_EXT = "pptx";
+const EPUB_EXT = "epub";
+const FONT_EXTS = new Set(["ttf", "otf", "woff", "woff2"]);
 const SPREADSHEET_EXTS = new Set(["xlsx", "xlsm", "xlsb", "xls", "ods"]);
 
 const MIME_MAP: Record<string, string> = {
@@ -68,6 +76,19 @@ const MIME_MAP: Record<string, string> = {
   ico: "image/x-icon",
   avif: "image/avif",
   pdf: "application/pdf",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  heic: "image/heic",
+  heif: "image/heif",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  m4a: "audio/mp4",
+  opus: "audio/ogg",
+  aiff: "audio/aiff",
   mp4: "video/mp4",
   webm: "video/webm",
   mov: "video/quicktime",
@@ -595,14 +616,27 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
     }
     if (doc.status === "binary") {
       const ext = fileExt(path);
-      if (IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext) || ext === PDF_EXT) {
+      if (IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext) || ext === PDF_EXT) {
         return <BinaryPreview path={path} ext={ext} />;
       }
       if (ext === DOCX_EXT) {
         return <DocxPreview path={path} />;
       }
+
+      if (ext === PPTX_EXT) {
+        return <PptxPreview path={path} />;
+      }
+
+      if (ext === EPUB_EXT) {
+        return <EpubPreview path={path} />;
+      }
+
+      if (FONT_EXTS.has(ext)) {
+        return <FontPreview path={path} />;
+      }
+
       if (SPREADSHEET_EXTS.has(ext)) {
-        return <SpreadsheetView path={path} />;
+        return <XlsxPreview path={path} />;
       }
       return (
         <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
@@ -700,6 +734,18 @@ function BinaryPreview({ path, ext }: { path: string; ext: string }) {
     );
   }
 
+  if (["tif", "tiff", "heic", "heif"].includes(ext)) {
+    return <ImagePreview path={path} ext={ext} />;
+  }
+  if (AUDIO_EXTS.has(ext)) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <audio controls src={url} className="w-full max-w-lg">
+          Your browser cannot play this audio file.
+        </audio>
+      </div>
+    );
+  }
   if (IMAGE_EXTS.has(ext)) {
     return (
       <div className="flex h-full items-center justify-center overflow-auto bg-background p-4">
