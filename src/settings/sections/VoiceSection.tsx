@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { IS_MAC } from "@/lib/platform";
 import {
   native,
   type VoiceStatus,
@@ -330,7 +331,11 @@ export function VoiceSection() {
           <ModeCard
             active={sttMode === "local"}
             title="Local (whisper.cpp)"
-            description="Runs whisper.cpp on your CPU. Fully offline. Click install below — engine (~9 MB) + model."
+            description={
+              IS_MAC
+                ? "Runs whisper.cpp in-process with Metal on macOS. Fully offline. Click install below — model only."
+                : "Runs whisper.cpp on your CPU. Fully offline. Click install below — engine (~9 MB) + model."
+            }
             onClick={() => setSttMode("local")}
           />
           <ModeCard
@@ -456,7 +461,11 @@ export function VoiceSection() {
           <ModeCard
             active={ttsMode === "local"}
             title="Local (Piper)"
-            description="Piper neural TTS on your CPU. Fully offline. Engine (~22 MB) + voice (~60 MB)."
+            description={
+              IS_MAC
+                ? "Piper neural TTS runs in-process with ONNX Runtime on macOS. Fully offline. Voice only (~60 MB)."
+                : "Piper neural TTS on your CPU. Fully offline. Engine (~22 MB) + voice (~60 MB)."
+            }
             onClick={() => setTtsMode("local")}
           />
         </div>

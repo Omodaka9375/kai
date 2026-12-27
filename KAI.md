@@ -12,6 +12,15 @@ KAI loads `KAI.md` from the workspace root as agent memory (similar to AGENTS.md
 - Frontend type-check: `pnpm exec tsc --noEmit`
 - Rust checks: `cd src-tauri && cargo check && cargo clippy`
 
+### Agent shell discipline (Windows — HARD RULE)
+
+NEVER use PowerShell search cmdlets for code/file search: `Select-String`, `Get-Content | Select-String`, `Get-ChildItem -Recurse` (+ `findstr`) are 100-1000x slower than ripgrep — `Select-String` over `src/` can hang for 300s+ (no parallelism, no .gitignore, per-line PSObject allocation). ALWAYS use the built-in agent tools instead:
+
+- Find text in files → the `grep` tool (ripgrep, approval-free, .gitignore-aware)
+- Find files by name → the `glob` tool
+- Quick one-file checks inside a shell → `git grep -n '<pattern>'`, never `Select-String`
+- Reading a file → the `read_file` tool, never `Get-Content` pipelines
+
 ## Architecture
 
 ### Two-process model
@@ -133,6 +142,8 @@ BYOK. Multi-provider via `@ai-sdk/*`: **OpenAI, Anthropic, Google, Groq, xAI, Ce
 - **Session message files** (`session_messages.rs`, 2026-12-24 freeze fix): each session's message array lives in its OWN file `app_local_data_dir/session-messages/<id>.json` (atomic temp + rename, 8 MB backstop, id sanitized). It is NOT a `messages:<id>` key in the project's shared `kai-sessions-<hash>.json` any more. Why: tauri-plugin-store rewrites the WHOLE store file on every `save()`, and a project with 50 sessions hit 20-53 MB - a background Workspaces project streaming at ~300 ms flushes kept the IPC worker permanently busy (0.35 s per 53 MB write) and the app stalled with parallel runs. The shared store now holds only the session meta list + `activeId` (7.7 KB measured after split). Commands: `session_messages_read|write|delete`; `sweep_legacy_store_blobs` runs at boot BEFORE the webview loads and splits any legacy `messages:*` keys out of every `kai-sessions*.json` (idempotent; never overwrites an existing per-session file). Consequence: message blobs are readable from any scope, so the old cross-scope message re-route is gone; the scope still governs the meta list + activeId, and their cross-scope writes are debounced via plugin-store's 200 ms autoSave (no forced `save()`).
 
 - **Voice transcription timeout** (`voice.rs`, 2026-12-24): `voice_transcribe` polls `whisper-cli` with a hard `WHISPER_TIMEOUT_SECS` (110 s, below the frontend's 120 s `withTimeout`) and KILLS the child at the deadline; both pipes are drained on reader threads so a chatty stderr cannot deadlock the wait; the temp WAV is removed on every exit path. The composer caps one local dictation at 5 minutes (`LOCAL_RECORDING_CAP_*` in `useWhisperRecording.ts`), so a forgotten mic button cannot push a multi-minute WAV into the engine.
+
+- **macOS local voice** (`voice.rs` + `voice_macos.rs`, 2026-12-27): Windows/Linux still shell out to the prebuilt `whisper-cli` / `piper` binaries. macOS has neither a standalone whisper.cpp CLI bundle nor a working Piper tarball (the macOS archive lacks `libonnxruntime.dylib`), so it runs BOTH engines IN-PROCESS, inside the KAI binary: `voice_transcribe` → `whisper-rs` 0.16 (Metal feature, `WhisperContextParameters::default()`), `voice_tts` → `piper-rs` 0.2 (`ort` 2.0.0-rc.12 + espeak-ng built in) using the SAME model files the other platforms download (`app_local_data_dir/voice/{stt,tts}`). Setup on macOS downloads the model/voice files only (atomic `.part` → rename via `download_atomic`; the shared `sweep_stale_voice_parts` boot sweep cleans leftovers), and `voice_status` / `voice_tts` treat a voice as installed only when BOTH the ONNX model file AND its sibling JSON config file are on disk (`voice_ready`). In-process STT is bounded by `TRANSCRIBE_TIMEOUT_SECS` = 110 s (spawned thread + `recv_timeout`; whisper-rs 0.16's safe abort callback is unsound so it is not used) and synthesizes a hand-rolled 16-bit PCM WAV for the frontend's blob URL. These arms cannot be compiled on a Windows host: macOS target deps `whisper-rs(metal)`, `piper-rs`, `hound` are macOS-only in Cargo.toml, and `espeak-rs` (`piper-rs` dep) builds espeak-ng from source, so macOS builds need Xcode CLT/cmake (both on GitHub's macos runners).
 
 
 ### Tools (inventory)

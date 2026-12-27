@@ -1,13 +1,14 @@
 //! Local voice engines (Layer: optional user-installed tooling).
 //!
-//! STT: whisper.cpp (`whisper-cli`) — official prebuilt CPU/AVX2 binary from
-//! the ggml-org release, with a quantized GGML model. We run it once per
-//! recording with the recorded WAV on stdin (`-f -`) and read the transcript
-//! from stdout. No server, no resident process, no GPU dependency.
+//! STT: Windows/Linux shell out to whisper.cpp (`whisper-cli`), the official
+//! prebuilt CPU/AVX2 binary from the ggml-org release, with a quantized GGML
+//! model. macOS has no standalone CLI bundle upstream, so it runs whisper.cpp
+//! IN-PROCESS via `whisper-rs` (see `voice_macos.rs`).
 //!
-//! TTS: Piper (rhasspy v1.2.0, MIT) — single binary + espeak-ng data + one
-//! voice `.onnx`. Text goes in on stdin (`--stdin-input`... actually plain
-//! stdin), WAV bytes come back on stdout.
+//! TTS: Windows/Linux run the Piper binary (rhasspy v1.2.0, MIT) — binary +
+//! espeak-ng data + one voice `.onnx`. macOS's Piper tarballs are broken
+//! upstream (missing `libonnxruntime.dylib`), so it runs the SAME voice files
+//! through `piper-rs` in-process (ONNX Runtime + espeak-ng built in).
 //!
 //! Everything downloads ON DEMAND into `app_local_data_dir()/voice/{stt,tts}` —
 //! nothing ships in the installer. The download pattern mirrors the sandbox
@@ -18,6 +19,7 @@
 //! error state; nothing here can hang or crash the app. The frontend decides
 //! what "unavailable" means (fall back to API/Browser STT, disable TTS).
 
+#[cfg(any(windows, target_os = "linux"))]
 use std::io::Read;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,8 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 // The base64 trait is only used inside the win/linux engine bodies; macOS
-// early-returns before any decode/encode, so gate the import to keep that
-// cfg expansion warning-free.
+// decodes/encodes in voice_macos.rs instead.
 #[cfg(any(windows, target_os = "linux"))]
 use base64::Engine;
 use serde::Serialize;
@@ -37,8 +38,7 @@ use tauri::Manager;
 
 /// whisper.cpp prebuilt CPU binaries.
 /// b5454 = nightly that carries whisper-cli + ggml libs.
-/// macOS has no standalone CLI bundle upstream (only an xcframework zip) —
-/// local STT is Windows/Linux only; the setup command returns a clean error.
+/// Windows/Linux only — macOS runs whisper.cpp in-process (voice_macos.rs).
 #[cfg(windows)]
 const WHISPER_BIN_URL: &str =
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip";
@@ -46,19 +46,15 @@ const WHISPER_BIN_URL: &str =
 const WHISPER_BIN_URL: &str =
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-ubuntu-x64.tar.gz";
 
-/// Piper 1.2.0 (last rhasspy release; MIT). The macOS tarballs are broken
-/// upstream (libonnxruntime.dylib is missing — only its empty .dSTM ships),
-/// so local TTS is Windows/Linux only.
+/// Piper 1.2.0 (last rhasspy release; MIT). Windows/Linux only — the macOS
+/// tarballs are broken upstream (libonnxruntime.dylib is missing), so macOS
+/// runs the same voice files through piper-rs in-process.
 #[cfg(windows)]
 const PIPER_BIN_URL: &str =
     "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
 #[cfg(target_os = "linux")]
 const PIPER_BIN_URL: &str =
     "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz";
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-const LOCAL_VOICE_UNSUPPORTED: &str =
-    "Local voice engines aren't available on macOS yet — use API mode (or Browser STT).";
 
 /// Quantized whisper models on the ggerganov HF repo (verified sizes:
 /// tiny.en 32MB, base.en 59.7MB, small.en 190MB).
@@ -135,6 +131,15 @@ fn voice_paths(dir: &Path, voice: &str) -> (PathBuf, PathBuf) {
     )
 }
 
+/// macOS runs the voice through piper-rs, which needs BOTH the ONNX model and
+/// its JSON config — a voice with only the model cannot be synthesized.
+#[cfg(target_os = "macos")]
+fn voice_ready(dir: &Path, voice: &str) -> bool {
+    let (onnx, json) = voice_paths(dir, voice);
+    onnx.exists() && json.exists()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn whisper_cli_path(dir: &Path) -> PathBuf {
     // The win zip extracts to whisper/Release/whisper-cli.exe; we FLATTEN at
     // extract time into stt/ so this is just stt/whisper-cli(.exe).
@@ -144,6 +149,7 @@ fn whisper_cli_path(dir: &Path) -> PathBuf {
     dir.join("whisper-cli")
 }
 
+#[cfg(not(target_os = "macos"))]
 fn piper_path(dir: &Path) -> PathBuf {
     // Flattened at extract time into tts/.
     #[cfg(windows)]
@@ -189,7 +195,7 @@ pub fn voice_status(app: tauri::AppHandle) -> Result<VoiceStatus, String> {
         {
             TTS_VOICES
                 .iter()
-                .any(|(name, _, _)| voice_paths(&tts, name).0.exists())
+                .any(|(name, _, _)| voice_ready(&tts, name))
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -202,7 +208,16 @@ pub fn voice_status(app: tauri::AppHandle) -> Result<VoiceStatus, String> {
         .map(|(name, _, _)| name.to_string());
     let installed_voices: Vec<String> = TTS_VOICES
         .iter()
-        .filter(|(name, _, _)| voice_paths(&tts, name).0.exists())
+        .filter(|(name, _, _)| {
+            #[cfg(target_os = "macos")]
+            {
+                voice_ready(&tts, name)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                voice_paths(&tts, name).0.exists()
+            }
+        })
         .map(|(name, _, _)| name.to_string())
         .collect();
     let first = installed_voices.first().cloned();
@@ -269,6 +284,31 @@ async fn download_with_progress(
         file.flush().map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+/// Download to `<dest>.part`, then rename into place. A `.part` name is the
+/// one `sweep_stale_voice_parts` cleans at boot, and the atomic rename keeps a
+/// half-downloaded model/voice from ever reading as installed (macOS loads
+/// these files directly — a truncated .bin fails at inference time, not here).
+#[cfg(target_os = "macos")]
+async fn download_atomic(
+    url: &str,
+    dest: &Path,
+    on_event: &Channel<VoiceSetupEvent>,
+    phase: &str,
+) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut part = dest.as_os_str().to_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let downloaded = download_with_progress(url, &part, on_event, phase).await;
+    if let Err(err) = downloaded {
+        let _ = std::fs::remove_file(&part);
+        return Err(err);
+    }
+    std::fs::rename(&part, dest).map_err(|e| e.to_string())
 }
 
 /// Extract a .zip, flattening nested `whisper/Release/` or `piper/piper/`
@@ -408,7 +448,7 @@ async fn setup_stt_inner(
                 total: *size,
                 message: Some(format!("downloading {model} model…")),
             });
-            download_with_progress(url, &mpath, on_event, "stt-model").await?;
+            download_atomic(url, &mpath, on_event, "stt-model").await?;
         }
         let _ = on_event.send(VoiceSetupEvent {
             phase: "done".into(),
@@ -513,11 +553,11 @@ async fn setup_tts_inner(
                 total: *size,
                 message: Some(format!("downloading {voice} voice…")),
             });
-            download_with_progress(url, &vonnx, on_event, "tts-voice").await?;
+            download_atomic(url, &vonnx, on_event, "tts-voice").await?;
         }
         let json_url = format!("{url}.json");
         if !vjson.exists() {
-            let _ = download_with_progress(&json_url, &vjson, on_event, "tts-voice-json").await;
+            download_atomic(&json_url, &vjson, on_event, "tts-voice-json").await?;
         }
         let _ = on_event.send(VoiceSetupEvent {
             phase: "done".into(),
@@ -603,10 +643,9 @@ pub fn voice_remove_local(app: tauri::AppHandle) -> Result<(), String> {
 
 // ── Runtime: transcribe / synthesize ──────────────────────────────────────
 
-/// Transcribe WAV bytes with whisper-cli. `audio_base64` is raw WAV
-/// (16-bit PCM 16kHz mono — the frontend records this format). Returns the
-/// transcript text (whisper.cpp prints timestamped lines to stderr and the
-/// plain text to stdout; we use -nt for no-timestamps plain stdout).
+/// Transcribe WAV bytes. `audio_base64` is raw WAV (16-bit PCM 16kHz mono —
+/// the frontend records this format). Windows/Linux shell out to whisper-cli
+/// (-nt for plain stdout); macOS runs whisper.cpp in-process.
 #[tauri::command]
 pub async fn voice_transcribe(
     app: tauri::AppHandle,
@@ -746,8 +785,8 @@ pub async fn voice_transcribe(
     }
 }
 
-/// Synthesize speech with Piper. Returns WAV bytes (base64) for the frontend
-/// to play via a blob URL.
+/// Synthesize speech with Piper (binary on Windows/Linux, `piper-rs` on macOS).
+/// Returns WAV bytes (base64) for the frontend to play via a blob URL.
 #[tauri::command]
 pub async fn voice_tts(
     app: tauri::AppHandle,
@@ -764,7 +803,7 @@ pub async fn voice_tts(
         let dir = tts_dir(&app)?;
         let installed: Vec<String> = TTS_VOICES
             .iter()
-            .filter(|(name, _, _)| voice_paths(&dir, name).0.exists())
+            .filter(|(name, _, _)| voice_ready(&dir, name))
             .map(|(name, _, _)| name.to_string())
             .collect();
         let selected = match voice.as_deref() {
