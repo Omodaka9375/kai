@@ -45,15 +45,20 @@ function normalizeHost(host: string | undefined, provider: IssueProvider): strin
 function allowedUrl(provider: IssueProvider, host: string | undefined, path: string): string {
   const normalized = normalizeHost(host, provider);
   const publicHost = provider === "github" ? "github.com" : provider === "gitlab" ? "gitlab.com" : provider === "azure" ? "dev.azure.com" : provider === "linear" ? "linear.app" : provider === "jira" ? "atlassian.net" : provider === "tanstack" ? "source.tanstack.com" : provider === "gitcafe" ? "git.cafe" : "";
-  if (normalized !== publicHost && !(provider === "jira" && normalized.endsWith(".atlassian.net")) && !(provider === "gitcafe" && ["git.cafe", "staging.git.cafe"].includes(normalized))) {
+  const allowed = normalized === publicHost
+    || (provider === "jira" && normalized.endsWith(".atlassian.net"))
+    || (provider === "gitcafe" && ["git.cafe", "staging.git.cafe", ""].includes(normalized))
+    || (provider === "tanstack" && ["source.tanstack.com", ""].includes(normalized));
+  if (!allowed) {
     throw new Error(`${provider} is not connected to this host`);
   }
-  return `https://${normalized}${path.startsWith("/") ? path : `/${path}`}`;
+  return `https://${normalized || publicHost}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-async function request(url: string, options: { method?: string; token?: string; body?: unknown; contentType?: string; rawToken?: boolean } = {}): Promise<unknown> {
+async function request(url: string, options: { method?: string; token?: string; body?: unknown; contentType?: string; rawToken?: boolean; basic?: string } = {}): Promise<unknown> {
   const headers: Record<string, string> = { Accept: "application/json", "User-Agent": "KAI" };
-  if (options.token) headers.Authorization = options.rawToken ? options.token : `Bearer ${options.token}`;
+  if (options.basic) headers.Authorization = `Basic ${options.basic}`;
+  else if (options.token) headers.Authorization = options.rawToken ? options.token : `Bearer ${options.token}`;
   const encoded = options.body === undefined ? undefined : JSON.stringify(options.body);
   if (encoded) headers["Content-Type"] = options.contentType ?? "application/json";
   const response = await invoke<{ status: number; body: number[] }>("ai_http_request", { url, method: options.method ?? "GET", headers, body: encoded ? Array.from(new TextEncoder().encode(encoded)) : undefined, allowPrivateNetwork: false });
@@ -67,11 +72,29 @@ async function token(provider: IssueProvider, host?: string): Promise<string | u
   return await invoke<string | null>("secrets_get", { service: "kai", account: `issue-tracker-${provider}${normalized ? `-${normalized}` : ""}` }) ?? undefined;
 }
 
-export async function saveIssueToken(provider: IssueProvider, value: string, host?: string) {
+/** Basic-auth header value from user:password. */
+function basicOf(user: string, password: string): string {
+  const bytes = new TextEncoder().encode(`${user}:${password}`);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+/** Jira stores a JSON credential {token, email} in the keychain account. */
+async function jiraCredential(site: string): Promise<string | undefined> {
+  const normalized = normalizeHost(site, "jira");
+  const raw = await invoke<string | null>("secrets_get", { service: "kai", account: `issue-tracker-jira${normalized ? `-${normalized}` : ""}` });
+  if (!raw) return undefined;
+  const parsed = z.object({ token: z.string(), email: z.string() }).safeParse(JSON.parse(raw));
+  return parsed.success ? basicOf(parsed.data.email, parsed.data.token) : undefined;
+}
+
+export async function saveIssueToken(provider: IssueProvider, value: string, host?: string, email?: string) {
   const normalized = normalizeHost(host, provider);
   const account = `issue-tracker-${provider}${normalized ? `-${normalized}` : ""}`;
   if (!value.trim()) return invoke("secrets_delete", { service: "kai", account });
-  return invoke("secrets_set", { service: "kai", account, password: value.trim() });
+  const password = provider === "jira" ? JSON.stringify({ token: value.trim(), email: (email ?? "").trim() }) : value.trim();
+  return invoke("secrets_set", { service: "kai", account, password });
 }
 
 export function parseGitRemote(raw: string): { provider: IssueProvider; repo: string; host: string } | null {
@@ -134,6 +157,72 @@ async function listForgejo(input: IssueListInput): Promise<IssueListPage> {
   return { items, nextCursor: items.length === Math.min(input.limit ?? 50, 50) ? "1" : null };
 }
 
+/** ── Azure DevOps (work items). Scope is `organization/project`. PAT auth is Basic. ── */
+
+const AZURE_STATES = ["New", "Approved", "Committed", "Active", "Resolved", "Closed", "Removed", "Done", "Cut"];
+
+function azureScope(input: IssueListInput): { organization: string; project: string } {
+  const parts = repo(input, 2);
+  if (parts.some((part) => !/^[\w.-]+(?: [ \w.-]+)?$/.test(part))) throw new Error("Invalid Azure DevOps organization/project scope");
+  return { organization: parts[0], project: parts[1] };
+}
+
+function azureDate(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.\d+([Zz+].*)$/, "$1$2");
+}
+
+function azureIssue(raw: Record<string, unknown>, input: IssueListInput): IssueSummary {
+  const fields = z.record(z.string(), z.unknown()).catch({}).parse(raw.fields);
+  const id = z.union([z.string(), z.number()]).catch("").parse(raw.id);
+  const identity = (value: unknown): { displayName?: string } | undefined => {
+    if (!value || typeof value !== "object") return undefined;
+    const parsed = z.object({ displayName: z.string().optional() }).safeParse(value);
+    return parsed.success ? parsed.data : undefined;
+  };
+  const state = z.string().catch("New").parse(fields["System.State"] ?? "New");
+  const closed = ["Resolved", "Closed", "Removed", "Done", "Cut"].includes(state);
+  const tags = z.string().catch("").parse(fields["System.Tags"] ?? "");
+  const assignee = identity(fields["System.AssignedTo"])?.displayName;
+  const author = identity(fields["System.CreatedBy"])?.displayName;
+  const project = z.string().catch("").parse(fields["System.TeamProject"] ?? "");
+  const organization = azureScope(input).organization;
+  return {
+    id: String(id),
+    key: String(id),
+    title: z.string().catch("Untitled work item").parse(fields["System.Title"] ?? ""),
+    url: `https://dev.azure.com/${organization}/${project}/_workitems/edit/${id}`,
+    state: closed ? "closed" : "open",
+    author,
+    assignees: assignee ? [assignee] : [],
+    labels: tags.split("; ").filter(Boolean),
+    createdAt: azureDate(fields["System.CreatedDate"]),
+    updatedAt: azureDate(fields["System.ChangedDate"]),
+  };
+}
+
+async function azureRequest(input: IssueListInput, path: string, method = "GET", body?: unknown, contentType?: string): Promise<unknown> {
+  const { organization, project } = azureScope(input);
+  const pat = await token("azure", "dev.azure.com");
+  if (!pat) throw new Error("Connect an Azure DevOps personal access token first");
+  return request(`https://dev.azure.com/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_apis/wit/${path}${path.includes("?") ? "&" : "?"}api-version=7.1`, { method, body, contentType, basic: basicOf("", pat) });
+}
+
+  const azureQuoted = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
+async function listAzure(input: IssueListInput): Promise<IssueListPage> {
+  const stateClause = input.state === "open" ? ` AND [System.State] NOT IN (${AZURE_STATES.filter((state) => ["Resolved", "Closed", "Removed", "Done", "Cut"].includes(state)).map(azureQuoted).join(", ")})` : input.state === "closed" ? ` AND [System.State] IN (${["Resolved", "Closed", "Removed", "Done", "Cut"].map(azureQuoted).join(", ")})` : "";
+  const typeClause = " AND [System.WorkItemType] IN ('Issue', 'Bug', 'Task')";
+  const textClause = input.query?.trim() ? ` AND ([System.Title] CONTAINS ${azureQuoted(input.query.trim())} OR [System.Description] CONTAINS ${azureQuoted(input.query.trim())})` : "";
+  const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${azureQuoted(azureScope(input).project)}${stateClause}${typeClause}${textClause} ORDER BY [System.ChangedDate] DESC`;
+  const wiql = z.object({ workItems: z.array(z.object({ id: z.union([z.string(), z.number()]) })) }).parse(await azureRequest(input, "wiql", "POST", { query }));
+  const ids = wiql.workItems.map((item) => Number(item.id)).slice(0, Math.min(input.limit ?? 50, 100));
+  if (ids.length === 0) return { items: [], nextCursor: null };
+  const fields = ["System.Id", "System.Title", "System.State", "System.CreatedDate", "System.ChangedDate", "System.CreatedBy", "System.AssignedTo", "System.Tags", "System.TeamProject"];
+  const hydrated = z.array(z.record(z.string(), z.unknown())).parse(await azureRequest(input, "workitemsbatch", "POST", { ids, fields }));
+  return { items: hydrated.map((raw) => azureIssue(raw, input)), nextCursor: null };
+}
+
 async function linearRequest<T>(apiToken: string, query: string, variables: Record<string, unknown> = {}): Promise<T> {
   const response = z.object({ data: z.record(z.string(), z.unknown()).optional(), errors: z.array(z.object({ message: z.string() })).optional() }).parse(await request("https://api.linear.app/graphql", { method: "POST", token: apiToken, body: { query, variables }, rawToken: true }));
   if (response.errors?.length) throw new Error(response.errors[0]?.message ?? "Linear request failed");
@@ -160,6 +249,10 @@ export async function listIssues(input: IssueListInput): Promise<IssueListPage> 
   if (input.provider === "github") return listGitHub(input);
   if (input.provider === "gitlab") return listGitLab(input);
   if (input.provider === "forgejo") return listForgejo(input);
+  if (input.provider === "azure") return listAzure(input);
+  if (input.provider === "jira") return listJira(input);
+  if (input.provider === "gitcafe") return listGitCafe(input);
+  if (input.provider === "tanstack") return listTanStack(input);
   throw new Error(`${input.provider} issue tracking is not available yet`);
 }
 
@@ -187,7 +280,131 @@ export async function getIssue(input: IssueListInput & { key: string }): Promise
     const comments = z.array(commentSchema).parse(await request(`${base}/comments`, { token: apiToken })).map((comment) => ({ id: String(comment.id), body: comment.body ?? comment.description ?? "", createdAt: comment.created_at ?? "", author: actor(comment.user ?? comment.author) }));
     return { ...normalizeIssue(raw), body: raw.body ?? raw.description ?? "", comments, states: [], events: [], linkedPullRequests: [] };
   }
+  if (input.provider === "azure") return getAzureIssue(input);
+  if (input.provider === "jira") return getJiraIssue(input);
+  if (input.provider === "gitcafe") return getGitCafeIssue(input);
+  if (input.provider === "tanstack") return getTanStackIssue(input);
   throw new Error(`${input.provider} issue details are not available yet`);
+}
+
+async function getAzureIssue(input: IssueListInput & { key: string }): Promise<IssueDetail> {
+  const key = keyOf(input);
+  const raw = z.record(z.string(), z.unknown()).parse(await azureRequest(input, `workitems/${encodeURIComponent(key)}?$expand=fields`));
+  const comments = z.object({ comments: z.array(z.record(z.string(), z.unknown())) }).catch({ comments: [] }).parse(await azureRequest(input, `workitems/${encodeURIComponent(key)}/comments?$top=100`).catch(() => ({ comments: [] })));
+  const mapped = comments.comments.map((entry) => ({ id: String(z.union([z.string(), z.number()]).catch("").parse(entry.id)), body: z.string().catch("").parse(entry.text), createdAt: azureDate(entry.createdDate), author: z.record(z.string(), z.unknown()).catch({}).parse(entry.createdBy).displayName as string | undefined }));
+  return { ...azureIssue(raw, input), body: z.string().catch("").parse(z.record(z.string(), z.unknown()).catch({}).parse(z.record(z.string(), z.unknown()).catch({}).parse(raw.fields)["System.Description"] ?? "")), comments: mapped, states: AZURE_STATES.map((name) => ({ name, category: ["Resolved", "Closed", "Removed", "Done", "Cut"].includes(name) ? "closed" as const : "open" as const })), events: [], linkedPullRequests: [] };
+}
+
+/** ── Jira (Cloud REST v3). Scope is a project key; Basic auth with email+token. ── */
+
+function jiraSite(input: IssueListInput): string {
+  const site = normalizeHost(input.site ?? input.host, "jira");
+  if (!site.endsWith(".atlassian.net")) throw new Error("A Jira site is `<name>.atlassian.net`");
+  return site;
+}
+
+function jiraBase(input: IssueListInput): string {
+  return `https://${jiraSite(input)}/rest/api/3`;
+}
+
+async function jiraRequest(input: IssueListInput, path: string, method = "GET", body?: unknown): Promise<unknown> {
+  const basic = await jiraCredential(jiraSite(input));
+  if (!basic) throw new Error("Connect a Jira API token (site + account email) first");
+  return request(`${jiraBase(input)}${path}`, { method, body, basic });
+}
+
+function jiraFields(raw: Record<string, unknown>, input: IssueListInput): IssueSummary {
+  const fields = z.record(z.string(), z.unknown()).catch({}).parse(raw.fields);
+  const status = z.object({ name: z.string(), statusCategory: z.object({ key: z.string() }).optional() }).catch({ name: "Open" }).parse(fields.status);
+  const identity = (value: unknown): { displayName?: string; accountId?: string } | undefined => {
+    if (!value || typeof value !== "object") return undefined;
+    const parsed = z.object({ displayName: z.string().optional(), accountId: z.string().optional() }).safeParse(value);
+    return parsed.success ? parsed.data : undefined;
+  };
+  const closed = status.statusCategory?.key === "done";
+  return {
+    id: z.string().catch("").parse(raw.key),
+    key: z.string().catch("").parse(raw.key),
+    title: z.string().catch("Untitled issue").parse(fields.summary),
+    url: `https://${jiraSiteOf(input)}/browse/${z.string().catch("").parse(raw.key)}`,
+    state: closed ? "closed" : "open",
+    author: identity(fields.reporter)?.displayName,
+    assignees: identity(fields.assignee)?.displayName ? [identity(fields.assignee)!.displayName!] : [],
+    labels: z.array(z.string()).catch([]).parse(fields.labels),
+    createdAt: z.string().catch("").parse(fields.created),
+    updatedAt: z.string().catch("").parse(fields.updated),
+  };
+}
+
+function jiraSiteOf(input: IssueListInput): string {
+  return jiraSite(input);
+}
+
+async function listJira(input: IssueListInput): Promise<IssueListPage> {
+  const project = input.team ?? input.repo;
+  if (!project.trim()) throw new Error("A Jira project key is required");
+  const stateClause = input.state === "open" ? ' AND statusCategory != Done' : input.state === "closed" ? ' AND statusCategory = Done' : "";
+  const jql = `project = ${JSON.stringify(project.trim())}${stateClause} ORDER BY updated DESC`;
+  const result = z.object({ issues: z.array(z.record(z.string(), z.unknown())), nextPageToken: z.string().nullish() }).parse(await jiraRequest(input, "/search/jql", "POST", { jql, maxResults: Math.min(input.limit ?? 50, 100), fields: ["summary", "status", "reporter", "assignee", "labels", "created", "updated"] }));
+  return { items: result.issues.map((entry) => jiraFields(entry, input)), nextCursor: result.nextPageToken ?? null };
+}
+
+async function getJiraIssue(input: IssueListInput & { key: string }): Promise<IssueDetail> {
+  const key = keyOf(input);
+  const raw = z.record(z.string(), z.unknown()).parse(await jiraRequest(input, `/issue/${encodeURIComponent(key)}?fields=summary,description,status,reporter,assignee,labels,created,updated,comment&expand=transitions`));
+  const fields = z.record(z.string(), z.unknown()).catch({}).parse(raw.fields);
+  const commentPage = z.object({ comments: z.array(z.record(z.string(), z.unknown())) }).catch({ comments: [] }).parse(fields.comment);
+  const comments = commentPage.comments.map((entry) => {
+    const body = z.object({ content: z.array(z.record(z.string(), z.unknown())) }).catch({ content: [] }).parse(entry.body);
+    const text = body.content.map((block) => {
+      const inner = z.array(z.record(z.string(), z.unknown())).catch([]).parse(block.content);
+      return inner.map((node) => z.string().catch("").parse(node.text)).join("");
+    }).join("\n");
+    return { id: String(z.union([z.string(), z.number()]).catch("").parse(entry.id)), body: text, createdAt: z.string().catch("").parse(entry.created), author: z.string().catch("").parse(z.record(z.string(), z.unknown()).catch({}).parse(entry.author).displayName ?? "") || undefined };
+  });
+  const summary = jiraFields(raw, input);
+  const description = fields.description ? z.object({ content: z.array(z.record(z.string(), z.unknown())) }).catch({ content: [] }).parse(fields.description).content.map((block) => {
+    const inner = z.array(z.record(z.string(), z.unknown())).catch([]).parse(block.content);
+    return inner.map((node) => z.string().catch("").parse(node.text)).join("");
+  }).join("\n") : "";
+  return { ...summary, body: description, comments, states: [], events: [], linkedPullRequests: [] };
+}
+
+/** ── GitCafe (read-only issues). ── */
+
+async function listGitCafe(input: IssueListInput): Promise<IssueListPage> {
+  const host = normalizeHost(input.host, "gitcafe");
+  const params = new URLSearchParams({ limit: String(Math.min(input.limit ?? 50, 100)), sort: input.sort === "created" ? "created" : "updated", direction: "desc" });
+  if (input.state !== "all") params.set("statuses", input.state ?? "open");
+  if (input.query?.trim()) params.set("q", input.query.trim());
+  const data = z.object({ items: z.array(z.unknown()), next: z.string().nullable() }).parse(await request(`${allowedUrl("gitcafe", host, "/api")}/repos/${input.repo}/issues/?${params}`, { token: await token("gitcafe", host) }));
+  return { items: data.items.map(normalizeIssue), nextCursor: data.next };
+}
+
+async function getGitCafeIssue(input: IssueListInput & { key: string }): Promise<IssueDetail> {
+  const host = normalizeHost(input.host, "gitcafe");
+  const key = keyOf(input);
+  const raw = issueSchema.parse(await request(`${allowedUrl("gitcafe", host, "/api")}/repos/${input.repo}/issues/${key}`, { token: await token("gitcafe", host) }));
+  const comments = z.array(commentSchema).parse(await request(`${allowedUrl("gitcafe", host, "/api")}/repos/${input.repo}/issues/${key}/comments/?limit=100`, { token: await token("gitcafe", host) })).map((comment) => ({ id: String(comment.id), body: comment.body ?? "", createdAt: comment.created_at ?? "", author: actor(comment.user ?? comment.author) }));
+  return { ...normalizeIssue(raw), body: raw.body ?? raw.description ?? "", comments, states: [], events: [], linkedPullRequests: [] };
+}
+
+/** ── TanStack Source. ── */
+
+async function listTanStack(input: IssueListInput): Promise<IssueListPage> {
+  const params = new URLSearchParams();
+  if (input.state && input.state !== "all") params.set("state", input.state);
+  if (input.query?.trim()) params.set("query", input.query.trim());
+  if (input.labels?.length) params.set("label", input.labels[0]);
+  if (input.assignee) params.set("assignee", input.assignee);
+  const data = z.object({ items: z.array(z.unknown()), next: z.string().nullable() }).parse(await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues?${params}`, { token: await token("tanstack") }));
+  return { items: data.items.map(normalizeIssue), nextCursor: data.next };
+}
+
+async function getTanStackIssue(input: IssueListInput & { key: string }): Promise<IssueDetail> {
+  const key = keyOf(input);
+  const raw = issueSchema.parse(await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}`, { token: await token("tanstack") }));
+  return { ...normalizeIssue(raw), body: raw.body ?? raw.description ?? "", comments: [], states: [], events: [], linkedPullRequests: [] };
 }
 
 export async function createIssue(input: IssueCreateInput): Promise<IssueDetail> {
@@ -209,6 +426,23 @@ export async function createIssue(input: IssueCreateInput): Promise<IssueDetail>
     const base = input.provider === "gitlab" ? `${allowedUrl("gitlab", input.host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues` : `${allowedUrl("forgejo", input.host, "/api/v1")}/repos/${input.repo}/issues`;
     const created = issueSchema.parse(await request(base, { method: "POST", token: await token(input.provider, input.host), body: { title: input.title, ...(input.provider === "gitlab" ? { description: input.body ?? "" } : { body: input.body ?? "", labels: input.labels ?? [], assignees: input.assignees ?? [] }) } }));
     return getIssue({ ...input, key: String(created.iid ?? created.number ?? "") });
+  }
+  if (input.provider === "azure") {
+    const patch = [{ op: "add", path: "/fields/System.Title", value: input.title }, ...(input.body?.trim() ? [{ op: "add", path: "/fields/System.Description", value: input.body }] : []), ...(input.labels?.length ? [{ op: "add", path: "/fields/System.Tags", value: input.labels.join("; ") }] : [])];
+    const created = z.object({ id: z.union([z.string(), z.number()]) }).parse(await azureRequest(input, "workitems/$Issue", "POST", patch, "application/json-patch+json"));
+    return getIssue({ ...input, key: String(created.id) });
+  }
+  if (input.provider === "jira") {
+    const project = (input.team ?? input.repo).trim();    if (!project) throw new Error("A Jira project key is required");
+    const created = z.object({ key: z.string() }).parse(await jiraRequest(input, "/issue", "POST", { fields: { project: { key: project }, issuetype: { name: "Task" }, summary: input.title, ...(input.body?.trim() ? { description: { type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text: input.body }] }] } } : {}), ...(input.labels?.length ? { labels: input.labels } : {}) } }));
+    return getIssue({ ...input, key: created.key });
+  }
+  if (input.provider === "tanstack") {
+    const created = z.object({ number: z.union([z.string(), z.number()]) }).parse(await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues`, { method: "POST", token: await token("tanstack"), body: { title: input.title, ...(input.body?.trim() ? { body: input.body } : {}) } }));
+    const key = String(created.number);
+    if (input.labels?.length) await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}/labels`, { method: "PUT", token: await token("tanstack"), body: { labels: input.labels } });
+    if (input.assignees?.length) await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}/assignees`, { method: "PUT", token: await token("tanstack"), body: { assignees: input.assignees } });
+    return getIssue({ ...input, key });
   }
   throw new Error(`Issue creation is not available for ${input.provider}`);
 }
@@ -247,6 +481,18 @@ export async function commentOnIssue(input: IssueCommentInput): Promise<void> {
     await request(`${base}/comments`, { method: "POST", token: await token(input.provider, input.host), body: { body: input.body } });
     return;
   }
+  if (input.provider === "azure") {
+    await azureRequest(input, `workitems/${keyOf(input)}/comments`, "POST", { text: input.body });
+    return;
+  }
+  if (input.provider === "jira") {
+    await jiraRequest(input, `/issue/${encodeURIComponent(keyOf(input))}/comment`, "POST", { body: { type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text: input.body }] }] }, ...(input.internal ? { properties: [{ key: "sd.public.comment", value: { internal: true } }] } : {}) });
+    return;
+  }
+  if (input.provider === "tanstack") {
+    await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${keyOf(input)}/comments`, { method: "POST", token: await token("tanstack"), body: { body: input.body } });
+    return;
+  }
   throw new Error(`Comments are not available for ${input.provider}`);
 }
 
@@ -270,6 +516,22 @@ export async function setIssueState(input: IssueStateInput): Promise<IssueDetail
   if (input.provider === "gitlab" || input.provider === "forgejo") {
     const base = input.provider === "gitlab" ? `${allowedUrl("gitlab", input.host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues/${key}` : `${allowedUrl("forgejo", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}`;
     await request(base, { method: "PATCH", token: await token(input.provider, input.host), body: input.provider === "gitlab" ? { state_event: input.state === "closed" ? "close" : "reopen" } : { state: input.state } });
+    return getIssue({ ...input, key });
+  }
+  if (input.provider === "azure") {
+    const state = input.state === "closed" ? "Closed" : "Active";
+    await azureRequest(input, `workitems/${key}`, "PATCH", [{ op: "replace", path: "/fields/System.State", value: state }], "application/json-patch+json");
+    return getIssue({ ...input, key });
+  }
+  if (input.provider === "jira") {
+    const transitions = z.object({ transitions: z.array(z.object({ id: z.string(), name: z.string(), to: z.object({ statusCategory: z.object({ key: z.string() }) }).optional() })) }).catch({ transitions: [] }).parse(await jiraRequest(input, `/issue/${encodeURIComponent(key)}/transitions`));
+    const wanted = transitions.transitions.find((transition) => (input.state === "closed" ? transition.to?.statusCategory?.key === "done" : transition.to?.statusCategory?.key !== "done" && transition.to?.statusCategory?.key !== undefined));
+    if (!wanted) throw new Error(`Jira has no transition to ${input.state}`);
+    await jiraRequest(input, `/issue/${encodeURIComponent(key)}/transitions`, "POST", { transition: { id: wanted.id } });
+    return getIssue({ ...input, key });
+  }
+  if (input.provider === "tanstack") {
+    await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}`, { method: "PATCH", token: await token("tanstack"), body: { state: input.state } });
     return getIssue({ ...input, key });
   }
   throw new Error(`State changes are not available for ${input.provider}`);

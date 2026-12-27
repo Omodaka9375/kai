@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listIssues, parseGitRemote } from "./api";
 
-type InvokeArgs = { url?: string; body?: number[]; method?: string; cmd?: string };
+type InvokeArgs = { url?: string; body?: number[]; method?: string; cmd?: string; headers?: Record<string, string> };
 type MockInvoke = (command: string, args?: InvokeArgs) => Promise<unknown>;
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -68,6 +68,89 @@ describe("issue API", () => {
     expect(requestBody?.query).toContain("state: $state");
     expect(requestBody?.variables).toEqual({ team: "ENG", state: { type: { nin: ["completed", "canceled", "duplicate"] } } });
     expect(requestBody?.query).toContain("pageInfo");
+  });
+
+  it("uses Azure DevOps WIQL and Basic auth", async () => {
+    let requestUrl = "";
+    let requestHeaders: Record<string, string> = {};
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return "pat-token";
+      if (command === "ai_http_request") {
+        requestUrl = String(options?.url);
+        requestHeaders = (options?.headers ?? {}) as Record<string, string>;
+        const body = JSON.parse(new TextDecoder().decode(new Uint8Array(options?.body ?? []))) as { query?: string };
+        if (body.query) return response({ workItems: [] });
+        return response([{ id: 1, fields: {} }]);
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const issues = await listIssues({ provider: "azure", repo: "org/project" });
+    expect(issues.items).toHaveLength(0);
+    expect(requestUrl).toContain("https://dev.azure.com/org/project/_apis/wit/wiql");
+    expect(requestHeaders.Authorization).toContain("Basic ");
+  });
+
+  it("uses Jira search/jql with Basic auth and project key", async () => {
+    let requestUrl = "";
+    let requestBody: { jql?: string } | undefined;
+    let requestHeaders: Record<string, string> = {};
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return JSON.stringify({ token: "t", email: "e@x.com" });
+      if (command === "ai_http_request") {
+        requestUrl = String(options?.url);
+        requestHeaders = (options?.headers ?? {}) as Record<string, string>;
+        requestBody = JSON.parse(new TextDecoder().decode(new Uint8Array(options?.body ?? []))) as { jql?: string };
+        return response({ issues: [], nextPageToken: null });
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    await listIssues({ provider: "jira", repo: "ENG", site: "team.atlassian.net" });
+    expect(requestUrl).toContain("https://team.atlassian.net/rest/api/3/search/jql");
+    expect(requestHeaders.Authorization).toContain("Basic ");
+    expect(requestBody?.jql).toContain("project = \"ENG\"");
+  });
+
+  it("uses GitCafe read-only issues endpoint", async () => {
+    let requestUrl = "";
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return "token";
+      if (command === "ai_http_request") {
+        requestUrl = String(options?.url);
+        return response({ items: [], next: null });
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const issues = await listIssues({ provider: "gitcafe", repo: "owner/repo" });
+    expect(issues.items).toHaveLength(0);
+    expect(requestUrl).toContain("https://git.cafe/api/repos/owner/repo/issues/");
+  });
+
+  it("uses TanStack Source issues endpoint", async () => {
+    let requestUrl = "";
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return "token";
+      if (command === "ai_http_request") {
+        requestUrl = String(options?.url);
+        return response({ items: [], next: null });
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const issues = await listIssues({ provider: "tanstack", repo: "owner/repo" });
+    expect(issues.items).toHaveLength(0);
+    expect(requestUrl).toContain("https://source.tanstack.com/api/v1/repos/owner/repo/issues");
+  });
+
+  it("refuses off-host tokens", async () => {
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return "token";
+      throw new Error(`unexpected command ${command}`);
+    });
+    await expect(listIssues({ provider: "gitlab", repo: "owner/repo", host: "evil.example.com" })).rejects.toThrow("not connected to this host");
   });
 
 });
