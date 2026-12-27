@@ -65,6 +65,7 @@ import {
   type SourceControlEntry,
 } from "./useSourceControlPanel";
 import { BranchSwitcher } from "./BranchSwitcher";
+import { IssuePanel } from "@/modules/issues/IssuePanel";
 
 type Props = {
   open: boolean;
@@ -177,6 +178,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
   const scm = useSourceControlPanel(open, sourceControl, onOpenDiff);
   const refreshAnimationRef = useRef<number | null>(null);
   const [refreshAnimating, setRefreshAnimating] = useState(false);
+  const [issuesOpen, setIssuesOpen] = useState(false);
 
   // Click-into-the-panel refresh: any pointerdown inside the panel is the
   // user "focusing" Source Control - refresh once (debounced by the App-
@@ -606,7 +608,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
     <TooltipProvider delayDuration={800} skipDelayDuration={300}>
       <aside
         data-source-control-panel
-        className="flex h-full min-w-0 flex-col bg-card/80 backdrop-blur [contain:layout_style]"
+        className="relative flex h-full min-w-0 flex-col bg-card/80 backdrop-blur [contain:layout_style]"
       >
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 pb-2.5 pt-3">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -682,6 +684,15 @@ export const SourceControlPanel = memo(function SourceControlPanel({
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            {scm.status ? (
+              <IconActionButton
+                label="Issues"
+                onClick={() => setIssuesOpen((value) => !value)}
+                side="bottom"
+              >
+                <HugeiconsIcon icon={FolderGitTwoIcon} size={14} strokeWidth={1.9} />
+              </IconActionButton>
+            ) : null}
             <IconActionButton
               label={
                 pullBusy
@@ -727,6 +738,12 @@ export const SourceControlPanel = memo(function SourceControlPanel({
             </IconActionButton>
           </div>
         </header>
+
+        {issuesOpen && scm.status ? (
+          <div className="absolute inset-x-0 bottom-0 top-[49px] z-10 overflow-hidden border-b border-border/50 bg-card">
+            <IssuePanel repoRoot={scm.status.repoRoot} onClose={() => setIssuesOpen(false)} />
+          </div>
+        ) : null}
 
         {scm.panelState === "loading" ? (
           <PanelCenter title="Loading repository" />
