@@ -18,9 +18,8 @@
 //! error state; nothing here can hang or crash the app. The frontend decides
 //! what "unavailable" means (fall back to API/Browser STT, disable TTS).
 
-use std::io::Write;
-#[cfg(any(windows, target_os = "linux"))]
 use std::io::Read;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -57,16 +56,28 @@ const PIPER_BIN_URL: &str =
 const PIPER_BIN_URL: &str =
     "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz";
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const LOCAL_VOICE_UNSUPPORTED: &str =
     "Local voice engines aren't available on macOS yet — use API mode (or Browser STT).";
 
 /// Quantized whisper models on the ggerganov HF repo (verified sizes:
 /// tiny.en 32MB, base.en 59.7MB, small.en 190MB).
 pub const STT_MODELS: &[(&str, &str, u64)] = &[
-    ("tiny.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin", 32_166_155),
-    ("base.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin", 59_721_011),
-    ("small.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin", 190_098_681),
+    (
+        "tiny.en",
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+        32_166_155,
+    ),
+    (
+        "base.en",
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin",
+        59_721_011,
+    ),
+    (
+        "small.en",
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin",
+        190_098_681,
+    ),
 ];
 
 /// Piper voices (en_US; verified: lessac-medium 63.2MB, amy-low 63.1MB).
@@ -118,7 +129,10 @@ fn model_path(dir: &Path, model: &str) -> PathBuf {
 
 fn voice_paths(dir: &Path, voice: &str) -> (PathBuf, PathBuf) {
     let base = dir.join(voice);
-    (base.with_extension("onnx"), format!("{}.onnx.json", base.display()).into())
+    (
+        base.with_extension("onnx"),
+        format!("{}.onnx.json", base.display()).into(),
+    )
 }
 
 fn whisper_cli_path(dir: &Path) -> PathBuf {
@@ -158,8 +172,30 @@ pub struct VoiceStatus {
 pub fn voice_status(app: tauri::AppHandle) -> Result<VoiceStatus, String> {
     let stt = stt_dir(&app)?;
     let tts = tts_dir(&app)?;
-    let stt_installed = whisper_cli_path(&stt).exists();
-    let tts_installed = piper_path(&tts).exists();
+    let stt_installed = {
+        #[cfg(target_os = "macos")]
+        {
+            STT_MODELS
+                .iter()
+                .any(|(name, _, _)| model_path(&stt, name).exists())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            whisper_cli_path(&stt).exists()
+        }
+    };
+    let tts_installed = {
+        #[cfg(target_os = "macos")]
+        {
+            TTS_VOICES
+                .iter()
+                .any(|(name, _, _)| voice_paths(&tts, name).0.exists())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            piper_path(&tts).exists()
+        }
+    };
     let stt_model = STT_MODELS
         .iter()
         .find(|(name, _, _)| model_path(&stt, name).exists())
@@ -196,12 +232,12 @@ async fn download_with_progress(
     on_event: &Channel<VoiceSetupEvent>,
     phase: &str,
 ) -> Result<(), String> {
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (url, dest, on_event, phase);
         unreachable!()
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(600))
@@ -209,7 +245,10 @@ async fn download_with_progress(
             .map_err(|e| e.to_string())?;
         let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
-            return Err(format!("download failed: HTTP {} from {url}", resp.status()));
+            return Err(format!(
+                "download failed: HTTP {} from {url}",
+                resp.status()
+            ));
         }
         let total = resp.content_length().unwrap_or(0);
         use futures_util::StreamExt;
@@ -275,7 +314,7 @@ fn extract_zip_flat(zip_path: &Path, dest: &Path, keep: &[&str]) -> Result<(), S
 /// SYMLINKS, the espeak-ng-data tree, and exec bits for engine binaries.
 #[cfg(target_os = "linux")]
 fn extract_tgz(tgz_path: &Path, dest: &Path, bins: &[&str]) -> Result<(), String> {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{symlink, PermissionsExt};
 
     let f = std::fs::File::open(tgz_path).map_err(|e| e.to_string())?;
     let gz = flate2::read::GzDecoder::new(f);
@@ -353,65 +392,88 @@ async fn setup_stt_inner(
     model: &str,
     on_event: &Channel<VoiceSetupEvent>,
 ) -> Result<(), String> {
-    // macOS: no standalone whisper.cpp CLI bundle exists upstream — local
-    // STT is Windows/Linux only.
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (app, model, on_event);
-        return Err(LOCAL_VOICE_UNSUPPORTED.to_string());
+        let (_, url, size) = STT_MODELS
+            .iter()
+            .find(|(name, _, _)| name == &model)
+            .ok_or_else(|| format!("unknown model \"{model}\""))?;
+        let dir = stt_dir(app)?;
+        let mpath = model_path(&dir, model);
+        if !mpath.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let _ = on_event.send(VoiceSetupEvent {
+                phase: "stt-model".into(),
+                downloaded: 0,
+                total: *size,
+                message: Some(format!("downloading {model} model…")),
+            });
+            download_with_progress(url, &mpath, on_event, "stt-model").await?;
+        }
+        let _ = on_event.send(VoiceSetupEvent {
+            phase: "done".into(),
+            downloaded: 0,
+            total: 0,
+            message: Some("local STT ready (whisper.cpp with Metal)".into()),
+        });
+        Ok(())
     }
     #[cfg(any(windows, target_os = "linux"))]
     {
-    let (_, url, size) = STT_MODELS
-        .iter()
-        .find(|(n, _, _)| n == &model)
-        .ok_or_else(|| format!("unknown model \"{model}\""))?;
-    let dir = stt_dir(app)?;
-    let tmp = dir.join("download.part");
+        let (_, url, size) = STT_MODELS
+            .iter()
+            .find(|(n, _, _)| n == &model)
+            .ok_or_else(|| format!("unknown model \"{model}\""))?;
+        let dir = stt_dir(app)?;
+        let tmp = dir.join("download.part");
 
-    // 1. Binary (skip if present).
-    if !whisper_cli_path(&dir).exists() {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        // 1. Binary (skip if present).
+        if !whisper_cli_path(&dir).exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let _ = on_event.send(VoiceSetupEvent {
+                phase: "stt-bin".into(),
+                downloaded: 0,
+                total: 0,
+                message: Some("downloading whisper.cpp…".into()),
+            });
+            download_with_progress(WHISPER_BIN_URL, &tmp, on_event, "stt-bin").await?;
+            #[cfg(windows)]
+            extract_zip_flat(
+                &tmp,
+                &dir,
+                &["whisper-cli.exe", "ggml.dll", "whisper.dll", "SDL2.dll"],
+            )?;
+            #[cfg(target_os = "linux")]
+            extract_tgz(&tmp, &dir, &["whisper-cli"])?;
+            let _ = std::fs::remove_file(&tmp);
+        }
+
+        // 2. Model.
+        let mpath = model_path(&dir, model);
+        if !mpath.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let _ = on_event.send(VoiceSetupEvent {
+                phase: "stt-model".into(),
+                downloaded: 0,
+                total: *size,
+                message: Some(format!("downloading {model} model…")),
+            });
+            download_with_progress(url, &mpath, on_event, "stt-model").await?;
+        }
+
+        // 3. Silero VAD (tiny, 885KB — always install; improves segmentation).
+        let vad = dir.join("ggml-silero-v5.1.2.bin");
+        if !vad.exists() {
+            let _ = download_with_progress(SILERO_URL, &vad, on_event, "stt-vad").await;
+        }
+
         let _ = on_event.send(VoiceSetupEvent {
-            phase: "stt-bin".into(),
+            phase: "done".into(),
             downloaded: 0,
             total: 0,
-            message: Some("downloading whisper.cpp…".into()),
+            message: Some("local STT ready".into()),
         });
-        download_with_progress(WHISPER_BIN_URL, &tmp, on_event, "stt-bin").await?;
-        #[cfg(windows)]
-        extract_zip_flat(&tmp, &dir, &["whisper-cli.exe", "ggml.dll", "whisper.dll", "SDL2.dll"])?;
-        #[cfg(target_os = "linux")]
-        extract_tgz(&tmp, &dir, &["whisper-cli"])?;
-        let _ = std::fs::remove_file(&tmp);
-    }
-
-    // 2. Model.
-    let mpath = model_path(&dir, model);
-    if !mpath.exists() {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let _ = on_event.send(VoiceSetupEvent {
-            phase: "stt-model".into(),
-            downloaded: 0,
-            total: *size,
-            message: Some(format!("downloading {model} model…")),
-        });
-        download_with_progress(url, &mpath, on_event, "stt-model").await?;
-    }
-
-    // 3. Silero VAD (tiny, 885KB — always install; improves segmentation).
-    let vad = dir.join("ggml-silero-v5.1.2.bin");
-    if !vad.exists() {
-        let _ = download_with_progress(SILERO_URL, &vad, on_event, "stt-vad").await;
-    }
-
-    let _ = on_event.send(VoiceSetupEvent {
-        phase: "done".into(),
-        downloaded: 0,
-        total: 0,
-        message: Some("local STT ready".into()),
-    });
-    Ok(())
+        Ok(())
     }
 }
 
@@ -435,63 +497,97 @@ async fn setup_tts_inner(
     voice: &str,
     on_event: &Channel<VoiceSetupEvent>,
 ) -> Result<(), String> {
-    // macOS: the rhasspy piper tarballs are broken upstream (missing
-    // libonnxruntime.dylib) — local TTS is Windows/Linux only.
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (app, voice, on_event);
-        return Err(LOCAL_VOICE_UNSUPPORTED.to_string());
+        let (_, url, size) = TTS_VOICES
+            .iter()
+            .find(|(name, _, _)| name == &voice)
+            .ok_or_else(|| format!("unknown voice \"{voice}\""))?;
+        let dir = tts_dir(app)?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let (vonnx, vjson) = voice_paths(&dir, voice);
+        if !vonnx.exists() {
+            let _ = on_event.send(VoiceSetupEvent {
+                phase: "tts-voice".into(),
+                downloaded: 0,
+                total: *size,
+                message: Some(format!("downloading {voice} voice…")),
+            });
+            download_with_progress(url, &vonnx, on_event, "tts-voice").await?;
+        }
+        let json_url = format!("{url}.json");
+        if !vjson.exists() {
+            let _ = download_with_progress(&json_url, &vjson, on_event, "tts-voice-json").await;
+        }
+        let _ = on_event.send(VoiceSetupEvent {
+            phase: "done".into(),
+            downloaded: 0,
+            total: 0,
+            message: Some("local TTS ready (Piper with ONNX Runtime)".into()),
+        });
+        Ok(())
     }
     #[cfg(any(windows, target_os = "linux"))]
     {
-    let (_, url, size) = TTS_VOICES
-        .iter()
-        .find(|(n, _, _)| n == &voice)
-        .ok_or_else(|| format!("unknown voice \"{voice}\""))?;
-    let dir = tts_dir(app)?;
-    let tmp = dir.join("download.part");
+        let (_, url, size) = TTS_VOICES
+            .iter()
+            .find(|(n, _, _)| n == &voice)
+            .ok_or_else(|| format!("unknown voice \"{voice}\""))?;
+        let dir = tts_dir(app)?;
+        let tmp = dir.join("download.part");
 
-    // 1. Binary + espeak data (skip if present).
-    if !piper_path(&dir).exists() {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        // 1. Binary + espeak data (skip if present).
+        if !piper_path(&dir).exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let _ = on_event.send(VoiceSetupEvent {
+                phase: "tts-bin".into(),
+                downloaded: 0,
+                total: 0,
+                message: Some("downloading Piper…".into()),
+            });
+            download_with_progress(PIPER_BIN_URL, &tmp, on_event, "tts-bin").await?;
+            #[cfg(windows)]
+            extract_zip_flat(
+                &tmp,
+                &dir,
+                &[
+                    "piper.exe",
+                    "espeak-ng.dll",
+                    "onnxruntime.dll",
+                    "onnxruntime_providers_shared.dll",
+                    "piper_phonemize.dll",
+                    "libtashkeel_model.ort",
+                ],
+            )?;
+            #[cfg(target_os = "linux")]
+            extract_tgz(&tmp, &dir, &["piper"])?;
+            let _ = std::fs::remove_file(&tmp);
+        }
+
+        // 2. Voice (onnx + onnx.json).
+        let (vonnx, vjson) = voice_paths(&dir, voice);
+        if !vonnx.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let _ = on_event.send(VoiceSetupEvent {
+                phase: "tts-voice".into(),
+                downloaded: 0,
+                total: *size,
+                message: Some(format!("downloading {voice} voice…")),
+            });
+            download_with_progress(url, &vonnx, on_event, "tts-voice").await?;
+        }
+        let json_url = format!("{url}.json");
+        if !vjson.exists() {
+            let _ = download_with_progress(&json_url, &vjson, on_event, "tts-voice-json").await;
+        }
+
         let _ = on_event.send(VoiceSetupEvent {
-            phase: "tts-bin".into(),
+            phase: "done".into(),
             downloaded: 0,
             total: 0,
-            message: Some("downloading Piper…".into()),
+            message: Some("local TTS ready".into()),
         });
-        download_with_progress(PIPER_BIN_URL, &tmp, on_event, "tts-bin").await?;
-        #[cfg(windows)]
-        extract_zip_flat(&tmp, &dir, &["piper.exe", "espeak-ng.dll", "onnxruntime.dll", "onnxruntime_providers_shared.dll", "piper_phonemize.dll", "libtashkeel_model.ort"])?;
-        #[cfg(target_os = "linux")]
-        extract_tgz(&tmp, &dir, &["piper"])?;
-        let _ = std::fs::remove_file(&tmp);
-    }
-
-    // 2. Voice (onnx + onnx.json).
-    let (vonnx, vjson) = voice_paths(&dir, voice);
-    if !vonnx.exists() {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let _ = on_event.send(VoiceSetupEvent {
-            phase: "tts-voice".into(),
-            downloaded: 0,
-            total: *size,
-            message: Some(format!("downloading {voice} voice…")),
-        });
-        download_with_progress(url, &vonnx, on_event, "tts-voice").await?;
-    }
-    let json_url = format!("{url}.json");
-    if !vjson.exists() {
-        let _ = download_with_progress(&json_url, &vjson, on_event, "tts-voice-json").await;
-    }
-
-    let _ = on_event.send(VoiceSetupEvent {
-        phase: "done".into(),
-        downloaded: 0,
-        total: 0,
-        message: Some("local TTS ready".into()),
-    });
-    Ok(())
+        Ok(())
     }
 }
 
@@ -516,119 +612,137 @@ pub async fn voice_transcribe(
     app: tauri::AppHandle,
     audio_base64: String,
 ) -> Result<String, String> {
-    // macOS: no local engine can be installed (see setup_stt_inner).
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (app, audio_base64);
-        return Err(LOCAL_VOICE_UNSUPPORTED.to_string());
+        let dir = stt_dir(&app)?;
+        let model = STT_MODELS
+            .iter()
+            .find(|(name, _, _)| model_path(&dir, name).exists())
+            .map(|(name, _, _)| name)
+            .ok_or_else(|| "no whisper model installed".to_string())?;
+        let path = model_path(&dir, model);
+        tokio::task::spawn_blocking(move || super::voice_macos::transcribe(&audio_base64, &path))
+            .await
+            .map_err(|e| e.to_string())?
     }
     #[cfg(any(windows, target_os = "linux"))]
     {
-    let dir = stt_dir(&app)?;
-    let cli = whisper_cli_path(&dir);
-    if !cli.exists() {
-        return Err("local STT not installed — run setup in Settings → Voice".into());
-    }
-    let model = STT_MODELS
-        .iter()
-        .find(|(n, _, _)| model_path(&dir, n).exists())
-        .map(|(n, _, _)| n.to_string())
-        .ok_or_else(|| "no whisper model installed".to_string())?;
-    let mpath = model_path(&dir, &model);
-    let vad = dir.join("ggml-silero-v5.1.2.bin");
+        let dir = stt_dir(&app)?;
+        let cli = whisper_cli_path(&dir);
+        if !cli.exists() {
+            return Err("local STT not installed — run setup in Settings → Voice".into());
+        }
+        let model = STT_MODELS
+            .iter()
+            .find(|(n, _, _)| model_path(&dir, n).exists())
+            .map(|(n, _, _)| n.to_string())
+            .ok_or_else(|| "no whisper model installed".to_string())?;
+        let mpath = model_path(&dir, &model);
+        let vad = dir.join("ggml-silero-v5.1.2.bin");
 
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(audio_base64.as_bytes())
-        .map_err(|e| format!("bad audio base64: {e}"))?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(audio_base64.as_bytes())
+            .map_err(|e| format!("bad audio base64: {e}"))?;
 
-    // Write the WAV to a temp file instead of piping to stdin: whisper-cli
-    // b5454's stdin path is broken on Windows — it reads the bytes but the
-    // transcript never reaches stdout (unless -of is also passed). File
-    // input transcribes correctly (verified end-to-end).
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_wav = std::env::temp_dir().join(format!("kai-stt-{}-{nanos}.wav", std::process::id()));
-    std::fs::write(&tmp_wav, &bytes).map_err(|e| format!("temp wav write: {e}"))?;
+        // Write the WAV to a temp file instead of piping to stdin: whisper-cli
+        // b5454's stdin path is broken on Windows — it reads the bytes but the
+        // transcript never reaches stdout (unless -of is also passed). File
+        // input transcribes correctly (verified end-to-end).
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_wav =
+            std::env::temp_dir().join(format!("kai-stt-{}-{nanos}.wav", std::process::id()));
+        std::fs::write(&tmp_wav, &bytes).map_err(|e| format!("temp wav write: {e}"))?;
 
-    let mut cmd = std::process::Command::new(&cli);
-    cmd.arg("-m").arg(&mpath)
-        .arg("-nt")           // no timestamps on stdout
-        .arg("-np")           // no prints (loading bar)
-        .arg("-l").arg("en")
-        .arg("-f").arg(&tmp_wav); // file input (stdin path is broken, see above)
-    // VAD improves long-clip segmentation (whisper.cpp ≥1.9, verified flags:
-    // --vad + --vad-model).
-    if vad.exists() {
-        cmd.arg("--vad").arg("--vad-model").arg(&vad);
-    }
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+        let mut cmd = std::process::Command::new(&cli);
+        cmd.arg("-m")
+            .arg(&mpath)
+            .arg("-nt") // no timestamps on stdout
+            .arg("-np") // no prints (loading bar)
+            .arg("-l")
+            .arg("en")
+            .arg("-f")
+            .arg(&tmp_wav); // file input (stdin path is broken, see above)
+                            // VAD improves long-clip segmentation (whisper.cpp ≥1.9, verified flags:
+                            // --vad + --vad-model).
+        if vad.exists() {
+            cmd.arg("--vad").arg("--vad-model").arg(&vad);
+        }
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
 
-    let run = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let result = (|| -> Result<String, String> {
-            let mut child = cmd.spawn().map_err(|e| format!("spawn whisper-cli: {e}"))?;
-            // Drain BOTH pipes on reader threads so a chatty stderr can never
-            // block the child while we poll for exit (the classic pipe
-            // deadlock of "wait without reading").
-            let mut out_pipe = child.stdout.take();
-            let mut err_pipe = child.stderr.take();
-            let out_thread = std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                if let Some(p) = out_pipe.as_mut() {
-                    let _ = p.read_to_end(&mut buf);
-                }
-                buf
-            });
-            let err_thread = std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                if let Some(p) = err_pipe.as_mut() {
-                    let _ = p.read_to_end(&mut buf);
-                }
-                buf
-            });
-            // WHISPER TIMEOUT (2026-12-24): wait_with_output() had no deadline.
-            // A runaway decode kept the child + this blocking thread alive
-            // forever (the frontend gave up at 120 s but the process leaked and
-            // the temp WAV stayed on disk). Poll with a hard cap, then KILL the
-            // child so the threads unwind and the file is removed.
-            let deadline = std::time::Instant::now() + Duration::from_secs(WHISPER_TIMEOUT_SECS);
-            let status = loop {
-                match child.try_wait().map_err(|e| format!("whisper-cli wait: {e}"))? {
-                    Some(st) => break st,
-                    None => {
-                        if std::time::Instant::now() >= deadline {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            return Err(format!(
-                                "whisper-cli timed out after {WHISPER_TIMEOUT_SECS}s (killed)"
-                            ));
-                        }
-                        std::thread::sleep(Duration::from_millis(50));
+        let run = tokio::task::spawn_blocking(move || -> Result<String, String> {
+            let result = (|| -> Result<String, String> {
+                let mut child = cmd.spawn().map_err(|e| format!("spawn whisper-cli: {e}"))?;
+                // Drain BOTH pipes on reader threads so a chatty stderr can never
+                // block the child while we poll for exit (the classic pipe
+                // deadlock of "wait without reading").
+                let mut out_pipe = child.stdout.take();
+                let mut err_pipe = child.stderr.take();
+                let out_thread = std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Some(p) = out_pipe.as_mut() {
+                        let _ = p.read_to_end(&mut buf);
                     }
+                    buf
+                });
+                let err_thread = std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Some(p) = err_pipe.as_mut() {
+                        let _ = p.read_to_end(&mut buf);
+                    }
+                    buf
+                });
+                // WHISPER TIMEOUT (2026-12-24): wait_with_output() had no deadline.
+                // A runaway decode kept the child + this blocking thread alive
+                // forever (the frontend gave up at 120 s but the process leaked and
+                // the temp WAV stayed on disk). Poll with a hard cap, then KILL the
+                // child so the threads unwind and the file is removed.
+                let deadline =
+                    std::time::Instant::now() + Duration::from_secs(WHISPER_TIMEOUT_SECS);
+                let status = loop {
+                    match child
+                        .try_wait()
+                        .map_err(|e| format!("whisper-cli wait: {e}"))?
+                    {
+                        Some(st) => break st,
+                        None => {
+                            if std::time::Instant::now() >= deadline {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                return Err(format!(
+                                    "whisper-cli timed out after {WHISPER_TIMEOUT_SECS}s (killed)"
+                                ));
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                    }
+                };
+                let out_bytes = out_thread.join().unwrap_or_default();
+                let err_bytes = err_thread.join().unwrap_or_default();
+                if !status.success() {
+                    let err = String::from_utf8_lossy(&err_bytes);
+                    return Err(format!(
+                        "whisper-cli failed: {}",
+                        err.trim().chars().take(400).collect::<String>()
+                    ));
                 }
-            };
-            let out_bytes = out_thread.join().unwrap_or_default();
-            let err_bytes = err_thread.join().unwrap_or_default();
-            if !status.success() {
-                let err = String::from_utf8_lossy(&err_bytes);
-                return Err(format!("whisper-cli failed: {}", err.trim().chars().take(400).collect::<String>()));
-            }
-            Ok(String::from_utf8_lossy(&out_bytes).trim().to_string())
-        })();
-        let _ = std::fs::remove_file(&tmp_wav);
-        result
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    Ok(run)
+                Ok(String::from_utf8_lossy(&out_bytes).trim().to_string())
+            })();
+            let _ = std::fs::remove_file(&tmp_wav);
+            result
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        Ok(run)
     }
 }
 
@@ -645,86 +759,107 @@ pub async fn voice_tts(
     // regardless of the user's selection (the Amy/Lessac bug).
     voice: Option<String>,
 ) -> Result<String, String> {
-    // macOS: no local engine can be installed (see setup_tts_inner).
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (app, text, voice);
-        return Err(LOCAL_VOICE_UNSUPPORTED.to_string());
+        let dir = tts_dir(&app)?;
+        let installed: Vec<String> = TTS_VOICES
+            .iter()
+            .filter(|(name, _, _)| voice_paths(&dir, name).0.exists())
+            .map(|(name, _, _)| name.to_string())
+            .collect();
+        let selected = match voice.as_deref() {
+            Some(name) if installed.iter().any(|item| item == name) => name.to_string(),
+            _ => installed
+                .first()
+                .cloned()
+                .ok_or_else(|| "no piper voice installed".to_string())?,
+        };
+        let (vonnx, vjson) = voice_paths(&dir, &selected);
+        tokio::task::spawn_blocking(move || super::voice_macos::synthesize(&text, &vonnx, &vjson))
+            .await
+            .map_err(|e| e.to_string())?
     }
     #[cfg(any(windows, target_os = "linux"))]
     {
-    let dir = tts_dir(&app)?;
-    let piper = piper_path(&dir);
-    if !piper.exists() {
-        return Err("local TTS not installed — run setup in Settings → Voice".into());
-    }
-    // Honor the caller's requested voice when it is actually installed.
-    // (Previously this picked the FIRST installed voice regardless of the
-    // user's selection — picking Amy with Lessac also on disk played Lessac.)
-    let installed: Vec<String> = TTS_VOICES
-        .iter()
-        .filter(|(n, _, _)| voice_paths(&dir, n).0.exists())
-        .map(|(n, _, _)| n.to_string())
-        .collect();
-    let selected = match voice.as_deref() {
-        Some(v) if installed.iter().any(|i| i == v) => v.to_string(),
-        _ => installed
-            .first()
-            .cloned()
-            .ok_or_else(|| "no piper voice installed".to_string())?,
-    };
-    let (vonnx, _) = voice_paths(&dir, &selected);
-    let espeak = dir.join("espeak-ng-data");
+        let dir = tts_dir(&app)?;
+        let piper = piper_path(&dir);
+        if !piper.exists() {
+            return Err("local TTS not installed — run setup in Settings → Voice".into());
+        }
+        // Honor the caller's requested voice when it is actually installed.
+        // (Previously this picked the FIRST installed voice regardless of the
+        // user's selection — picking Amy with Lessac also on disk played Lessac.)
+        let installed: Vec<String> = TTS_VOICES
+            .iter()
+            .filter(|(n, _, _)| voice_paths(&dir, n).0.exists())
+            .map(|(n, _, _)| n.to_string())
+            .collect();
+        let selected = match voice.as_deref() {
+            Some(v) if installed.iter().any(|i| i == v) => v.to_string(),
+            _ => installed
+                .first()
+                .cloned()
+                .ok_or_else(|| "no piper voice installed".to_string())?,
+        };
+        let (vonnx, _) = voice_paths(&dir, &selected);
+        let espeak = dir.join("espeak-ng-data");
 
-    // Piper must write to a real FILE, not stdout: on Windows its `-f -`
-    // stdout stream is opened in text mode and every 0x0A byte becomes
-    // 0x0D 0x0A — the WAV arrives as full-scale static. Same text to `-f
-    // <file>` transcribes perfectly through whisper (verified).
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_out = std::env::temp_dir().join(format!("kai-tts-{}-{nanos}.wav", std::process::id()));
+        // Piper must write to a real FILE, not stdout: on Windows its `-f -`
+        // stdout stream is opened in text mode and every 0x0A byte becomes
+        // 0x0D 0x0A — the WAV arrives as full-scale static. Same text to `-f
+        // <file>` transcribes perfectly through whisper (verified).
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_out =
+            std::env::temp_dir().join(format!("kai-tts-{}-{nanos}.wav", std::process::id()));
 
-    let mut cmd = std::process::Command::new(&piper);
-    cmd.arg("--model").arg(&vonnx)
-        .arg("--espeak_data").arg(&espeak)
-        .arg("-q")
-        .arg("-f").arg(&tmp_out);
-    cmd.stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+        let mut cmd = std::process::Command::new(&piper);
+        cmd.arg("--model")
+            .arg(&vonnx)
+            .arg("--espeak_data")
+            .arg(&espeak)
+            .arg("-q")
+            .arg("-f")
+            .arg(&tmp_out);
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
 
-    let run = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        use std::io::Write as _;
-        let result = (|| -> Result<String, String> {
-            let mut child = cmd.spawn().map_err(|e| format!("spawn piper: {e}"))?;
-            {
-                let mut stdin = child.stdin.take().ok_or("no stdin")?;
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            let out = child
-                .wait_with_output()
-                .map_err(|e| format!("piper run: {e}"))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr);
-                return Err(format!("piper failed: {}", err.trim().chars().take(400).collect::<String>()));
-            }
-            let wav = std::fs::read(&tmp_out)
-                .map_err(|e| format!("piper output missing: {e}"))?;
-            Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
-        })();
-        let _ = std::fs::remove_file(&tmp_out);
-        result
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    Ok(run)
+        let run = tokio::task::spawn_blocking(move || -> Result<String, String> {
+            use std::io::Write as _;
+            let result = (|| -> Result<String, String> {
+                let mut child = cmd.spawn().map_err(|e| format!("spawn piper: {e}"))?;
+                {
+                    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                let out = child
+                    .wait_with_output()
+                    .map_err(|e| format!("piper run: {e}"))?;
+                if !out.status.success() {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!(
+                        "piper failed: {}",
+                        err.trim().chars().take(400).collect::<String>()
+                    ));
+                }
+                let wav =
+                    std::fs::read(&tmp_out).map_err(|e| format!("piper output missing: {e}"))?;
+                Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+            })();
+            let _ = std::fs::remove_file(&tmp_out);
+            result
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        Ok(run)
     }
 }
 

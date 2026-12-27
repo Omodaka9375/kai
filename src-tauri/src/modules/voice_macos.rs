@@ -1,0 +1,108 @@
+//! macOS voice engines, implemented in-process with whisper.cpp and Piper ONNX.
+//!
+//! The frontend already records 16 kHz mono WAV. Keeping inference in the Rust
+//! process avoids the unavailable standalone CLI downloads and the broken macOS
+//! Piper binary archive.
+
+use std::io::Cursor;
+use std::path::Path;
+
+use base64::Engine as _;
+use piper_rs::Piper;
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+pub fn transcribe(wav_base64: &str, model_path: &Path) -> Result<String, String> {
+    let wav = base64::engine::general_purpose::STANDARD
+        .decode(wav_base64)
+        .map_err(|e| format!("invalid WAV data: {e}"))?;
+    let mut reader =
+        hound::WavReader::new(Cursor::new(wav)).map_err(|e| format!("invalid WAV: {e}"))?;
+    let spec = reader.spec();
+    if spec.sample_rate != 16_000 || spec.channels != 1 || spec.bits_per_sample != 16 {
+        return Err("local STT expects 16-bit PCM, 16 kHz mono WAV".into());
+    }
+    let samples: Vec<i16> = reader
+        .into_samples::<i16>()
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("invalid WAV samples: {e}"))?;
+    let mut audio = vec![0.0_f32; samples.len()];
+    whisper_rs::convert_integer_to_float_audio(&samples, &mut audio)
+        .map_err(|e| format!("WAV conversion failed: {e}"))?;
+
+    let context = WhisperContext::new_with_params(model_path, WhisperContextParameters::default())
+        .map_err(|e| format!("failed to load whisper model: {e}"))?;
+    let mut state = context
+        .create_state()
+        .map_err(|e| format!("failed to create whisper state: {e}"))?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 0 });
+    params.set_language(Some("en"));
+    params.set_single_segment(true);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    state
+        .full(params, &audio)
+        .map_err(|e| format!("whisper transcription failed: {e}"))?;
+    Ok(state
+        .as_iter()
+        .map(|segment| segment.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string())
+}
+
+pub fn synthesize(text: &str, model_path: &Path, config_path: &Path) -> Result<String, String> {
+    let mut piper = Piper::new(model_path, config_path)
+        .map_err(|e| format!("failed to load Piper voice: {e}"))?;
+    let (samples, sample_rate) = piper
+        .create(text, false, None, None, None, None)
+        .map_err(|e| format!("Piper synthesis failed: {e}"))?;
+    let wav = encode_wav(&samples, sample_rate);
+    Ok(base64::engine::general_purpose::STANDARD.encode(wav))
+}
+
+fn encode_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_size = (samples.len() * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_size as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_size).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_size.to_le_bytes());
+    for sample in samples {
+        let value = sample.clamp(-1.0, 1.0);
+        let pcm = if value < 0.0 {
+            (value * 32_768.0) as i16
+        } else {
+            (value * 32_767.0) as i16
+        };
+        wav.extend_from_slice(&pcm.to_le_bytes());
+    }
+    wav
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_wav;
+
+    #[test]
+    fn wav_header_is_pcm_mono() {
+        let wav = encode_wav(&[0.0, 1.0, -1.0], 22_050);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[20..22], &1_u16.to_le_bytes());
+        assert_eq!(&wav[22..24], &1_u16.to_le_bytes());
+        assert_eq!(&wav[24..28], &22_050_u32.to_le_bytes());
+        assert_eq!(wav.len(), 50);
+    }
+}
