@@ -593,8 +593,21 @@ export class AntigravityCliSession {
 
   private respondPermission(id: number | string, decision: AntigravityDecision, options: AcpPermissionOption[]): void {
     if (!this.handle || this.dead) return;
-    const chosen = options.find((o) => o.kind === decision) ?? options[0];
-    if (!chosen) return;
+    const rejecting = decision === "reject_once" || decision === "reject_always";
+    const chosen = options.find((o) => o.kind === decision)
+      ?? (rejecting
+        ? options.find((o) => o.kind === "reject_once" || o.kind === "reject_always")
+        : options.find((o) => o.kind.startsWith("allow")))
+      ?? (!rejecting ? options[0] : undefined);
+    if (!chosen) {
+      if (rejecting && this.handle && !this.dead) {
+        void native.cliAgentWrite(
+          this.handle,
+          acpResponse(id, { outcome: { outcome: "cancelled" } }),
+        ).catch(() => {});
+      }
+      return;
+    }
     void native.cliAgentWrite(
       this.handle,
       acpResponse(id, { outcome: { outcome: "selected", optionId: chosen.optionId } }),

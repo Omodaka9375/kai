@@ -40,7 +40,7 @@ import { normalizeHost, parsePage } from "./apiInternal";
 
 function allowedUrl(provider: IssueProvider, host: string | undefined, path: string): string {
   const normalized = normalizeHost(host, provider);
-  const publicHost = provider === "github" ? "github.com" : provider === "gitlab" ? "gitlab.com" : provider === "azure" ? "dev.azure.com" : provider === "linear" ? "linear.app" : provider === "jira" ? "atlassian.net" : provider === "tanstack" ? "source.tanstack.com" : provider === "gitcafe" ? "git.cafe" : "";
+  const publicHost = provider === "github" ? "github.com" : provider === "gitlab" ? "gitlab.com" : provider === "forgejo" ? "codeberg.org" : provider === "azure" ? "dev.azure.com" : provider === "linear" ? "linear.app" : provider === "jira" ? "atlassian.net" : provider === "tanstack" ? "source.tanstack.com" : provider === "gitcafe" ? "git.cafe" : "";
   const allowed = normalized === publicHost
     || (provider === "jira" && normalized.endsWith(".atlassian.net"))
     || (provider === "gitcafe" && ["git.cafe", "staging.git.cafe", ""].includes(normalized))
@@ -118,8 +118,9 @@ function repo(input: IssueListInput, expected: 2 | 3): string[] {
 }
 
 function keyOf(input: { key: string }): string {
-  const key = input.key.replace(/^#/, "");
+  const key = input.key.trim().replace(/^#/, "");
   if (!key) throw new Error("Issue key is required");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(key)) throw new Error("Invalid issue key");
   return key;
 }
 
@@ -136,9 +137,21 @@ async function listGitHub(input: IssueListInput): Promise<IssueListPage> {
   const state = input.state && input.state !== "all" ? `state=${input.state}` : "";
   const perPage = Math.min(input.limit ?? 50, 100);
   const page = parsePage(input.cursor);
-  const data = await githubRequest(input, `/issues?per_page=${perPage}&page=${page}&sort=updated&${state}`);
-  const items = z.array(issueSchema).parse(data).filter((issue) => issue.pull_request === undefined).map(normalizeIssue);
-  return { items, nextCursor: items.length === perPage ? String(page + 1) : null };
+  const query = input.query?.trim();
+  let raw: z.infer<typeof issueSchema>[];
+  if (query) {
+    const [owner, name] = repo(input, 2);
+    const host = normalizeHost(input.host, "github");
+    const base = host === "github.com" ? "https://api.github.com" : allowedUrl("github", host, "/api/v3");
+    const q = `repo:${owner}/${name} is:issue${input.state && input.state !== "all" ? ` is:${input.state}` : ""} ${query}`;
+    const data = await request(`${base}/search/issues?q=${encodeURIComponent(q)}&per_page=${perPage}&page=${page}`, { token: await token("github", host) });
+    raw = z.object({ items: z.array(issueSchema) }).parse(data).items;
+  } else {
+    const data = await githubRequest(input, `/issues?per_page=${perPage}&page=${page}&sort=updated&${state}`);
+    raw = z.array(issueSchema).parse(data);
+  }
+  const items = raw.filter((issue) => issue.pull_request === undefined).map(normalizeIssue);
+  return { items, nextCursor: raw.length === perPage ? String(page + 1) : null };
 }
 
 async function listGitLab(input: IssueListInput): Promise<IssueListPage> {
@@ -157,8 +170,9 @@ async function listForgejo(input: IssueListInput): Promise<IssueListPage> {
   const limit = Math.min(input.limit ?? 50, 50);
   const page = parsePage(input.cursor);
   const data = await request(`${allowedUrl("forgejo", host, "/api/v1")}/repos/${input.repo}/issues?type=issues&limit=${limit}&page=${page}&state=${input.state ?? "open"}`, { token: await token("forgejo", host) });
-  const items = z.array(issueSchema).parse(data).filter((issue) => issue.pull_request === undefined).map(normalizeIssue);
-  return { items, nextCursor: items.length === limit ? String(page + 1) : null };
+  const raw = z.array(issueSchema).parse(data);
+  const items = raw.filter((issue) => issue.pull_request === undefined).map(normalizeIssue);
+  return { items, nextCursor: raw.length === limit ? String(page + 1) : null };
 }
 
 /** ── Azure DevOps (work items). Scope is `organization/project`. PAT auth is Basic. ── */
@@ -227,17 +241,19 @@ async function listAzure(input: IssueListInput): Promise<IssueListPage> {
   }
   const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${azureQuoted(azureScope(input).project)}${stateClause}${typeClause}${textClause}${cursorClause} ORDER BY [System.ChangedDate] DESC, [System.Id] DESC`;
   const limit = Math.min(input.limit ?? 50, 100);
-  const wiql = z.object({ workItems: z.array(z.object({ id: z.union([z.string(), z.number()]) })) }).parse(await azureRequest(input, "wiql", "POST", { query }));
+  const wiql = z.object({ workItems: z.array(z.object({ id: z.union([z.string(), z.number()]) })) }).parse(await azureRequest(input, `wiql?$top=${limit + 1}`, "POST", { query }));
   const ids = wiql.workItems.map((item) => Number(item.id)).slice(0, limit);
   if (ids.length === 0) return { items: [], nextCursor: null };
   const fields = ["System.Id", "System.Title", "System.State", "System.CreatedDate", "System.ChangedDate", "System.CreatedBy", "System.AssignedTo", "System.Tags", "System.TeamProject"];
   const hydrated = z.array(z.record(z.string(), z.unknown())).parse(await azureRequest(input, "workitemsbatch", "POST", { ids, fields }));
-  const items = hydrated.map((raw) => azureIssue(raw, input));
+  const byId = new Map(hydrated.map((raw) => [String(raw.id), raw]));
+  const ordered = ids.map((id) => byId.get(String(id))).filter((raw): raw is Record<string, unknown> => raw !== undefined);
+  const items = ordered.map((raw) => azureIssue(raw, input));
   const more = wiql.workItems.length > limit;
+  const lastRaw = ordered[ordered.length - 1];
   const last = items[items.length - 1];
-  // The cursor needs the row's own changedDate; re-derive it from the hydrated fields.
-  const lastRaw = hydrated[hydrated.length - 1];
-  const lastDate = last && lastRaw ? azureDate((lastRaw.fields as Record<string, unknown> | undefined)?.["System.ChangedDate"]) : "";
+  const rawDate = (lastRaw?.fields as Record<string, unknown> | undefined)?.["System.ChangedDate"];
+  const lastDate = typeof rawDate === "string" ? rawDate.trim() : "";
   return { items, nextCursor: more && last && lastDate ? `${lastDate}|${last.id}` : null };
 }
 
@@ -286,13 +302,14 @@ export async function getIssue(input: IssueListInput & { key: string }): Promise
   }
   if (input.provider === "github") {
     const number = keyOf(input);
-    const [raw, comments] = await Promise.all([githubRequest(input, `/issues/${number}`), githubRequest(input, `/issues/${number}/comments`)]);
+    const encoded = encodeURIComponent(number);
+    const [raw, comments] = await Promise.all([githubRequest(input, `/issues/${encoded}`), githubRequest(input, `/issues/${encoded}/comments`)]);
     const issue = issueSchema.parse(raw);
     return { ...normalizeIssue(issue), body: issue.body ?? "", comments: z.array(commentSchema).parse(comments).map((comment) => ({ id: String(comment.id), body: comment.body ?? "", createdAt: comment.created_at ?? "", author: actor(comment.user ?? comment.author) })), states: [], events: [], linkedPullRequests: [] };
   }
   if (input.provider === "gitlab" || input.provider === "forgejo") {
     const number = keyOf(input);
-    const base = input.provider === "gitlab" ? `${allowedUrl("gitlab", input.host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues/${number}` : `${allowedUrl("forgejo", input.host, "/api/v1")}/repos/${input.repo}/issues/${number}`;
+    const base = input.provider === "gitlab" ? `${allowedUrl("gitlab", input.host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues/${encodeURIComponent(number)}` : `${allowedUrl("forgejo", input.host, "/api/v1")}/repos/${input.repo}/issues/${encodeURIComponent(number)}`;
     const apiToken = await token(input.provider, input.host);
     const raw = issueSchema.parse(await request(base, { token: apiToken }));
     const comments = z.array(commentSchema).parse(await request(`${base}/comments`, { token: apiToken })).map((comment) => ({ id: String(comment.id), body: comment.body ?? comment.description ?? "", createdAt: comment.created_at ?? "", author: actor(comment.user ?? comment.author) }));
@@ -362,7 +379,8 @@ async function listJira(input: IssueListInput): Promise<IssueListPage> {
   const project = input.team ?? input.repo;
   if (!project.trim()) throw new Error("A Jira project key is required");
   const stateClause = input.state === "open" ? ' AND statusCategory != Done' : input.state === "closed" ? ' AND statusCategory = Done' : "";
-  const jql = `project = ${JSON.stringify(project.trim())}${stateClause} ORDER BY updated DESC`;
+  const queryClause = input.query?.trim() ? ` AND text ~ ${JSON.stringify(input.query.trim())}` : "";
+  const jql = `project = ${JSON.stringify(project.trim())}${stateClause}${queryClause} ORDER BY updated DESC`;
   const result = z.object({ issues: z.array(z.record(z.string(), z.unknown())), nextPageToken: z.string().nullish() }).parse(await jiraRequest(input, "/search/jql", "POST", { jql, maxResults: Math.min(input.limit ?? 50, 100), ...(input.cursor ? { nextPageToken: input.cursor } : {}), fields: ["summary", "status", "reporter", "assignee", "labels", "created", "updated"] }));
   return { items: result.issues.map((entry) => jiraFields(entry, input)), nextCursor: result.nextPageToken ?? null };
 }
@@ -402,8 +420,8 @@ async function listGitCafe(input: IssueListInput): Promise<IssueListPage> {
 async function getGitCafeIssue(input: IssueListInput & { key: string }): Promise<IssueDetail> {
   const host = normalizeHost(input.host, "gitcafe");
   const key = keyOf(input);
-  const raw = issueSchema.parse(await request(`${allowedUrl("gitcafe", host, "/api")}/repos/${input.repo}/issues/${key}`, { token: await token("gitcafe", host) }));
-  const comments = z.array(commentSchema).parse(await request(`${allowedUrl("gitcafe", host, "/api")}/repos/${input.repo}/issues/${key}/comments/?limit=100`, { token: await token("gitcafe", host) })).map((comment) => ({ id: String(comment.id), body: comment.body ?? "", createdAt: comment.created_at ?? "", author: actor(comment.user ?? comment.author) }));
+  const raw = issueSchema.parse(await request(`${allowedUrl("gitcafe", host, "/api")}/repos/${input.repo}/issues/${encodeURIComponent(key)}`, { token: await token("gitcafe", host) }));
+  const comments = z.array(commentSchema).parse(await request(`${allowedUrl("gitcafe", host, "/api")}/repos/${input.repo}/issues/${encodeURIComponent(key)}/comments/?limit=100`, { token: await token("gitcafe", host) })).map((comment) => ({ id: String(comment.id), body: comment.body ?? "", createdAt: comment.created_at ?? "", author: actor(comment.user ?? comment.author) }));
   return { ...normalizeIssue(raw), body: raw.body ?? raw.description ?? "", comments, states: [], events: [], linkedPullRequests: [] };
 }
 
@@ -421,7 +439,7 @@ async function listTanStack(input: IssueListInput): Promise<IssueListPage> {
 
 async function getTanStackIssue(input: IssueListInput & { key: string }): Promise<IssueDetail> {
   const key = keyOf(input);
-  const raw = issueSchema.parse(await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}`, { token: await token("tanstack") }));
+  const raw = issueSchema.parse(await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${encodeURIComponent(key)}`, { token: await token("tanstack") }));
   return { ...normalizeIssue(raw), body: raw.body ?? raw.description ?? "", comments: [], states: [], events: [], linkedPullRequests: [] };
 }
 
@@ -458,8 +476,8 @@ export async function createIssue(input: IssueCreateInput): Promise<IssueDetail>
   if (input.provider === "tanstack") {
     const created = z.object({ number: z.union([z.string(), z.number()]) }).parse(await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues`, { method: "POST", token: await token("tanstack"), body: { title: input.title, ...(input.body?.trim() ? { body: input.body } : {}) } }));
     const key = String(created.number);
-    if (input.labels?.length) await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}/labels`, { method: "PUT", token: await token("tanstack"), body: { labels: input.labels } });
-    if (input.assignees?.length) await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}/assignees`, { method: "PUT", token: await token("tanstack"), body: { assignees: input.assignees } });
+    if (input.labels?.length) await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${encodeURIComponent(key)}/labels`, { method: "PUT", token: await token("tanstack"), body: { labels: input.labels } });
+    if (input.assignees?.length) await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${encodeURIComponent(key)}/assignees`, { method: "PUT", token: await token("tanstack"), body: { assignees: input.assignees } });
     return getIssue({ ...input, key });
   }
   throw new Error(`Issue creation is not available for ${input.provider}`);
@@ -517,7 +535,7 @@ export async function commentOnIssue(input: IssueCommentInput): Promise<void> {
 export async function setIssueState(input: IssueStateInput): Promise<IssueDetail> {
   const key = keyOf(input);
   if (input.provider === "github") {
-    await githubRequest(input, `/issues/${key}`, "PATCH", { state: input.state === "open" ? "open" : "closed" });
+    await githubRequest(input, `/issues/${encodeURIComponent(key)}`, "PATCH", { state: input.state === "open" ? "open" : "closed" });
     return getIssue({ ...input, key });
   }
   if (input.provider === "linear") {
@@ -532,7 +550,7 @@ export async function setIssueState(input: IssueStateInput): Promise<IssueDetail
     return getIssue({ ...input, key });
   }
   if (input.provider === "gitlab" || input.provider === "forgejo") {
-    const base = input.provider === "gitlab" ? `${allowedUrl("gitlab", input.host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues/${key}` : `${allowedUrl("forgejo", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}`;
+    const base = input.provider === "gitlab" ? `${allowedUrl("gitlab", input.host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues/${encodeURIComponent(key)}` : `${allowedUrl("forgejo", input.host, "/api/v1")}/repos/${input.repo}/issues/${encodeURIComponent(key)}`;
     await request(base, { method: "PATCH", token: await token(input.provider, input.host), body: input.provider === "gitlab" ? { state_event: input.state === "closed" ? "close" : "reopen" } : { state: input.state } });
     return getIssue({ ...input, key });
   }
@@ -549,7 +567,7 @@ export async function setIssueState(input: IssueStateInput): Promise<IssueDetail
     return getIssue({ ...input, key });
   }
   if (input.provider === "tanstack") {
-    await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${key}`, { method: "PATCH", token: await token("tanstack"), body: { state: input.state } });
+    await request(`${allowedUrl("tanstack", input.host, "/api/v1")}/repos/${input.repo}/issues/${encodeURIComponent(key)}`, { method: "PATCH", token: await token("tanstack"), body: { state: input.state } });
     return getIssue({ ...input, key });
   }
   throw new Error(`State changes are not available for ${input.provider}`);
@@ -559,7 +577,7 @@ export async function setIssueReaction(input: IssueReactionInput): Promise<void>
   const key = keyOf(input);
   if (input.provider === "github") {
     const content = input.content === "thumbs-up" ? "+1" : input.content === "thumbs-down" ? "-1" : input.content;
-    await githubRequest(input, `/issues/${key}/reactions`, "POST", { content });
+    await githubRequest(input, `/issues/${encodeURIComponent(key)}/reactions`, "POST", { content });
     return;
   }
   if (input.provider === "linear") {

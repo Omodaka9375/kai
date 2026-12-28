@@ -155,8 +155,21 @@ pub async fn ssh_list_hosts() -> Result<Vec<SshHost>, String> {
 }
 
 fn ssh_binary() -> Result<std::path::PathBuf, String> {
-    let exe = if cfg!(windows) { "ssh.exe" } else { "ssh" };
-    Ok(std::path::PathBuf::from(exe))
+    if cfg!(windows) {
+        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let candidate = std::path::PathBuf::from(system_root).join("System32\\OpenSSH\\ssh.exe");
+        if candidate.exists() {
+            return Ok(candidate);
+        }
+        return Ok(std::path::PathBuf::from("ssh.exe"));
+    }
+    for candidate in ["/usr/bin/ssh", "/bin/ssh", "/usr/local/bin/ssh"] {
+        let path = std::path::PathBuf::from(candidate);
+        if path.exists() {
+            return Ok(path);
+        }
+    }
+    Ok(std::path::PathBuf::from("ssh"))
 }
 
 fn run_ssh_with_timeout(
@@ -325,13 +338,26 @@ pub(crate) fn parse_tailscale_status(text: &str) -> Result<TailscaleStatus, Stri
     })
 }
 
+fn tailscale_binary() -> std::path::PathBuf {
+    if cfg!(windows) {
+        let candidate = std::path::PathBuf::from("C:\\Program Files\\Tailscale\\tailscale.exe");
+        if candidate.exists() {
+            return candidate;
+        }
+        return std::path::PathBuf::from("tailscale.exe");
+    }
+    for candidate in ["/usr/local/bin/tailscale", "/usr/bin/tailscale", "/opt/homebrew/bin/tailscale"] {
+        let path = std::path::PathBuf::from(candidate);
+        if path.exists() {
+            return path;
+        }
+    }
+    std::path::PathBuf::from("tailscale")
+}
+
 #[tauri::command]
 pub async fn tailscale_status() -> Result<TailscaleStatus, String> {
-    let exe = if cfg!(windows) {
-        "tailscale.exe"
-    } else {
-        "tailscale"
-    };
+    let exe = tailscale_binary();
     let out = std::process::Command::new(exe)
         .args(["status", "--json"])
         .output()

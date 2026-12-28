@@ -101,26 +101,34 @@ function fileExt(path: string): string {
   return dot === -1 ? "" : path.slice(dot + 1).toLowerCase();
 }
 
-/** Read binary file via Rust and return a blob URL. */
-function useBlobUrl(path: string, mime: string, enabled: boolean): string | null {
+/** Read binary file via Rust and return a blob URL or a surfaced error. */
+function useBlobUrl(path: string, mime: string, enabled: boolean): { url: string | null; error: string | null } {
   const runtime = useProjectRuntime();
   const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!enabled) return;
+    let cancelled = false;
     let revoke: string | null = null;
+    setUrl(null);
+    setError(null);
     invoke<number[]>("fs_read_file_bytes", { path, workspace: runtime?.env ?? currentWorkspaceEnv() })
       .then((bytes) => {
+        if (cancelled) return;
         const blob = new Blob([new Uint8Array(bytes)], { type: mime });
         const u = URL.createObjectURL(blob);
         revoke = u;
         setUrl(u);
       })
-      .catch(() => setUrl(null));
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+      });
     return () => {
+      cancelled = true;
       if (revoke) URL.revokeObjectURL(revoke);
     };
   }, [path, mime, enabled]);
-  return url;
+  return { url, error };
 }
 
 export type EditorPaneHandle = {
@@ -724,18 +732,21 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
 
 function BinaryPreview({ path, ext }: { path: string; ext: string }) {
   const mime = MIME_MAP[ext] ?? "application/octet-stream";
-  const url = useBlobUrl(path, mime, true);
+  const isBrowserImage = IMAGE_EXTS.has(ext) && !["tif", "tiff", "heic", "heif"].includes(ext);
+  const { url, error } = useBlobUrl(path, mime, isBrowserImage || AUDIO_EXTS.has(ext) || VIDEO_EXTS.has(ext) || ext === PDF_EXT);
 
+  if (["tif", "tiff", "heic", "heif"].includes(ext)) {
+    return <ImagePreview path={path} ext={ext} />;
+  }
+  if (error) {
+    return <div role="alert" className="p-6 text-sm text-destructive">{error}</div>;
+  }
   if (!url) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
         Loading preview…
       </div>
     );
-  }
-
-  if (["tif", "tiff", "heic", "heif"].includes(ext)) {
-    return <ImagePreview path={path} ext={ext} />;
   }
   if (AUDIO_EXTS.has(ext)) {
     return (

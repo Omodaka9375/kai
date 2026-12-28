@@ -495,7 +495,7 @@ fn control_token(app: &tauri::AppHandle) -> Option<String> {
 /// user-profile ACL). Uses the same "from the first byte" spirit as the unix
 /// 0600 path: the DACL is set immediately after the write, inside this call.
 #[cfg(windows)]
-fn harden_token_file_acl(path: &std::path::Path) -> bool {
+pub(crate) fn harden_token_file_acl(path: &std::path::Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{

@@ -128,6 +128,17 @@ fn chars_start_with_ci(chars: &[char], at: usize, pat: &str) -> bool {
 /// Prefix tests now compare in place against the char slice (no allocation),
 /// so a scrub is one linear pass.
 pub(crate) fn scrub(input: &str) -> String {
+    scrub_impl(input, true)
+}
+
+/// Transcript archives: keep credential prefixes and assignments redacted,
+/// but do not redact ordinary 32+ hex digests (git SHAs, hashes) from the
+/// verbatim transcript.
+pub(crate) fn scrub_archive(input: &str) -> String {
+    scrub_impl(input, false)
+}
+
+fn scrub_impl(input: &str, redact_hex: bool) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len());
     let key_names = [
@@ -162,7 +173,7 @@ pub(crate) fn scrub(input: &str) -> String {
         }
 
         // Long hex runs (32+ chars) → digest-shaped secrets.
-        if is_hex(chars[i]) {
+        if redact_hex && is_hex(chars[i]) {
             let mut j = i;
             while j < chars.len() && is_hex(chars[j]) {
                 j += 1;

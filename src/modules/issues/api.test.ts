@@ -177,11 +177,11 @@ describe("issue API", () => {
     });
     const page = await listIssues({ provider: "azure", repo: "org/project", limit: 1 });
     expect(queries[0]).not.toContain("[System.ChangedDate] <");
-    expect(page.items).toHaveLength(2);
-    expect(page.nextCursor).toBe("2026-12-28T09:00:00Z|8");
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBe("2026-12-28T10:00:00.000Z|9");
     const next = await listIssues({ provider: "azure", repo: "org/project", limit: 1, cursor: page.nextCursor! });
-    expect(queries[1]).toContain("[System.ChangedDate] < '2026-12-28T09:00:00Z'");
-    expect(queries[1]).toContain("[System.Id] < 8");
+    expect(queries[1]).toContain("[System.ChangedDate] < '2026-12-28T10:00:00.000Z'");
+    expect(queries[1]).toContain("[System.Id] < 9");
     void next;
   });
 

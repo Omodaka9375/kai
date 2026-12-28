@@ -58,6 +58,7 @@ fn rate_limited() -> bool {
 struct RequestHead {
     request_line: String,
     content_length: usize,
+    chunked: bool,
     /// Delivery id from a provider header (X-GitHub-Delivery, X-Kai-Delivery-Id
     /// or X-Request-Id). Retries carry the same id - the webview dedups on it.
     delivery_id: Option<String>,
@@ -77,6 +78,7 @@ fn header_delivery_id(name_lower: &str, value: &str) -> Option<String> {
 fn read_headers(reader: &mut BufReader<std::net::TcpStream>) -> Option<RequestHead> {
     let mut request_line = String::new();
     let mut content_length = 0usize;
+    let mut chunked = false;
     let mut delivery_id = None;
     // Bounded header read: 16 KiB of headers is plenty for webhook posts.
     let mut budget = 16 * 1024u64;
@@ -100,6 +102,8 @@ fn read_headers(reader: &mut BufReader<std::net::TcpStream>) -> Option<RequestHe
                     let name_lower = name.trim().to_ascii_lowercase();
                     if name_lower == "content-length" {
                         content_length = value.trim().parse().unwrap_or(0);
+                    } else if name_lower == "transfer-encoding" {
+                        chunked = value.to_ascii_lowercase().contains("chunked");
                     } else if delivery_id.is_none() {
                         delivery_id = header_delivery_id(&name_lower, value);
                     }
@@ -110,6 +114,7 @@ fn read_headers(reader: &mut BufReader<std::net::TcpStream>) -> Option<RequestHe
     Some(RequestHead {
         request_line,
         content_length,
+        chunked,
         delivery_id,
     })
 }
@@ -126,8 +131,96 @@ fn respond(stream: &mut std::net::TcpStream, status: u16, reason: &str, body: &s
 fn parse_request_line(line: &str) -> Option<(String, String)> {
     let mut parts = line.split_whitespace();
     let method = parts.next()?.to_string();
-    let path = parts.next()?.to_string();
+    let path = parts.next()?.split("?").next()?.to_string();
     Some((method, path))
+}
+
+fn write_secret_file(path: &std::path::Path, value: &str) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("write secret file: {e}"))?;
+        file.write_all(value.as_bytes())
+            .map_err(|e| format!("write secret file: {e}"))?;
+        drop(file);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("protect secret file: {e}"))?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        std::fs::write(path, value).map_err(|e| format!("write secret file: {e}"))?;
+        if !crate::modules::control::harden_token_file_acl(path) {
+            log::warn!("webhook: could not tighten kai-hook-secret ACL");
+        }
+        Ok(())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::fs::write(path, value).map_err(|e| format!("write secret file: {e}"))
+    }
+}
+
+fn handle_webhook_connection(mut stream: std::net::TcpStream, expected_path: &str, app: &tauri::AppHandle) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let Ok(read_stream) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(read_stream);
+
+    let Some(head) = read_headers(&mut reader) else {
+        respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
+        return;
+    };
+    let content_length = head.content_length;
+    let Some((method, path)) = parse_request_line(&head.request_line) else {
+        respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
+        return;
+    };
+    if path != expected_path {
+        respond(&mut stream, 404, "Not Found", "{\"ok\":false}");
+        return;
+    }
+    if method == "GET" || method == "HEAD" {
+        respond(&mut stream, 204, "No Content", "");
+        return;
+    }
+    if method != "POST" {
+        respond(&mut stream, 405, "Method Not Allowed", "{\"ok\":false}");
+        return;
+    }
+    if head.chunked {
+        respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
+        return;
+    }
+    if rate_limited() {
+        respond(&mut stream, 429, "Too Many Requests", "{\"ok\":false}");
+        return;
+    }
+    if content_length > BODY_CAP {
+        respond(&mut stream, 413, "Payload Too Large", "{\"ok\":false}");
+        return;
+    }
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 && reader.read_exact(&mut body).is_err() {
+        respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
+        return;
+    }
+    let payload = String::from_utf8_lossy(&body).to_string();
+    let event = serde_json::json!({
+        "method": method,
+        "payload": payload,
+        "deliveryId": head.delivery_id,
+    });
+    if let Err(e) = app.emit("kai-webhook", &event) {
+        log::warn!("webhook: emit failed: {e}");
+    }
+    respond(&mut stream, 200, "OK", "{\"ok\":true}");
 }
 
 /// Already-running port (idempotency latch, mirrors control_socket_start).
@@ -152,83 +245,32 @@ pub fn webhook_server_start(app: tauri::AppHandle) -> Result<u16, String> {
     let secret = generate_secret();
     std::fs::write(dir.join("kai-hook-port"), port.to_string())
         .map_err(|e| format!("write port file: {e}"))?;
-    std::fs::write(dir.join("kai-hook-secret"), &secret)
-        .map_err(|e| format!("write secret file: {e}"))?;
+    write_secret_file(&dir.join("kai-hook-secret"), &secret)?;
     *RUNNING_PORT.lock().unwrap_or_else(|p| p.into_inner()) = Some(port);
     log::info!("webhook: listening on 127.0.0.1:{port}, secret path /kai-hook/<secret>");
 
     let expected_path = format!("/kai-hook/{secret}");
     std::thread::spawn(move || {
         static ACTIVE: AtomicU64 = AtomicU64::new(0);
+        struct SlotGuard;
+        impl Drop for SlotGuard {
+            fn drop(&mut self) {
+                ACTIVE.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
         for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { continue };
+            let Ok(stream) = stream else { continue };
             if ACTIVE.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
                 ACTIVE.fetch_sub(1, Ordering::SeqCst);
                 continue;
             }
-            struct SlotGuard;
-            impl Drop for SlotGuard {
-                fn drop(&mut self) {
-                    ACTIVE.fetch_sub(1, Ordering::SeqCst);
-                }
-            }
-            let _slot = SlotGuard;
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-            let Ok(read_stream) = stream.try_clone() else { continue };
-            let mut reader = BufReader::new(read_stream);
-
-            let Some(head) = read_headers(&mut reader) else {
-                respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
-                continue;
-            };
-            let content_length = head.content_length;
-            let Some((method, path)) = parse_request_line(&head.request_line) else {
-                respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
-                continue;
-            };
-
-            if path != expected_path {
-                // Do not confirm or deny existence - uniform 404.
-                respond(&mut stream, 404, "Not Found", "{\"ok\":false}");
-                continue;
-            }
-            // Health check first: GET/HEAD probes must not eat the POST
-            // rate-limit budget (2026-12-28 review nit).
-            if method == "GET" || method == "HEAD" {
-                respond(&mut stream, 204, "No Content", "");
-                continue;
-            }
-            if rate_limited() {
-                respond(&mut stream, 429, "Too Many Requests", "{\"ok\":false}");
-                continue;
-            }
-            if method != "POST" {
-                respond(&mut stream, 405, "Method Not Allowed", "{\"ok\":false}");
-                continue;
-            }
-
-            let clamped = content_length.min(BODY_CAP);
-            let mut body = vec![0u8; clamped];
-            if clamped > 0 && reader.read_exact(&mut body).is_err() {
-                respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
-                continue;
-            }
-            if content_length > BODY_CAP {
-                // Drain what fits, reject the delivery (T3 parity: > 1 MiB).
-                respond(&mut stream, 413, "Payload Too Large", "{\"ok\":false}");
-                continue;
-            }
-            let payload = String::from_utf8_lossy(&body).to_string();
-            let event = serde_json::json!({
-                "method": method,
-                "payload": payload,
-                "deliveryId": head.delivery_id,
+            let slot = SlotGuard;
+            let app = app.clone();
+            let expected_path = expected_path.clone();
+            std::thread::spawn(move || {
+                let _slot = slot;
+                handle_webhook_connection(stream, &expected_path, &app);
             });
-            if let Err(e) = app.emit("kai-webhook", &event) {
-                log::warn!("webhook: emit failed: {e}");
-            }
-            respond(&mut stream, 200, "OK", "{\"ok\":true}");
         }
     });
     Ok(port)

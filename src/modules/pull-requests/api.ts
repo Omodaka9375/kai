@@ -117,7 +117,13 @@ const PUBLIC_HOSTS: Record<PullRequestProvider, string> = {
 
 function allowedHost(provider: PullRequestProvider, host: string | undefined): string {
   const normalized = normalizeHost(host, provider);
-  return normalized;
+  const publicHost = provider === "github" ? "github.com" : provider === "gitlab" ? "gitlab.com" : provider === "forgejo" ? "codeberg.org" : provider === "azure" ? "dev.azure.com" : provider === "gitcafe" ? "git.cafe" : provider === "tanstack" ? "source.tanstack.com" : "";
+  const allowed =
+    normalized === "" ||
+    normalized === publicHost ||
+    (provider === "gitcafe" && normalized === "staging.git.cafe");
+  if (!allowed) throw new Error(`${provider} is not connected to this host`);
+  return normalized || publicHost;
 }
 
 async function tokenOf(provider: PullRequestProvider, host?: string): Promise<string | undefined> {

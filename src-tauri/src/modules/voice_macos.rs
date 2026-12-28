@@ -6,13 +6,16 @@
 
 use std::io::Cursor;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
 use base64::Engine as _;
 use piper_rs::Piper;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+static WHISPER_CONTEXT: OnceLock<Mutex<Option<(std::path::PathBuf, Arc<WhisperContext>)>>> = OnceLock::new();
+static WHISPER_DECODE: Mutex<()> = Mutex::new(());
 
 /// Hard cap on one in-process decode. Mirrors the CLI path's
 /// WHISPER_TIMEOUT_SECS (110 s) so the UI gets the same "timed out" error
@@ -60,8 +63,26 @@ fn transcribe_inner(wav_base64: &str, model_path: &Path) -> Result<String, Strin
     whisper_rs::convert_integer_to_float_audio(&samples, &mut audio)
         .map_err(|e| format!("WAV conversion failed: {e}"))?;
 
-    let context = WhisperContext::new_with_params(model_path, WhisperContextParameters::default())
-        .map_err(|e| format!("failed to load whisper model: {e}"))?;
+    let cache = WHISPER_CONTEXT.get_or_init(|| Mutex::new(None));
+    let context = {
+        let mut guard = cache.lock().map_err(|_| "whisper model cache poisoned".to_string())?;
+        let needs_load = guard
+            .as_ref()
+            .map(|(path, _)| path != model_path)
+            .unwrap_or(true);
+        if needs_load {
+            let loaded = WhisperContext::new_with_params(
+                model_path,
+                WhisperContextParameters::default(),
+            )
+            .map_err(|e| format!("failed to load whisper model: {e}"))?;
+            *guard = Some((model_path.to_path_buf(), Arc::new(loaded)));
+        }
+        guard.as_ref().map(|(_, context)| Arc::clone(context)).expect("whisper context loaded")
+    };
+    let _decode = WHISPER_DECODE
+        .lock()
+        .map_err(|_| "whisper decoder lock poisoned".to_string())?;
     let mut state = context
         .create_state()
         .map_err(|e| format!("failed to create whisper state: {e}"))?;

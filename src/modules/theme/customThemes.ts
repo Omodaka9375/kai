@@ -50,11 +50,13 @@ export function stripCssComments(css: string): string {
  */
 export function sanitizeCustomCss(css: string): string | null {
   const clean = stripCssComments(css);
+  // CSS escapes can decode into @import/url( after these regex scans.
+  if (/\\/.test(clean)) return null;
   if (/@import\b/i.test(clean)) return null;
   // url(...) with anything but data: or #…
   if (/url\(\s*(?!["']?(?:data:|#))/i.test(clean)) return null;
-  // image-set with non-data sources
-  if (/-webkit-image-set\([^)]*url\(\s*(?!["']?data:)/i.test(clean)) return null;
+  // image-set / cross-fade can embed remote sources without a raw url( prefix.
+  if (/(?:-webkit-)?image-set\s*\(|cross-fade\s*\(/i.test(clean)) return null;
   return clean;
 }
 

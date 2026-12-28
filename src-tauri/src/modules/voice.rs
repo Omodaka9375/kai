@@ -246,7 +246,7 @@ async fn download_with_progress(
     dest: &Path,
     on_event: &Channel<VoiceSetupEvent>,
     phase: &str,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (url, dest, on_event, phase);
@@ -282,7 +282,7 @@ async fn download_with_progress(
             });
         }
         file.flush().map_err(|e| e.to_string())?;
-        Ok(())
+        Ok(downloaded)
     }
 }
 
@@ -290,12 +290,12 @@ async fn download_with_progress(
 /// one `sweep_stale_voice_parts` cleans at boot, and the atomic rename keeps a
 /// half-downloaded model/voice from ever reading as installed (macOS loads
 /// these files directly — a truncated .bin fails at inference time, not here).
-#[cfg(target_os = "macos")]
 async fn download_atomic(
     url: &str,
     dest: &Path,
     on_event: &Channel<VoiceSetupEvent>,
     phase: &str,
+    expected_size: Option<u64>,
 ) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -304,9 +304,20 @@ async fn download_atomic(
     part.push(".part");
     let part = PathBuf::from(part);
     let downloaded = download_with_progress(url, &part, on_event, phase).await;
-    if let Err(err) = downloaded {
-        let _ = std::fs::remove_file(&part);
-        return Err(err);
+    let size = match downloaded {
+        Ok(size) => size,
+        Err(err) => {
+            let _ = std::fs::remove_file(&part);
+            return Err(err);
+        }
+    };
+    if let Some(expected) = expected_size {
+        if size != expected {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!(
+                "download size mismatch: expected {expected} bytes, got {size}"
+            ));
+        }
     }
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
 }
@@ -448,7 +459,7 @@ async fn setup_stt_inner(
                 total: *size,
                 message: Some(format!("downloading {model} model…")),
             });
-            download_atomic(url, &mpath, on_event, "stt-model").await?;
+            download_atomic(url, &mpath, on_event, "stt-model", Some(*size)).await?;
         }
         let _ = on_event.send(VoiceSetupEvent {
             phase: "done".into(),
@@ -498,13 +509,13 @@ async fn setup_stt_inner(
                 total: *size,
                 message: Some(format!("downloading {model} model…")),
             });
-            download_with_progress(url, &mpath, on_event, "stt-model").await?;
+            download_atomic(url, &mpath, on_event, "stt-model", Some(*size)).await?;
         }
 
         // 3. Silero VAD (tiny, 885KB — always install; improves segmentation).
         let vad = dir.join("ggml-silero-v5.1.2.bin");
         if !vad.exists() {
-            let _ = download_with_progress(SILERO_URL, &vad, on_event, "stt-vad").await;
+            let _ = download_atomic(SILERO_URL, &vad, on_event, "stt-vad", None).await;
         }
 
         let _ = on_event.send(VoiceSetupEvent {
@@ -553,11 +564,11 @@ async fn setup_tts_inner(
                 total: *size,
                 message: Some(format!("downloading {voice} voice…")),
             });
-            download_atomic(url, &vonnx, on_event, "tts-voice").await?;
+            download_atomic(url, &vonnx, on_event, "tts-voice", Some(*size)).await?;
         }
         let json_url = format!("{url}.json");
         if !vjson.exists() {
-            download_atomic(&json_url, &vjson, on_event, "tts-voice-json").await?;
+            download_atomic(&json_url, &vjson, on_event, "tts-voice-json", None).await?;
         }
         let _ = on_event.send(VoiceSetupEvent {
             phase: "done".into(),
@@ -614,11 +625,11 @@ async fn setup_tts_inner(
                 total: *size,
                 message: Some(format!("downloading {voice} voice…")),
             });
-            download_with_progress(url, &vonnx, on_event, "tts-voice").await?;
+            download_atomic(url, &vonnx, on_event, "tts-voice", Some(*size)).await?;
         }
         let json_url = format!("{url}.json");
         if !vjson.exists() {
-            let _ = download_with_progress(&json_url, &vjson, on_event, "tts-voice-json").await;
+            let _ = download_atomic(&json_url, &vjson, on_event, "tts-voice-json", None).await;
         }
 
         let _ = on_event.send(VoiceSetupEvent {

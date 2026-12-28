@@ -912,7 +912,9 @@ pub fn run() {
             modules::session_messages::sweep_legacy_store_blobs(app.handle());
             // Transcript archives: compact runaway duplicate-heavy files
             // (one message id appended 100-300x, up to the 32 MB ceiling).
-            modules::session_archive::compact_bloated_archives();
+            // Run off the main setup path so large legacy archives do not
+            // delay the window.
+            std::thread::spawn(modules::session_archive::compact_bloated_archives);
             // Voice: sweep crash-leftover download .part files.
             modules::voice::sweep_stale_voice_parts(app.handle());
             // One-shot shell commands run via script files (not

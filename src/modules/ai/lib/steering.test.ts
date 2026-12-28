@@ -147,11 +147,18 @@ describe("mid-run steering inbox", () => {
     );
     // assistant half (steps 0-1) -> user steer -> assistant continuation (step 2)
     expect(out.map((s) => s.kind)).toEqual(["assistant", "user", "assistant"]);
-    const first = out[0] as { kind: "assistant"; message: { parts: Array<{ type: string }> } };
+    const first = out[0] as {
+      kind: "assistant";
+      message: { id: string; parts: Array<{ type: string }> };
+    };
     expect(first.message.parts.filter((p) => p.type === "step-start")).toHaveLength(2);
     expect(out[1]).toMatchObject({ kind: "user", id: "u-steer-1" });
-    const last = out[2] as { kind: "assistant"; message: { parts: Array<{ type: string; text?: string }> } };
+    const last = out[2] as {
+      kind: "assistant";
+      message: { id: string; parts: Array<{ type: string; text?: string }> };
+    };
     expect(last.message.parts.some((p) => p.text === "step-2")).toBe(true);
+    expect(first.message.id).not.toBe(last.message.id);
   });
 
   it("returns the message untouched when nothing was consumed", () => {

@@ -191,12 +191,17 @@ export function spliceSteerMessages<
     .sort((a, b) => a.c.afterSteps - b.c.afterSteps || a.i - b.i);
 
   let cursor = 0;
+  let sliceIndex = 0;
+  const sliceMessage = (parts: M["parts"]): M => {
+    sliceIndex += 1;
+    return { ...assistant, id: `${assistant.id}-steer-${sliceIndex}`, parts } as M;
+  };
   for (const { c } of ordered) {
     const idx = Math.max(cursor, splitIndexFor(c.afterSteps));
     if (idx > cursor) {
       out.push({
         kind: "assistant",
-        message: { ...assistant, parts: assistant.parts.slice(cursor, idx) } as M,
+        message: sliceMessage(assistant.parts.slice(cursor, idx)),
       });
     }
     out.push({ kind: "user", id: makeUserId(), parts: c.parts });
@@ -205,7 +210,7 @@ export function spliceSteerMessages<
   if (cursor < assistant.parts.length) {
     out.push({
       kind: "assistant",
-      message: { ...assistant, parts: assistant.parts.slice(cursor) } as M,
+      message: sliceMessage(assistant.parts.slice(cursor)),
     });
   }
   // Drop empty assistant slivers (no parts) so the transcript has no blank row.

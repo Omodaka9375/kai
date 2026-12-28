@@ -79,6 +79,7 @@ export function CustomThemeEditor({ open, existing, edit, onClose, onSave }: Pro
           label: trimmedLabel,
           swatch: vars["--primary"],
           existing,
+          css: cleanCss ?? undefined,
           ...(mode === "dark" ? { dark: vars } : { light: vars }),
         });
     onSave(theme);

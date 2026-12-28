@@ -133,17 +133,16 @@ const handlers: Record<string, Handler> = {
     const { getProjectActiveSession } = await import(
       "@/modules/ai/store/projectRegistry"
     );
-    // Project filter is a representative narrowing: the full per-project
-    // roster rides sessionPreferences (archivedAt lives there, not on
-    // SessionMeta). We surface the project's ACTIVE session id so callers
-    // can target session.read_transcript correctly.
-    const sessions = store.sessions.map((s) => ({
-      id: s.id,
-      title: s.title,
-      createdAt: s.createdAt,
-      updatedAt: s.updatedAt,
-      workspaceRoot: s.workspaceRoot ?? null,
-    }));
+    const { projectIdForSession } = await import("@/modules/ai/store/chatStore");
+    const sessions = store.sessions
+      .filter((s) => !projectId || projectIdForSession(s.id) === projectId)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        workspaceRoot: s.workspaceRoot ?? null,
+      }));
     return {
       sessions,
       activeSessionId: store.activeSessionId,

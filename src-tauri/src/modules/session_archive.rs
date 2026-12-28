@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use super::audit::scrub;
+use super::audit::scrub_archive;
 
 static ARCHIVE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -137,7 +137,7 @@ fn safe_session_file(session_id: &str) -> Result<String, String> {
     if cleaned.is_empty() || cleaned.chars().all(|c| c == '.') || cleaned.starts_with('.') {
         return Err(format!("unsafe session id: {session_id:?}"));
     }
-    Ok(cleaned)
+    Ok(format!("{cleaned}.jsonl"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -208,7 +208,11 @@ fn compact_archive_if_bloated(path: &PathBuf) -> bool {
             Err(_) => return false,
         }
     }
-    let tmp = path.with_extension(format!("jsonl.{}.compact.tmp", std::process::id()));
+    let tmp = path.with_file_name(format!(
+        "{}.{}.compact.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("archive.jsonl"),
+        std::process::id()
+    ));
     if std::fs::write(&tmp, out.as_bytes()).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return false;
@@ -259,10 +263,12 @@ pub fn compact_bloated_archives() {
     }
 }
 
-fn scrub_entry(mut e: ArchiveEntry) -> ArchiveEntry {
-    e.role = scrub(&e.role);
-    e.text = scrub(&e.text);
-    e.tools = e.tools.into_iter().map(|t| scrub(&t)).collect();
+
+
+fn scrub_entry_archive(mut e: ArchiveEntry) -> ArchiveEntry {
+    e.role = scrub_archive(&e.role);
+    e.text = scrub_archive(&e.text);
+    e.tools = e.tools.into_iter().map(|t| scrub_archive(&t)).collect();
     e
 }
 
@@ -315,7 +321,7 @@ fn session_archive_append_core(
     let incoming: Vec<ArchiveEntry> = incoming
         .into_iter()
         .filter(|e| !e.id.is_empty())
-        .map(scrub_entry)
+        .map(scrub_entry_archive)
         .collect();
     if incoming.is_empty() {
         return Ok(0);
@@ -325,7 +331,7 @@ fn session_archive_append_core(
     std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
 
     let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
-    let path = dir.join(&file_name).with_extension("jsonl");
+    let path = dir.join(&file_name);
 
     // Self-heal: a bloated archive is compacted to latest-per-id before the
     // size cap is checked, so the cap can never silently freeze appends.
@@ -386,7 +392,7 @@ pub async fn session_archive_read(
     let file_name = safe_session_file(&session_id)?;
     let dir = archive_dir()?;
     let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
-    let path = dir.join(&file_name).with_extension("jsonl");
+    let path = dir.join(&file_name);
     Ok(load_latest_map(&path))
 }
 
@@ -396,7 +402,7 @@ fn session_archive_read_blocking(session_id: String) -> Result<Vec<ArchiveEntry>
     let file_name = safe_session_file(&session_id)?;
     let dir = archive_dir()?;
     let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
-    let path = dir.join(&file_name).with_extension("jsonl");
+    let path = dir.join(&file_name);
     Ok(load_latest_map(&path))
 }
 
@@ -410,7 +416,7 @@ pub fn session_archive_clear(session_id: String) {
         return;
     };
     let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
-    let path = dir.join(&file_name).with_extension("jsonl");
+    let path = dir.join(&file_name);
     forget_seen_map(&path);
     let _ = std::fs::remove_file(&path);
 }
@@ -498,7 +504,7 @@ fn session_archive_grep_core(
     }
     let file_name = safe_session_file(&session_id)?;
     let dir = archive_dir()?;
-    let path = dir.join(&file_name).with_extension("jsonl");
+    let path = dir.join(&file_name);
     let total_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let Ok(f) = File::open(&path) else {
         return Ok(empty());
@@ -761,6 +767,23 @@ mod tests {
         let all = session_archive_read_blocking("s-arch-2".into()).unwrap();
         assert_eq!(all.len(), 1);
         assert!(!all[0].text.contains("supersecretvalue123"));
+
+        // Ordinary git SHAs and digests in transcripts must survive archive scrubbing.
+        let batch = vec![ArchiveEntry {
+            id: "m2".into(),
+            role: "assistant".into(),
+            text: "commit 0123456789abcdef0123456789abcdef01234567".into(),
+            tools: vec![],
+            timestamp: None,
+            fingerprint: "fp2".into(),
+        }];
+        session_archive_append_blocking(
+            "s-arch-2".into(),
+            serde_json::to_string(&batch).unwrap(),
+        )
+        .unwrap();
+        let all = session_archive_read_blocking("s-arch-2".into()).unwrap();
+        assert!(all.iter().any(|e| e.text.contains("0123456789abcdef0123456789abcdef01234567")));
 
         std::env::remove_var("KAI_TRANSCRIPT_ARCHIVE_DIR");
         let _ = std::fs::remove_dir_all(&dir);

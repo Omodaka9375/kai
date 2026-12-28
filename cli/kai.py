@@ -63,11 +63,17 @@ def call(action, args, port, token):
                 break
             chunks.append(data)
             try:
-                return json.loads(b"".join(chunks).decode())
+                payload = json.loads(b"".join(chunks).decode())
             except json.JSONDecodeError:
                 continue
+            if not isinstance(payload, dict):
+                raise RuntimeError(f"{action} returned an invalid response")
+            if not payload.get("ok", False):
+                raise RuntimeError(str(payload.get("error") or f"{action} failed"))
+            return payload.get("data")
     finally:
         s.close()
+    raise RuntimeError("KAI control socket closed without a response")
 
 
 def parse_version(v):
@@ -85,14 +91,17 @@ def is_newer(remote, current):
 
 
 def cmd_status(port, token):
-    version_info = call("app.version", {}, port, token)
+    try:
+        version_info = call("app.version", {}, port, token) or {}
+    except RuntimeError as error:
+        if "unknown action" not in str(error).lower():
+            raise
+        # Older KAI build without app.version; still show counts.
+        version_info = {"version": "(older build)", "platform": "?"}
     projects = call("project.list", {}, port, token)
     sessions = call("session.list", {}, port, token)
     version = version_info.get("version", "?")
     platform = version_info.get("platform", "?")
-    if version == "?" and version_info.get("ok") is False:
-        # Older KAI build without app.version; still show counts.
-        version, platform = "(older build)", "?"
     print(f"KAI {version} ({platform})")
     projects_list = projects.get("projects", projects) if isinstance(projects, dict) else projects
     if isinstance(projects_list, list):
@@ -106,10 +115,15 @@ def cmd_status(port, token):
 def cmd_update(port, token):
     import urllib.request
 
-    version_info = call("app.version", {}, port, token)
-    if version_info.get("ok") is False:
-        sys.exit("This KAI build predates the app.version action - update from Settings -> About in the app.")
+    try:
+        version_info = call("app.version", {}, port, token) or {}
+    except RuntimeError as error:
+        if "unknown action" in str(error).lower():
+            sys.exit("This KAI build predates the app.version action - update from Settings -> About in the app.")
+        raise
     current = version_info.get("version", "")
+    if not current:
+        sys.exit("KAI did not report its version - update from Settings -> About in the app.")
     with urllib.request.urlopen(GITHUB_LATEST_RELEASE, timeout=10) as res:
         release = json.loads(res.read().decode())
     remote = release.get("tag_name", "")
