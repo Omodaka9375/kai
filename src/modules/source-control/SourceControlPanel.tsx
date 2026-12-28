@@ -65,7 +65,9 @@ import {
   type SourceControlEntry,
 } from "./useSourceControlPanel";
 import { BranchSwitcher } from "./BranchSwitcher";
+import GitPullRequestIcon from "@hugeicons/core-free-icons/GitPullRequestIcon";
 import { IssuePanel } from "@/modules/issues/IssuePanel";
+import { PullRequestPanel } from "@/modules/pull-requests/PullRequestPanel";
 
 type Props = {
   open: boolean;
@@ -179,6 +181,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
   const refreshAnimationRef = useRef<number | null>(null);
   const [refreshAnimating, setRefreshAnimating] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
+  const [prsOpen, setPrsOpen] = useState(false);
 
   // Click-into-the-panel refresh: any pointerdown inside the panel is the
   // user "focusing" Source Control - refresh once (debounced by the App-
@@ -687,10 +690,19 @@ export const SourceControlPanel = memo(function SourceControlPanel({
             {scm.status ? (
               <IconActionButton
                 label="Issues"
-                onClick={() => setIssuesOpen((value) => !value)}
+                onClick={() => { setIssuesOpen((value) => !value); setPrsOpen(false); }}
                 side="bottom"
               >
                 <HugeiconsIcon icon={FolderGitTwoIcon} size={14} strokeWidth={1.9} />
+              </IconActionButton>
+            ) : null}
+            {scm.status ? (
+              <IconActionButton
+                label="Pull requests"
+                onClick={() => { setPrsOpen((value) => !value); setIssuesOpen(false); }}
+                side="bottom"
+              >
+                <HugeiconsIcon icon={GitPullRequestIcon} size={14} strokeWidth={1.9} />
               </IconActionButton>
             ) : null}
             <IconActionButton
@@ -742,6 +754,11 @@ export const SourceControlPanel = memo(function SourceControlPanel({
         {issuesOpen && scm.status ? (
           <div className="absolute inset-x-0 bottom-0 top-[49px] z-10 overflow-hidden border-b border-border/50 bg-card">
             <IssuePanel repoRoot={scm.status.repoRoot} onClose={() => setIssuesOpen(false)} />
+          </div>
+        ) : null}
+        {prsOpen && scm.status ? (
+          <div className="absolute inset-x-0 bottom-0 top-[49px] z-10 overflow-hidden border-b border-border/50 bg-card">
+            <PullRequestPanel repoRoot={scm.status.repoRoot} onClose={() => setPrsOpen(false)} />
           </div>
         ) : null}
 

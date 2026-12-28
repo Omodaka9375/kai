@@ -32,6 +32,7 @@ import { buildSkillTools } from "./skills";
 import { buildVaultTools } from "./vault";
 import { buildReflexTools } from "./reflex";
 import { buildIssueTools } from "./issues";
+import { buildPullRequestTools } from "./pullRequests";
 
 export { resolvePath, type ToolContext } from "./context";
 
@@ -94,6 +95,7 @@ export function buildCoreTools(ctx: import("./context").ToolContext) {
     ...buildVaultTools(ctx),
     ...buildReflexTools(ctx),
     ...buildIssueTools(),
+    ...buildPullRequestTools(),
     ...buildComposerTools(ctx),
     ...buildControlTools(ctx),
   } as const;

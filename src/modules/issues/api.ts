@@ -35,12 +35,8 @@ function normalizeIssue(value: unknown): IssueSummary {
   return { id, key: raw.number || raw.iid ? `#${raw.number ?? raw.iid}` : id, title: raw.title ?? raw.name ?? "Untitled issue", url: raw.html_url ?? raw.web_url ?? "", state, author: actor(raw.author ?? raw.creator), assignees: [actor(raw.assignee), ...assignees].filter((name): name is string => Boolean(name)), labels, createdAt: raw.created_at ?? raw.createdAt ?? "", updatedAt: raw.updated_at ?? raw.updatedAt ?? "" };
 }
 
-function normalizeHost(host: string | undefined, provider: IssueProvider): string {
-  const value = (host || "").trim().toLowerCase().replace(/\/$/, "");
-  if (value && /[\r\n\0/@]/.test(value)) throw new Error("Invalid issue tracker host");
-  if (!value) return provider === "forgejo" ? "codeberg.org" : provider === "gitlab" ? "gitlab.com" : provider === "github" ? "github.com" : "";
-  return value;
-}
+export { normalizeHost, parsePage } from "./apiInternal";
+import { normalizeHost, parsePage } from "./apiInternal";
 
 function allowedUrl(provider: IssueProvider, host: string | undefined, path: string): string {
   const normalized = normalizeHost(host, provider);
@@ -127,13 +123,6 @@ function keyOf(input: { key: string }): string {
   return key;
 }
 
-/** Offset-paged hosts (GitHub/GitLab/Forgejo REST) hand the page number back as the cursor. */
-function parsePage(cursor: string | undefined): number {
-  if (cursor === undefined || cursor === "") return 1;
-  const page = Number(cursor);
-  if (!Number.isInteger(page) || page < 1) throw new Error("Invalid pagination cursor");
-  return page;
-}
 
 async function githubRequest(input: IssueListInput, path: string, method = "GET", body?: unknown): Promise<unknown> {
   const [owner, name] = repo(input, 2);
