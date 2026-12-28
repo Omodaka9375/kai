@@ -10,8 +10,8 @@ export function buildIssueTools() {
   return {
     list_issues: tool({
       needsApproval: false,
-      description: "List issues from a Git host or standalone tracker. GitHub/GitLab/Forgejo/GitCafe/TanStack use owner/name (or full path for GitLab); Azure uses `organization/project`; Linear uses a team key; Jira uses a project key plus `site` (`<name>.atlassian.net`). Optional state filter and text query.",
-      inputSchema: input.extend({ state: z.enum(["open", "closed", "all"]).optional(), query: z.string().optional() }),
+      description: "List issues from a Git host or standalone tracker. GitHub/GitLab/Forgejo/GitCafe/TanStack use owner/name (or full path for GitLab); Azure uses `organization/project`; Linear uses a team key; Jira uses a project key plus `site` (`<name>.atlassian.net`). Optional state filter and text query. Paginate by passing the `nextCursor` from a previous page back as `cursor`.",
+      inputSchema: input.extend({ state: z.enum(["open", "closed", "all"]).optional(), query: z.string().optional(), limit: z.number().optional(), cursor: z.string().optional() }),
       execute: async (args) => {
         try { return await listIssues({ ...args, provider: args.provider as IssueProvider }); }
         catch (error) { return { error: String(error) }; }

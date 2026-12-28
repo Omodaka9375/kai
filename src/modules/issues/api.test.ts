@@ -66,7 +66,7 @@ describe("issue API", () => {
     });
     await listIssues({ provider: "linear", repo: "engine", team: "ENG", state: "open" });
     expect(requestBody?.query).toContain("state: $state");
-    expect(requestBody?.variables).toEqual({ team: "ENG", state: { type: { nin: ["completed", "canceled", "duplicate"] } } });
+    expect(requestBody?.variables).toMatchObject({ team: "ENG", state: { type: { nin: ["completed", "canceled", "duplicate"] } } });
     expect(requestBody?.query).toContain("pageInfo");
   });
 
@@ -142,6 +142,88 @@ describe("issue API", () => {
     const issues = await listIssues({ provider: "tanstack", repo: "owner/repo" });
     expect(issues.items).toHaveLength(0);
     expect(requestUrl).toContain("https://source.tanstack.com/api/v1/repos/owner/repo/issues");
+  });
+
+  it("paginates GitHub by page cursor", async () => {
+    let requestUrl = "";
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return "token";
+      if (command === "ai_http_request") {
+        requestUrl = String(options?.url);
+        return response([{ id: 1, number: 4, title: "Full page", state: "open" }]);
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const page = await listIssues({ provider: "github", repo: "owner/repo", limit: 1, cursor: "3" });
+    expect(requestUrl).toContain("per_page=1&page=3");
+    expect(page.nextCursor).toBe("4");
+  });
+
+  it("paginates Azure by keyset cursor", async () => {
+    const queries: string[] = [];
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return "pat";
+      if (command === "ai_http_request") {
+        const body = JSON.parse(new TextDecoder().decode(new Uint8Array(options?.body ?? []))) as { query?: string };
+        if (body.query) {
+          queries.push(body.query);
+          return response({ workItems: [{ id: 9 }, { id: 8 }] });
+        }
+        return response([{ id: 9, fields: { "System.ChangedDate": "2026-12-28T10:00:00.000Z", "System.State": "Active", "System.Title": "A" } }, { id: 8, fields: { "System.ChangedDate": "2026-12-28T09:00:00.000Z", "System.State": "Active", "System.Title": "B" } }]);
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const page = await listIssues({ provider: "azure", repo: "org/project", limit: 1 });
+    expect(queries[0]).not.toContain("[System.ChangedDate] <");
+    expect(page.items).toHaveLength(2);
+    expect(page.nextCursor).toBe("2026-12-28T09:00:00Z|8");
+    const next = await listIssues({ provider: "azure", repo: "org/project", limit: 1, cursor: page.nextCursor! });
+    expect(queries[1]).toContain("[System.ChangedDate] < '2026-12-28T09:00:00Z'");
+    expect(queries[1]).toContain("[System.Id] < 8");
+    void next;
+  });
+
+  it("paginates Jira by nextPageToken", async () => {
+    let requestBody: { nextPageToken?: string } | undefined;
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return JSON.stringify({ token: "t", email: "e@x.com" });
+      if (command === "ai_http_request") {
+        requestBody = JSON.parse(new TextDecoder().decode(new Uint8Array(options?.body ?? []))) as { nextPageToken?: string };
+        return response({ issues: [], nextPageToken: "tok-2" });
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const page = await listIssues({ provider: "jira", repo: "ENG", site: "team.atlassian.net" });
+    expect(requestBody?.nextPageToken).toBeUndefined();
+    expect(page.nextCursor).toBe("tok-2");
+    await listIssues({ provider: "jira", repo: "ENG", site: "team.atlassian.net", cursor: page.nextCursor! });
+    expect(requestBody?.nextPageToken).toBe("tok-2");
+  });
+
+  it("paginates Linear by endCursor with first/after", async () => {
+    let requestBody: { variables: Record<string, unknown> } | undefined;
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      const [command, options] = args as [string, InvokeArgs?];
+      if (command === "secrets_get") return "lin";
+      if (command === "ai_http_request") {
+        requestBody = JSON.parse(new TextDecoder().decode(new Uint8Array(options?.body ?? []))) as { variables: Record<string, unknown> };
+        return response({ data: { issues: { nodes: [], pageInfo: { hasNextPage: true, endCursor: "c1" } } } });
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const page = await listIssues({ provider: "linear", repo: "ENG", team: "ENG", limit: 20 });
+    expect(requestBody?.variables.first).toBe(20);
+    expect(requestBody?.variables.after).toBeNull();
+    expect(page.nextCursor).toBe("c1");
+    await listIssues({ provider: "linear", repo: "ENG", team: "ENG", cursor: "c1" });
+    expect(requestBody?.variables.after).toBe("c1");
+  });
+
+  it("rejects malformed page cursors", async () => {
+    await expect(listIssues({ provider: "github", repo: "owner/repo", cursor: "zero" })).rejects.toThrow("Invalid pagination cursor");
   });
 
   it("refuses off-host tokens", async () => {

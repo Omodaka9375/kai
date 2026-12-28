@@ -127,6 +127,14 @@ function keyOf(input: { key: string }): string {
   return key;
 }
 
+/** Offset-paged hosts (GitHub/GitLab/Forgejo REST) hand the page number back as the cursor. */
+function parsePage(cursor: string | undefined): number {
+  if (cursor === undefined || cursor === "") return 1;
+  const page = Number(cursor);
+  if (!Number.isInteger(page) || page < 1) throw new Error("Invalid pagination cursor");
+  return page;
+}
+
 async function githubRequest(input: IssueListInput, path: string, method = "GET", body?: unknown): Promise<unknown> {
   const [owner, name] = repo(input, 2);
   const host = normalizeHost(input.host, "github");
@@ -137,24 +145,31 @@ async function githubRequest(input: IssueListInput, path: string, method = "GET"
 
 async function listGitHub(input: IssueListInput): Promise<IssueListPage> {
   const state = input.state && input.state !== "all" ? `state=${input.state}` : "";
-  const data = await githubRequest(input, `/issues?per_page=${Math.min(input.limit ?? 50, 100)}&sort=updated&${state}`);
-  return { items: z.array(issueSchema).parse(data).filter((issue) => issue.pull_request === undefined).map(normalizeIssue), nextCursor: null };
+  const perPage = Math.min(input.limit ?? 50, 100);
+  const page = parsePage(input.cursor);
+  const data = await githubRequest(input, `/issues?per_page=${perPage}&page=${page}&sort=updated&${state}`);
+  const items = z.array(issueSchema).parse(data).filter((issue) => issue.pull_request === undefined).map(normalizeIssue);
+  return { items, nextCursor: items.length === perPage ? String(page + 1) : null };
 }
 
 async function listGitLab(input: IssueListInput): Promise<IssueListPage> {
   const host = normalizeHost(input.host, "gitlab");
   const state = input.state && input.state !== "all" ? `&state=${input.state === "open" ? "opened" : input.state}` : "";
   const query = input.query ? `&search=${encodeURIComponent(input.query)}` : "";
-  const data = await request(`${allowedUrl("gitlab", host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues?per_page=${Math.min(input.limit ?? 50, 100)}&order_by=updated_at${state}${query}`, { token: await token("gitlab", host) });
+  const perPage = Math.min(input.limit ?? 50, 100);
+  const page = parsePage(input.cursor);
+  const data = await request(`${allowedUrl("gitlab", host, "/api/v4")}/projects/${encodeURIComponent(input.repo)}/issues?per_page=${perPage}&page=${page}&order_by=updated_at${state}${query}`, { token: await token("gitlab", host) });
   const items = z.array(issueSchema).parse(data).map(normalizeIssue);
-  return { items, nextCursor: items.length === Math.min(input.limit ?? 50, 100) ? "1" : null };
+  return { items, nextCursor: items.length === perPage ? String(page + 1) : null };
 }
 
 async function listForgejo(input: IssueListInput): Promise<IssueListPage> {
   const host = normalizeHost(input.host, "forgejo");
-  const data = await request(`${allowedUrl("forgejo", host, "/api/v1")}/repos/${input.repo}/issues?type=issues&limit=${Math.min(input.limit ?? 50, 50)}&state=${input.state ?? "open"}`, { token: await token("forgejo", host) });
+  const limit = Math.min(input.limit ?? 50, 50);
+  const page = parsePage(input.cursor);
+  const data = await request(`${allowedUrl("forgejo", host, "/api/v1")}/repos/${input.repo}/issues?type=issues&limit=${limit}&page=${page}&state=${input.state ?? "open"}`, { token: await token("forgejo", host) });
   const items = z.array(issueSchema).parse(data).filter((issue) => issue.pull_request === undefined).map(normalizeIssue);
-  return { items, nextCursor: items.length === Math.min(input.limit ?? 50, 50) ? "1" : null };
+  return { items, nextCursor: items.length === limit ? String(page + 1) : null };
 }
 
 /** ── Azure DevOps (work items). Scope is `organization/project`. PAT auth is Basic. ── */
@@ -214,13 +229,27 @@ async function listAzure(input: IssueListInput): Promise<IssueListPage> {
   const stateClause = input.state === "open" ? ` AND [System.State] NOT IN (${AZURE_STATES.filter((state) => ["Resolved", "Closed", "Removed", "Done", "Cut"].includes(state)).map(azureQuoted).join(", ")})` : input.state === "closed" ? ` AND [System.State] IN (${["Resolved", "Closed", "Removed", "Done", "Cut"].map(azureQuoted).join(", ")})` : "";
   const typeClause = " AND [System.WorkItemType] IN ('Issue', 'Bug', 'Task')";
   const textClause = input.query?.trim() ? ` AND ([System.Title] CONTAINS ${azureQuoted(input.query.trim())} OR [System.Description] CONTAINS ${azureQuoted(input.query.trim())})` : "";
-  const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${azureQuoted(azureScope(input).project)}${stateClause}${typeClause}${textClause} ORDER BY [System.ChangedDate] DESC`;
+  // Keyset cursor: `<changedDate>|<id>` of the last row handed over, from the previous page.
+  let cursorClause = "";
+  if (input.cursor) {
+    const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\|(\d+)$/.exec(input.cursor);
+    if (!match) throw new Error("Invalid pagination cursor");
+    cursorClause = ` AND ([System.ChangedDate] < ${azureQuoted(match[1]!)} OR ([System.ChangedDate] = ${azureQuoted(match[1]!)} AND [System.Id] < ${match[2]!}))`;
+  }
+  const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${azureQuoted(azureScope(input).project)}${stateClause}${typeClause}${textClause}${cursorClause} ORDER BY [System.ChangedDate] DESC, [System.Id] DESC`;
+  const limit = Math.min(input.limit ?? 50, 100);
   const wiql = z.object({ workItems: z.array(z.object({ id: z.union([z.string(), z.number()]) })) }).parse(await azureRequest(input, "wiql", "POST", { query }));
-  const ids = wiql.workItems.map((item) => Number(item.id)).slice(0, Math.min(input.limit ?? 50, 100));
+  const ids = wiql.workItems.map((item) => Number(item.id)).slice(0, limit);
   if (ids.length === 0) return { items: [], nextCursor: null };
   const fields = ["System.Id", "System.Title", "System.State", "System.CreatedDate", "System.ChangedDate", "System.CreatedBy", "System.AssignedTo", "System.Tags", "System.TeamProject"];
   const hydrated = z.array(z.record(z.string(), z.unknown())).parse(await azureRequest(input, "workitemsbatch", "POST", { ids, fields }));
-  return { items: hydrated.map((raw) => azureIssue(raw, input)), nextCursor: null };
+  const items = hydrated.map((raw) => azureIssue(raw, input));
+  const more = wiql.workItems.length > limit;
+  const last = items[items.length - 1];
+  // The cursor needs the row's own changedDate; re-derive it from the hydrated fields.
+  const lastRaw = hydrated[hydrated.length - 1];
+  const lastDate = last && lastRaw ? azureDate((lastRaw.fields as Record<string, unknown> | undefined)?.["System.ChangedDate"]) : "";
+  return { items, nextCursor: more && last && lastDate ? `${lastDate}|${last.id}` : null };
 }
 
 async function linearRequest<T>(apiToken: string, query: string, variables: Record<string, unknown> = {}): Promise<T> {
@@ -235,7 +264,7 @@ async function listLinear(input: IssueListInput): Promise<IssueListPage> {
   if (!apiToken) throw new Error("Connect a Linear API key first");
   const team = (input.team ?? input.repo).toUpperCase();
   const state = input.state === "open" ? { type: { nin: ["completed", "canceled", "duplicate"] } } : input.state === "closed" ? { type: { in: ["completed", "canceled", "duplicate"] } } : {};
-  const result = await linearRequest<{ issues: { nodes: unknown[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } }>(apiToken, `query Issues($team: String!, $state: WorkflowStateFilter) { issues(first: 50, filter: { team: { key: { eq: $team } }, state: $state }, orderBy: updatedAt) { nodes { id identifier title url createdAt updatedAt state { name type } creator { displayName name } assignee { displayName name } labels { nodes { name } } } pageInfo { hasNextPage endCursor } } }`, { team, state });
+  const result = await linearRequest<{ issues: { nodes: unknown[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } }>(apiToken, `query Issues($team: String!, $state: WorkflowStateFilter, $first: Int!, $after: String) { issues(first: $first, after: $after, filter: { team: { key: { eq: $team } }, state: $state }, orderBy: updatedAt) { nodes { id identifier title url createdAt updatedAt state { name type } creator { displayName name } assignee { displayName name } labels { nodes { name } } } pageInfo { hasNextPage endCursor } } }`, { team, state, first: Math.min(input.limit ?? 50, 100), after: input.cursor ?? null });
   return { items: result.issues.nodes.map((node) => {
     const issue = issueSchema.extend({ state: z.object({ type: z.string().optional(), name: z.string().optional() }).nullable().optional() }).parse(node);
     const summary = normalizeIssue({ ...issue, state: issue.state?.type });
@@ -345,7 +374,7 @@ async function listJira(input: IssueListInput): Promise<IssueListPage> {
   if (!project.trim()) throw new Error("A Jira project key is required");
   const stateClause = input.state === "open" ? ' AND statusCategory != Done' : input.state === "closed" ? ' AND statusCategory = Done' : "";
   const jql = `project = ${JSON.stringify(project.trim())}${stateClause} ORDER BY updated DESC`;
-  const result = z.object({ issues: z.array(z.record(z.string(), z.unknown())), nextPageToken: z.string().nullish() }).parse(await jiraRequest(input, "/search/jql", "POST", { jql, maxResults: Math.min(input.limit ?? 50, 100), fields: ["summary", "status", "reporter", "assignee", "labels", "created", "updated"] }));
+  const result = z.object({ issues: z.array(z.record(z.string(), z.unknown())), nextPageToken: z.string().nullish() }).parse(await jiraRequest(input, "/search/jql", "POST", { jql, maxResults: Math.min(input.limit ?? 50, 100), ...(input.cursor ? { nextPageToken: input.cursor } : {}), fields: ["summary", "status", "reporter", "assignee", "labels", "created", "updated"] }));
   return { items: result.issues.map((entry) => jiraFields(entry, input)), nextCursor: result.nextPageToken ?? null };
 }
 
