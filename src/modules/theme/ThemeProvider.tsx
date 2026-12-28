@@ -15,6 +15,14 @@ import {
   type ThemePref,
 } from "@/modules/settings/store";
 import { applyUiTheme } from "./palettes";
+import {
+  applyCustomThemeCss,
+  customThemeKey,
+  isCustomThemeKey,
+  registerCustomThemes,
+  type CustomUiTheme,
+} from "./customThemes";
+import { resolveLocale, setActiveLocale, type LocalePref } from "./locales";
 
 export type Theme = ThemePref;
 
@@ -55,6 +63,12 @@ export function ThemeProvider({
   // while on a palette that only has dark vars).
   const lastAppliedRef = useRef<{ id: string; mode: "light" | "dark" } | null>(null);
 
+  // Custom themes (T3 parity 2026-12-28). A ref, not state: registration
+  // is a side effect on the palette MAP, and the apply effect below already
+  // re-runs on (uiThemeId, mode) change — re-rendering the tree for a theme
+  // list change would remount nothing but waste a paint.
+  const customThemesRef = useRef<CustomUiTheme[]>([]);
+
   // Hydrate from the persistent store (cross-window source of truth).
   useEffect(() => {
     let alive = true;
@@ -62,6 +76,13 @@ export function ThemeProvider({
       if (!alive) return;
       setThemeState(p.theme);
       setUiThemeIdState(p.uiThemeId);
+      // Custom themes (T3 parity 2026-12-28): register before this
+      // provider's first applyUiTheme so a persisted "custom:<id>"
+      // selection resolves on the same paint.
+      registerCustomThemes(p.customUiThemes ?? []);
+      customThemesRef.current = p.customUiThemes ?? [];
+      // Locale (T3 parity): resolve + activate the catalog once prefs load.
+      setActiveLocale(resolveLocale(p.uiLanguage ?? "system", navigator.languages));
     });
     const unlistenP = onPreferencesChange((key, value) => {
       // Guard: skip if the value matches current state — prevents the
@@ -71,6 +92,16 @@ export function ThemeProvider({
       }
       if (key === "uiThemeId" && typeof value === "string") {
         setUiThemeIdState((prev) => (prev === value ? prev : value));
+      }
+      if (key === "customUiThemes" && Array.isArray(value)) {
+        registerCustomThemes(value);
+        customThemesRef.current = value;
+        // Force a re-apply: the active theme's CSS may have changed under us.
+        lastAppliedRef.current = null;
+        setUiThemeIdState((prev) => prev);
+      }
+      if (key === "uiLanguage" && typeof value === "string") {
+        setActiveLocale(resolveLocale(value as LocalePref, navigator.languages));
       }
     });
     return () => {
@@ -100,7 +131,15 @@ export function ThemeProvider({
     const root = document.documentElement;
     root.classList.remove("light", "dark");
     root.classList.add(resolvedTheme);
+    registerCustomThemes(customThemesRef.current);
     applyUiTheme(uiThemeId, resolvedTheme);
+    // Custom CSS rides only its own theme; sanitizeCustomCss inside is
+    // fail-closed (@import / external url() rejected whole-sheet).
+    applyCustomThemeCss(
+      isCustomThemeKey(uiThemeId)
+        ? customThemesRef.current.find((theme) => customThemeKey(theme.id) === uiThemeId)
+        : undefined,
+    );
   }, [resolvedTheme, uiThemeId]);
 
   const setTheme = useCallback((next: Theme) => {

@@ -35,10 +35,21 @@ import {
   setTerminalWebglEnabled,
   setVimMode,
   setEditorWordWrap,
+  setCustomUiThemes,
+  setUiLanguage,
   type EditorThemeId,
 } from "@/modules/settings/store";
 import { useTheme } from "@/modules/theme";
 import { UI_THEMES } from "@/modules/theme/palettes";
+import {
+  CUSTOM_THEME_PREFIX,
+  customThemeKey,
+  registerCustomThemes,
+  type CustomUiTheme,
+} from "@/modules/theme/customThemes";
+import { LOCALE_IDS, LOCALE_LABELS, type LocalePref } from "@/modules/theme/locales";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import { CustomThemeEditor } from "./CustomThemeEditor";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
@@ -46,7 +57,7 @@ import Sun03Icon from "@hugeicons/core-free-icons/Sun03Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
 
@@ -126,6 +137,53 @@ export function GeneralSection() {
 
   const onPickChatFontSize = (size: number) => void setChatFontSize(size);
 
+  // Custom themes (T3 parity 2026-12-28): create / import / edit / delete.
+  const customUiThemes = usePreferencesStore((s) => s.customUiThemes);
+  const uiLanguage = usePreferencesStore((s) => s.uiLanguage);
+  const [themeEditorOpen, setThemeEditorOpen] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const customPalettes = useMemo(
+    () => registerCustomThemes(customUiThemes ?? []),
+    [customUiThemes],
+  );
+
+  const onSaveCustomThemes = (next: CustomUiTheme[]) => {
+    void setCustomUiThemes(next).catch((e) =>
+      console.error("custom themes persist failed", e),
+    );
+  };
+
+  const onImportFile = async (file: File) => {
+    setImportError(null);
+    try {
+      const { importVscodeThemeText } = await import("@/modules/theme/vscodeImport");
+      const text = await file.text();
+      const { theme, unmapped } = importVscodeThemeText(text, customUiThemes ?? []);
+      onSaveCustomThemes([...(customUiThemes ?? []), theme]);
+      void setUiThemeId(customThemeKey(theme.id));
+      if (unmapped.length > 0) {
+        setImportError(
+          `Imported "${theme.label}" — ${unmapped.length} VS Code color${unmapped.length === 1 ? "" : "s"} had no KAI mapping and were ignored.`,
+        );
+      }
+    } catch (e) {
+      setImportError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const onDeleteCustomTheme = (id: string) => {
+    const next = (customUiThemes ?? []).filter((t) => t.id !== id);
+    onSaveCustomThemes(next);
+    if (uiThemeId === customThemeKey(id)) void setUiThemeId("default");
+  };
+
+  const onPickLanguage = (id: LocalePref) => {
+    void setUiLanguage(id).catch((e) =>
+      console.error("language preference update failed", e),
+    );
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
@@ -177,7 +235,110 @@ export function GeneralSection() {
               <span className="text-[10px] leading-none">{t.label}</span>
             </button>
           ))}
+          {customPalettes.map((t) => (
+            <div key={t.id} className="relative">
+              <button
+                type="button"
+                onClick={() => setUiThemeId(t.id)}
+                className={cn(
+                  "group flex h-14 w-full flex-col items-center justify-center gap-1.5 rounded-lg border transition-colors",
+                  uiThemeId === t.id
+                    ? "border-foreground/60 ring-1 ring-foreground/20"
+                    : "border-border/60 hover:border-border",
+                )}
+              >
+                <span
+                  className="size-4 rounded-full border border-border/40"
+                  style={{ backgroundColor: t.swatch }}
+                />
+                <span className="max-w-full truncate px-1 text-[10px] leading-none">{t.label}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete custom theme ${t.label}`}
+                title="Delete custom theme"
+                onClick={() => onDeleteCustomTheme(t.id.slice(CUSTOM_THEME_PREFIX.length))}
+                className="absolute -right-1.5 -top-1.5 z-10 flex size-5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus:opacity-100"
+              >
+                <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
+              </button>
+            </div>
+          ))}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            className="h-8 px-2.5 text-[12px]"
+            onClick={() => setThemeEditorOpen(true)}
+          >
+            Create theme
+          </Button>
+          <label className="inline-flex">
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void onImportFile(file);
+              }}
+            />
+            <span className="inline-flex h-8 cursor-pointer items-center rounded-md border px-2.5 text-[12px] hover:bg-accent">
+              Import VS Code theme
+            </span>
+          </label>
+          <Button
+            variant="outline"
+            className="h-8 px-2.5 text-[12px]"
+            onClick={() => {
+              const active = (customUiThemes ?? []).find((t) => customThemeKey(t.id) === uiThemeId);
+              if (!active) return;
+              const blob = new Blob([JSON.stringify(active, null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `${active.id}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            Export active theme
+          </Button>
+        </div>
+        {importError && <p className="text-[11px] text-muted-foreground">{importError}</p>}
+      </div>
+
+      <CustomThemeEditor
+        open={themeEditorOpen}
+        existing={customUiThemes ?? []}
+        onClose={() => setThemeEditorOpen(false)}
+        onSave={(theme) => {
+          const next = [...(customUiThemes ?? []).filter((t) => t.id !== theme.id), theme];
+          onSaveCustomThemes(next);
+          void setUiThemeId(customThemeKey(theme.id));
+        }}
+      />
+
+      <div className="flex flex-col gap-2">
+        <Label>Language</Label>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" className="h-9 w-56 justify-between px-2.5 text-[12px]">
+              {LOCALE_LABELS[uiLanguage] ?? uiLanguage}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56">
+            {LOCALE_IDS.map((id) => (
+              <DropdownMenuItem key={id} onSelect={() => onPickLanguage(id)}>
+                {LOCALE_LABELS[id]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <p className="text-[11px] text-muted-foreground">
+          UI language for menus and common labels. Untranslated strings stay in English.
+        </p>
       </div>
 
       <div className="flex flex-col gap-2">

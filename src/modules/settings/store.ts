@@ -97,8 +97,15 @@ export type Preferences = {
   /** Local/LAN OpenAI-compatible endpoints added via Settings → Models →
    *  "+ endpoint". Each becomes its own picker entry (`local-<id>`). */
   localCompatEndpoints: LocalCompatEndpoint[];
-  /** Active UI color theme. "default" uses the built-in Kai palette. */
+  /** Active UI color theme. "default" uses the built-in Kai palette;
+   *  "custom:<id>" selects a user-authored custom theme (2026-12-28). */
   uiThemeId: string;
+  /** User-authored custom UI themes (T3 parity 2026-12-28): palette vars +
+   *  optional custom CSS. Selected via uiThemeId "custom:<id>". */
+  customUiThemes: import("@/modules/theme/customThemes").CustomUiTheme[];
+  /** UI language preference (T3 parity 2026-12-28). "system" follows the
+   *  OS language; otherwise a concrete locale id from locales.ts. */
+  uiLanguage: import("./themeLocaleReexport").LocalePref;
   /** List of recently opened projects/folders. */
   recentProjects: string[];
   /** Per-project last-used model ID. Keys are normalized workspace roots. */
@@ -239,6 +246,8 @@ const KEY_COMPAT_THINKING = "openaiCompatibleThinkingMode";
 const KEY_COMPAT_VISION = "openaiCompatibleVision";
 const KEY_LOCAL_COMPAT_ENDPOINTS = "localCompatEndpoints";
 const KEY_UI_THEME = "uiThemeId";
+const KEY_CUSTOM_UI_THEMES = "customUiThemes";
+const KEY_UI_LANGUAGE = "uiLanguage";
 const KEY_SUBAGENT_MAX_STEPS = "subagentMaxSteps";
 const KEY_THINKING_MODE = "thinkingMode";
 const KEY_MODEL_THINKING_MODES = "modelThinkingModes";
@@ -371,6 +380,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openaiCompatibleVision: "auto" as VisionOverride,
   localCompatEndpoints: [] as LocalCompatEndpoint[],
   uiThemeId: "default",
+  customUiThemes: [] as import("@/modules/theme/customThemes").CustomUiTheme[],
+  uiLanguage: "system" as import("./themeLocaleReexport").LocalePref,
   recentProjects: [],
   gridOrder: [],
   gridLayoutShape: "auto",
@@ -513,6 +524,12 @@ export async function loadPreferences(): Promise<Preferences> {
     ),
     uiThemeId:
       get<string>(KEY_UI_THEME) ?? DEFAULT_PREFERENCES.uiThemeId,
+    customUiThemes: sanitizeCustomUiThemes(
+      get<import("@/modules/theme/customThemes").CustomUiTheme[]>(KEY_CUSTOM_UI_THEMES),
+    ),
+    uiLanguage:
+      get<import("./themeLocaleReexport").LocalePref>(KEY_UI_LANGUAGE) ??
+      DEFAULT_PREFERENCES.uiLanguage,
     recentProjects:
       get<string[]>("recentProjects") ?? DEFAULT_PREFERENCES.recentProjects,
     projectModelIds:
@@ -994,6 +1011,46 @@ export async function setUiThemeId(value: string): Promise<void> {
   await writePref(KEY_UI_THEME, value);
 }
 
+/** Fail-closed validation of persisted custom themes: shape-check each entry,
+ *  drop anything malformed, cap the list (T3-style runaway guard). */
+function sanitizeCustomUiThemes(
+  raw: import("@/modules/theme/customThemes").CustomUiTheme[] | undefined,
+): import("@/modules/theme/customThemes").CustomUiTheme[] {
+  if (!Array.isArray(raw)) return [];
+  const out: import("@/modules/theme/customThemes").CustomUiTheme[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    if (typeof entry.id !== "string" || typeof entry.label !== "string") continue;
+    if (entry.id.length > 64 || entry.label.length > 80) continue;
+    if (entry.light && typeof entry.light !== "object") continue;
+    if (entry.dark && typeof entry.dark !== "object") continue;
+    if (entry.css && typeof entry.css !== "string") continue;
+    if (entry.swatch && typeof entry.swatch !== "string") continue;
+    if (out.length >= 20) break;
+    out.push({
+      id: entry.id,
+      label: entry.label,
+      swatch: entry.swatch,
+      light: entry.light,
+      dark: entry.dark,
+      css: entry.css,
+    });
+  }
+  return out;
+}
+
+export async function setCustomUiThemes(
+  value: import("@/modules/theme/customThemes").CustomUiTheme[],
+): Promise<void> {
+  await writePref(KEY_CUSTOM_UI_THEMES, sanitizeCustomUiThemes(value));
+}
+
+export async function setUiLanguage(
+  value: import("./themeLocaleReexport").LocalePref,
+): Promise<void> {
+  await writePref(KEY_UI_LANGUAGE, value);
+}
+
 export async function setSubagentMaxSteps(value: number): Promise<void> {
   const clamped = Math.max(1, Math.min(200, Math.round(value)));
   await writePref(KEY_SUBAGENT_MAX_STEPS, clamped);
@@ -1118,6 +1175,8 @@ export async function onPreferencesChange(
     [KEY_MEMOCHAIN_HOT_CEILING]: "memoChainHotCeiling",
     [KEY_CODE_MODE_ENABLED]: "codeModeEnabled",
     [KEY_UI_THEME]: "uiThemeId",
+    [KEY_CUSTOM_UI_THEMES]: "customUiThemes",
+    [KEY_UI_LANGUAGE]: "uiLanguage",
     projectModelIds: "projectModelIds",
     [KEY_SUBAGENT_MAX_STEPS]: "subagentMaxSteps",
     [KEY_THINKING_MODE]: "thinkingMode",

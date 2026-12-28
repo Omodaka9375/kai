@@ -89,7 +89,7 @@ Highlighting and formatting stay in lockstep: `lib/formatter.ts` is the prettier
 - **statusbar/** — bottom bar, `CwdBreadcrumb` (handles Unix paths, Windows drive letters, and home `~` segments via `pathUtils.segmentsFromCwd`), AI tools indicator.
 - **shortcuts/** — keymap registry (`shortcuts.ts`) + `useGlobalShortcuts`. Handlers live in `src/app/App.tsx` and are passed in by id (`tab.new`, `ai.toggle`, …). `metaKey || ctrlKey` for cross-platform Cmd/Ctrl.
 - **settings/** — settings store (`store.ts` via `tauri-plugin-store`), preferences hook, settings window opener.
-- **theme/** — `next-themes` provider.
+- **theme/** — `next-themes` provider; **custom themes** (T3 parity 2026-12-28): user-authored palettes + optional custom CSS (`customThemes.ts`, `CustomThemeEditor` in Settings; ids namespaced `custom:` so they never shadow built-ins; custom CSS is sanitized FAIL-CLOSED — `@import` and non-`data:`/`#` `url()` reject the whole sheet, comments stripped first so nothing smuggles past the scan; persisted via `customUiThemes` pref, shape-validated on load, capped at 20). **VS Code theme import** (`vscodeImport.ts`): workbench `colors`/`workbenchColors` map onto KAI CSS vars (~35-entry COLOR_MAP); a `type` declaration makes the theme single-mode like a builtin; export writes the custom theme JSON back out. **Localization seam** (`locales.ts`): `uiLanguage` pref (`system` follows OS/browser) + `t()` lookup with en/de/fr/ja/zh catalogs covering high-traffic chrome; untranslated keys fall through to English so catalogs can stay partial.
 - **updater/** — auto-updater UI built on `tauri-plugin-updater`.
 - **ai/** — see below.
 
