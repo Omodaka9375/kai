@@ -217,6 +217,79 @@ pub async fn session_messages_delete(
     delete_core(&dir, &session_id)
 }
 
+/// Strip dead media base64 from a legacy message array before migrating it.
+///
+/// 2026-12-28: three legacy blobs in one 43 MB store file carried 9-19 MB of
+/// media base64 each (generate_video mirrors base64 twice: top-level and in
+/// `videos[]`). `write_core` kept the single oversized message whole (by
+/// design), so the migrated per-session file stayed 9-19 MB and the 43 MB
+/// store never shrank. The base64 is dead weight when `savedPath` exists -
+/// the durable copy lives at ~/.kai/media/ - so drop it (marks
+/// `base64Removed: true`), matching the JS `stripMediaBase64InPlace`.
+fn slim_media_base64(value: &mut serde_json::Value) {
+    const MIN_CHARS: usize = 256 * 1024;
+    fn strip_entry(entry: &mut serde_json::Value) {
+        let Some(obj) = entry.as_object_mut() else {
+            return;
+        };
+        let long_b64 = obj
+            .get("base64")
+            .and_then(|v| v.as_str())
+            .map(|s| s.len() > MIN_CHARS)
+            .unwrap_or(false);
+        let has_saved = obj
+            .get("savedPath")
+            .and_then(|v| v.as_str())
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        if !long_b64 || !has_saved {
+            return;
+        }
+        let chars = obj.remove("base64").and_then(|v| v.as_str().map(|s| s.len()));
+        obj.insert("base64Removed".into(), serde_json::Value::Bool(true));
+        if let Some(n) = chars {
+            obj.insert("base64Chars".into(), serde_json::Value::from(n));
+        }
+    }
+    let Some(items) = value.as_array_mut() else {
+        return;
+    };
+    for msg in items.iter_mut() {
+        let Some(parts) = msg.get_mut("parts").and_then(|p| p.as_array_mut()) else {
+            continue;
+        };
+        for part in parts.iter_mut() {
+            let is_tool = part
+                .get("type")
+                .and_then(|t| t.as_str())
+                .map(|t| t.starts_with("tool-"))
+                .unwrap_or(false);
+            if !is_tool {
+                continue;
+            }
+            let Some(output) = part.get_mut("output") else {
+                continue;
+            };
+            let media_type = output
+                .get("type")
+                .and_then(|t| t.as_str())
+                .map(|t| t == "image" || t == "video")
+                .unwrap_or(false);
+            if !media_type {
+                continue;
+            }
+            strip_entry(output);
+            for key in ["images", "videos"] {
+                if let Some(arr) = output.get_mut(key).and_then(|a| a.as_array_mut()) {
+                    for e in arr.iter_mut() {
+                        strip_entry(e);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// ONE-TIME LEGACY SPLIT (2026-12-24). Older builds kept every session's
 /// `messages:<id>` blob INSIDE the shared store file (`kai-sessions-<hash>.json`
 /// in app data). Those files reached 20-53 MB, and every `save()` rewrote the
@@ -268,10 +341,11 @@ pub fn sweep_legacy_store_blobs(app: &tauri::AppHandle) {
         for key in legacy_keys {
             let Some(id) = key.strip_prefix("messages:") else { continue };
             let value = map.get(&key).cloned();
-            let Some(value) = value else { continue };
+            let Some(mut value) = value else { continue };
             if !value.is_array() {
                 continue; // unrecognized shape: leave it alone
             }
+            slim_media_base64(&mut value);
             let Ok(dest) = blob_path(&local, id) else { continue };
             let already = dest.exists();
             let json = serde_json::to_string(&value).unwrap_or_default();
@@ -356,6 +430,44 @@ mod tests {
         assert_eq!(read_core(&dir, "s-del").unwrap(), None);
         delete_core(&dir, "s-del").expect("second delete is a no-op");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-12-28: legacy media base64 (kept only when a savedPath exists)
+    /// is stripped before migration so the 43 MB store can shrink.
+    #[test]
+    fn slim_media_base64_drops_dead_payloads_only() {
+        let big = "A".repeat(300 * 1024);
+        let mut value = serde_json::json!([
+            {
+                "id": "a",
+                "role": "assistant",
+                "parts": [{
+                    "type": "tool-generate_video",
+                    "state": "output-available",
+                    "output": {
+                        "type": "video",
+                        "base64": big,
+                        "savedPath": "C:/media/v.mp4",
+                        "videos": [{ "base64": big, "savedPath": "C:/media/v.mp4" }]
+                    }
+                }]
+            },
+            {
+                "id": "b",
+                "role": "assistant",
+                "parts": [{
+                    "type": "tool-generate_video",
+                    "output": { "type": "video", "base64": big }
+                }]
+            }
+        ]);
+        slim_media_base64(&mut value);
+        let first = &value[0]["parts"][0]["output"];
+        assert!(first.get("base64").is_none(), "saved media base64 must go");
+        assert_eq!(first["base64Removed"], serde_json::json!(true));
+        assert!(first["videos"][0].get("base64").is_none());
+        let second = &value[1]["parts"][0]["output"];
+        assert!(second.get("base64").is_some(), "no savedPath = only copy, keep it");
     }
 
     #[test]
