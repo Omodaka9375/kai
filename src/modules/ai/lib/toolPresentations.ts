@@ -888,6 +888,32 @@ const REGISTRY: Record<string, ToolPresentation> = {
     fence: true,
     remoteSurface: true,
   },
+  ssh_list_hosts: {
+    label: "List SSH hosts",
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
+  ssh_check: {
+    label: "Check SSH host",
+    summary: (a) => str(a, "host"),
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
+  ssh_exec: {
+    label: "Run over SSH",
+    summary: (a) => `${str(a, "host")} ${str(a, "command")}`,
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
+  tailscale_status: {
+    label: "Tailscale status",
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
   radio_list_stations: {
     label: "Stations",
     effect: "NONE",

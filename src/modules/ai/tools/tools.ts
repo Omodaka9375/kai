@@ -33,6 +33,7 @@ import { buildVaultTools } from "./vault";
 import { buildReflexTools } from "./reflex";
 import { buildIssueTools } from "./issues";
 import { buildPullRequestTools } from "./pullRequests";
+import { buildRemoteHostTools } from "./remoteHosts";
 
 export { resolvePath, type ToolContext } from "./context";
 
@@ -96,6 +97,7 @@ export function buildCoreTools(ctx: import("./context").ToolContext) {
     ...buildReflexTools(ctx),
     ...buildIssueTools(),
     ...buildPullRequestTools(),
+    ...buildRemoteHostTools(),
     ...buildComposerTools(ctx),
     ...buildControlTools(ctx),
   } as const;

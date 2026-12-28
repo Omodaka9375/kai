@@ -14,10 +14,46 @@ import {
 import Refresh01Icon from "@hugeicons/core-free-icons/Refresh01Icon";
 import ServerStack03Icon from "@hugeicons/core-free-icons/ServerStack03Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { useEffect, useState } from "react";
+import { sshCheck, sshListHosts, type SshHost } from "@/modules/workspace/remote";
 
 type Props = {
   onSelect: (env: WorkspaceEnv) => void;
 };
+
+/** SSH host quick-probe row (T3 parity remote access, 2026-12-28).
+ *  Clicking a host runs a read-only BatchMode connectivity check and shows
+ *  ok+latency or the ssh error. No remote workspace switching: KAI's
+ *  workspaces stay local/WSL; the check is an affordance for terminal
+ *  workflows (open a tab and ssh to the host). */
+function SshHostRow({ host }: { host: SshHost }) {
+  const [state, setState] = useState<"idle" | "checking" | { ok: boolean; text: string }>("idle");
+  const run = async () => {
+    if (state === "checking") return;
+    setState("checking");
+    try {
+      const result = await sshCheck(host.name);
+      setState(
+        result.ok
+          ? { ok: true, text: `${result.latencyMs ?? "?"} ms` }
+          : { ok: false, text: result.error ?? "unreachable" },
+      );
+    } catch (error) {
+      setState({ ok: false, text: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  return (
+    <DropdownMenuItem onSelect={() => void run()} className="justify-between gap-2">
+      <span className="truncate">
+        {host.user ? `${host.user}@` : ""}
+        {host.hostname ?? host.name}
+      </span>
+      <span className={`shrink-0 text-[10px] ${state === "idle" || state === "checking" ? "text-muted-foreground" : state.ok ? "text-emerald-500" : "text-red-500"}`}>
+        {state === "idle" ? "check" : state === "checking" ? "..." : state.text}
+      </span>
+    </DropdownMenuItem>
+  );
+}
 
 export function WorkspaceEnvSelector({ onSelect }: Props) {
   // Hooks first — RULES OF HOOKS: the IS_WINDOWS early return used to sit
@@ -29,12 +65,33 @@ export function WorkspaceEnvSelector({ onSelect }: Props) {
   const error = useWorkspaceEnvStore((s) => s.error);
   const refreshDistros = useWorkspaceEnvStore((s) => s.refreshDistros);
 
+  const [sshHosts, setSshHosts] = useState<SshHost[] | null>(null);
+  const [sshError, setSshError] = useState<string | null>(null);
+
+  const loadSshHosts = async () => {
+    try {
+      setSshHosts(await sshListHosts());
+      setSshError(null);
+    } catch (e) {
+      setSshHosts([]);
+      setSshError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Mount-once lazy load: sshListHosts reads ~/.ssh/config through Rust.
+  // loadSshHosts is a stable closure over setState only, so calling it once
+  // on mount with an empty dep list is exact, not stale-state suppression.
+  useEffect(() => {
+    void loadSshHosts();
+  }, []);
+
   if (!IS_WINDOWS) return null;
 
   const handleOpenChange = (open: boolean) => {
     if (open && distros.length === 0 && !loading) {
       void refreshDistros();
     }
+    if (open && sshHosts === null) void loadSshHosts();
   };
 
   const label = env.kind === "wsl" ? `WSL: ${env.distro}` : "Windows";
@@ -77,6 +134,20 @@ export function WorkspaceEnvSelector({ onSelect }: Props) {
               WSL: {distro.name}
             </DropdownMenuItem>
           ))
+        )}
+        {sshHosts !== null && sshHosts.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+              SSH hosts (click to probe)
+            </div>
+            {sshHosts.slice(0, 8).map((host) => (
+              <SshHostRow key={host.name} host={host} />
+            ))}
+          </>
+        )}
+        {sshError && (
+          <DropdownMenuItem disabled>SSH: {sshError}</DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void refreshDistros()}>
