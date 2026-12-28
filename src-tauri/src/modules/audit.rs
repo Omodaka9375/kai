@@ -88,10 +88,45 @@ fn is_hex(c: char) -> bool {
     c.is_ascii_hexdigit()
 }
 
+/// Case-sensitive prefix match at a char offset (no substring allocation).
+fn chars_start_with(chars: &[char], at: usize, pat: &str) -> bool {
+    let mut j = at;
+    for pc in pat.chars() {
+        if j >= chars.len() || chars[j] != pc {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// ASCII-case-insensitive prefix match at a char offset.
+fn chars_start_with_ci(chars: &[char], at: usize, pat: &str) -> bool {
+    let mut j = at;
+    for pc in pat.chars() {
+        if j >= chars.len() || !chars[j].eq_ignore_ascii_case(&pc) {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
 /// Scrub credential-shaped substrings from a free-text field before it hits
 /// disk. Hand-rolled scanner (no regex dep) mirroring the frontend's secret
 /// patterns: token prefixes (sk-, ghp_, AKIA…), long hex, and
 /// `key=value` assignments for common secret key names.
+///
+/// LINEAR TIME (2026-12-28 freeze fix): every iteration used to build
+/// `let rest: String = chars[i..].iter().collect()` plus a lowercased copy of
+/// it — O(n) work per character = O(n²) overall. Measured: 50 KB = 1.1 s,
+/// 100 KB = 4.2 s, 200 KB = 16.6 s (release). The session archive scrubs the
+/// full text of every changed turn on every ~300 ms persist flush while
+/// holding ARCHIVE_LOCK, and one multi-step assistant message is 600 KB+ —
+/// ~150 s of CPU per flush, all sessions serialized behind one mutex. That is
+/// the "KAI not responding" freeze the user had to kill in Task Manager.
+/// Prefix tests now compare in place against the char slice (no allocation),
+/// so a scrub is one linear pass.
 pub(crate) fn scrub(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len());
@@ -100,13 +135,11 @@ pub(crate) fn scrub(input: &str) -> String {
     ];
     let mut i = 0;
     while i < chars.len() {
-        let rest: String = chars[i..].iter().collect();
-
         // Token prefixes → consume the following word.
         const TOKEN_PREFIXES: &[&str] = &["sk-ant-", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "AKIA"];
         let mut matched = false;
         for p in TOKEN_PREFIXES {
-            if rest.starts_with(p) {
+            if chars_start_with(&chars, i, p) {
                 let plen = p.chars().count();
                 // Find the end of the credential word.
                 let mut j = i + plen;
@@ -142,39 +175,49 @@ pub(crate) fn scrub(input: &str) -> String {
         }
 
         // `name=value` / `name: value` for common secret key names.
-        let lower = rest.to_ascii_lowercase();
-        let mut consumed = false;
-        for name in key_names {
-            // Word boundary: start of string, after a separator, or after `_`
-            // (env-var prefixes like DB_PASSWORD — in an audit log,
-            // over-redaction is the safe direction).
-            let starts_word = i == 0 || chars[i - 1] == '_' || !is_word(chars[i - 1]);
-            if starts_word && lower.starts_with(name) {
-                let after = &lower[name.len()..];
-                let trimmed = after.trim_start();
-                let skipped = after.len() - trimmed.len();
-                if trimmed.starts_with('=') || trimmed.starts_with(": ") {
-                    let mut j = i + name.len() + skipped + 1; // past the = (or 1 of ": ")
-                    if trimmed.starts_with(": ") {
-                        j += 1;
-                    }
-                    // Consume the value up to whitespace or end.
-                    let start_val = j;
-                    while j < chars.len() && !chars[j].is_whitespace() {
-                        j += 1;
-                    }
-                    if j > start_val {
-                        out.push_str(&chars[i..start_val].iter().collect::<String>());
-                        out.push_str("[REDACTED:assign]");
-                        i = j;
-                        consumed = true;
-                    }
-                    break;
+        // Word boundary: start of string, after a separator, or after `_`
+        // (env-var prefixes like DB_PASSWORD — in an audit log,
+        // over-redaction is the safe direction).
+        let starts_word = i == 0 || chars[i - 1] == '_' || !is_word(chars[i - 1]);
+        if starts_word {
+            let mut consumed = false;
+            for name in key_names {
+                if !chars_start_with_ci(&chars, i, name) {
+                    continue;
                 }
+                // Skip whitespace after the key name, then require a separator.
+                let after = i + name.chars().count();
+                let mut sep = after;
+                while sep < chars.len() && chars[sep].is_whitespace() {
+                    sep += 1;
+                }
+                let sep_len = if sep < chars.len() && chars[sep] == '=' {
+                    1
+                } else if chars_start_with(&chars, sep, ": ") {
+                    2
+                } else {
+                    0
+                };
+                if sep_len == 0 {
+                    continue;
+                }
+                // Consume the value up to whitespace or end.
+                let start_val = sep + sep_len;
+                let mut j = start_val;
+                while j < chars.len() && !chars[j].is_whitespace() {
+                    j += 1;
+                }
+                if j > start_val {
+                    out.extend(&chars[i..start_val]);
+                    out.push_str("[REDACTED:assign]");
+                    i = j;
+                    consumed = true;
+                }
+                break;
             }
-        }
-        if consumed {
-            continue;
+            if consumed {
+                continue;
+            }
         }
 
         out.push(chars[i]);

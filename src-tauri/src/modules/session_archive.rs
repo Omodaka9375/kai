@@ -307,6 +307,19 @@ fn session_archive_append_core(
     if incoming.is_empty() {
         return Ok(0);
     }
+    // SCRUB BEFORE THE LOCK (2026-12-28): scrubbing is a full text pass over
+    // every changed turn. Doing it inside ARCHIVE_LOCK serialized ALL sessions
+    // behind the slowest one (a second project's chat stalled while another
+    // project's 600 KB reply was being archived). Pure CPU, no shared state —
+    // run it outside the critical section.
+    let incoming: Vec<ArchiveEntry> = incoming
+        .into_iter()
+        .filter(|e| !e.id.is_empty())
+        .map(scrub_entry)
+        .collect();
+    if incoming.is_empty() {
+        return Ok(0);
+    }
 
     let dir = archive_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
@@ -332,9 +345,6 @@ fn session_archive_append_core(
 
     let mut to_write: Vec<ArchiveEntry> = Vec::new();
     for entry in incoming {
-        if entry.id.is_empty() {
-            continue;
-        }
         let fp = if entry.fingerprint.is_empty() {
             format!("{}:{}", entry.role, entry.text.len())
         } else {
@@ -344,7 +354,7 @@ fn session_archive_append_core(
             continue;
         }
         seen.insert(entry.id.clone(), fp);
-        to_write.push(scrub_entry(entry));
+        to_write.push(entry);
     }
 
     if to_write.is_empty() {

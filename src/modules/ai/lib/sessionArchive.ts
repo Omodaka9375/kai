@@ -138,30 +138,29 @@ export function buildArchiveEntry(msg: UIMessage, index: number): ArchivedTurnEn
   };
 }
 
-/** Fire-and-forget append of any new or updated messages to the Rust
- *  append-only transcript archive. Never throws; silently skips when running
- *  outside Tauri (e.g. unit tests without IPC). */
-export function archiveSessionMessages(
+/** Busy probe, INJECTED from chatStore at module init (chatStore -> sessions
+ *  -> sessionArchive is the existing import direction; importing the store
+ *  here would close the cycle). Returns true while the session's agent run is
+ *  still active. Default: never busy (unit tests / non-store callers). */
+let sessionBusyProbe: (sessionId: string) => boolean = () => false;
+
+export function setSessionBusyProbe(probe: (sessionId: string) => boolean): void {
+  sessionBusyProbe = probe;
+}
+
+/** Settle window for the newest message before it is archived. */
+const TAIL_SETTLE_MS = 1500;
+
+/** The newest message per session, held back while the run is busy. */
+const pendingTails = new Map<string, ArchivedTurnEntry>();
+const tailTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Push one delta batch (optimistically marked, reverted on IPC failure). */
+function sendArchiveDelta(
   sessionId: string,
-  messages: readonly UIMessage[],
+  sessionSent: Map<string, string>,
+  delta: ArchivedTurnEntry[],
 ): void {
-  if (!sessionId || !Array.isArray(messages) || messages.length === 0) return;
-
-  let sessionSent = sentFingerprints.get(sessionId);
-  if (!sessionSent) {
-    sessionSent = new Map<string, string>();
-    sentFingerprints.set(sessionId, sessionSent);
-  }
-
-  const delta: ArchivedTurnEntry[] = [];
-  for (let i = 0; i < messages.length; i++) {
-    const entry = buildArchiveEntry(messages[i]!, i);
-    if (!entry) continue;
-    if (sessionSent.get(entry.id) === entry.fingerprint) continue;
-    delta.push(entry);
-  }
-  if (delta.length === 0) return;
-
   // Optimistically mark sent; revert on IPC failure so the next flush retries.
   const prevValues = new Map<string, string | undefined>();
   for (const e of delta) {
@@ -186,6 +185,77 @@ export function archiveSessionMessages(
     }
   } catch {
     // Non-Tauri test environments where invoke throws synchronously.
+  }
+}
+
+/** Arm (or re-arm) the timer that archives the held tail once the run settles. */
+function armTailFlush(sessionId: string): void {
+  const existing = tailTimers.get(sessionId);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    tailTimers.delete(sessionId);
+    const tail = pendingTails.get(sessionId);
+    // Still busy: keep holding and look again after another settle window.
+    // The run's final persist flush also lands after idle and re-arms this.
+    if (sessionBusyProbe(sessionId)) {
+      armTailFlush(sessionId);
+      return;
+    }
+    pendingTails.delete(sessionId);
+    if (!tail) return;
+    let sent = sentFingerprints.get(sessionId);
+    if (!sent) {
+      sent = new Map<string, string>();
+      sentFingerprints.set(sessionId, sent);
+    }
+    if (sent.get(tail.id) === tail.fingerprint) return;
+    sendArchiveDelta(sessionId, sent, [tail]);
+  }, TAIL_SETTLE_MS);
+  // Do not keep a Node/vitest process alive for a held tail.
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    (timer as unknown as { unref: () => void }).unref();
+  }
+  tailTimers.set(sessionId, timer);
+}
+
+/** Fire-and-forget append of any new or updated messages to the Rust
+ *  append-only transcript archive. Never throws; silently skips when running
+ *  outside Tauri (e.g. unit tests without IPC). */
+export function archiveSessionMessages(
+  sessionId: string,
+  messages: readonly UIMessage[],
+): void {
+  if (!sessionId || !Array.isArray(messages) || messages.length === 0) return;
+
+  let sessionSent = sentFingerprints.get(sessionId);
+  if (!sessionSent) {
+    sessionSent = new Map<string, string>();
+    sentFingerprints.set(sessionId, sessionSent);
+  }
+
+  const delta: ArchivedTurnEntry[] = [];
+  let heldTail: ArchivedTurnEntry | null = null;
+  for (let i = 0; i < messages.length; i++) {
+    const entry = buildArchiveEntry(messages[i]!, i);
+    if (!entry) continue;
+    // TAIL HOLD (2026-12-28 freeze): an agent turn is ONE assistant message
+    // that keeps growing across steps (settled parts, no `streaming` state),
+    // so the state-based skip above never fires and every ~300 ms flush
+    // appended a fresh full copy — 13 copies of a 300 KB message = 4 MB per
+    // turn, each requiring a quadratic scrub in Rust. The newest assistant
+    // message is therefore held back while the run is busy and archived ONCE
+    // after it settles (or the moment a newer message makes it non-tail).
+    if (i === messages.length - 1 && entry.role === "assistant" && sessionBusyProbe(sessionId)) {
+      heldTail = entry;
+      continue;
+    }
+    if (sessionSent.get(entry.id) === entry.fingerprint) continue;
+    delta.push(entry);
+  }
+  if (delta.length > 0) sendArchiveDelta(sessionId, sessionSent, delta);
+  if (heldTail) {
+    pendingTails.set(sessionId, heldTail);
+    armTailFlush(sessionId);
   }
 }
 

@@ -66,6 +66,7 @@ import {
   setSessionsScope,
   type SessionMeta,
 } from "../lib/sessions";
+import { setSessionBusyProbe } from "../lib/sessionArchive";
 import type { WorkspaceEnv } from "@/modules/workspace/env";
 import { pushRecentModel, persistProjectModel } from "../lib/modelPrefs";
 import { normalizeWorkspacePath } from "../lib/workspacePath";
@@ -929,6 +930,17 @@ function bumpAutoApproveVersion(): void {
 export function getSessionAgentMeta(sessionId: string): AgentMeta {
   return sessionAgentMeta.get(sessionId) ?? IDLE_META;
 }
+// ARCHIVE TAIL-HOLD (2026-12-28 freeze): the transcript archive must not
+// snapshot the newest assistant message while the run that is still growing it
+// is active — an agent turn is ONE message that gains parts across steps, so
+// the state-based streaming skip never fires and every ~300 ms flush archived
+// a fresh full copy (13 copies of a 300 KB message in one observed turn).
+// Injected here (not imported there) because chatStore already imports
+// sessions -> sessionArchive; the reverse import would close a cycle.
+setSessionBusyProbe((sessionId) => {
+  const st = getSessionAgentMeta(sessionId).status;
+  return st === "thinking" || st === "streaming" || st === "awaiting-approval";
+});
 export function getSessionAutoApprove(sessionId: string): "off" | "all" {
   return sessionAutoApprove.get(sessionId) ?? "off";
 }
