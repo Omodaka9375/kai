@@ -106,6 +106,12 @@ const handlers: Record<string, Handler> = {
   }),
 
   // ── READ (P0) ──────────────────────────────────────────────────────
+  "app.version": async () => {
+    const { getVersion } = await import("@tauri-apps/api/app");
+    const { IS_MAC, IS_LINUX, IS_WINDOWS } = await import("@/lib/platform");
+    return { version: await getVersion(), platform: IS_MAC ? "macos" : IS_LINUX ? "linux" : IS_WINDOWS ? "windows" : "unknown" };
+  },
+
   "project.list": async () => {
     const { getAllProjectRuntimes, getActiveProjectRuntime } = await import(
       "@/modules/ai/store/projectRegistry"

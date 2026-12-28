@@ -134,6 +134,7 @@ export const CONTROL_ACTIONS: readonly string[] = [
   "group.send",
   "group.end",
   "usage.summary",
+  "app.version",
   "catalog",
 ] as const;
 

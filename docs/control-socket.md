@@ -86,11 +86,12 @@ print(s.recv(65536).decode())
 Or keep one connection open and send several requests, one line each:
 the server processes them in order on that connection.
 
-## Quick reference: actions (25)
+## Quick reference: actions (26)
 
 Read-only: `project.list`, `session.list`, `session.read_transcript`,
 `tab.list`, `settings.get`, `chat.status`, `approval.list`, `group.list`,
-`usage.summary` (optional `sinceDays` window), `catalog`.
+`usage.summary` (optional `sinceDays` window), `app.version` (running
+app version + platform), `catalog`.
 
 Mutating: `project.open`, `project.close`, `project.activate`,
 `session.create`, `session.activate`, `session.delete`, `session.rename`,
@@ -190,7 +191,9 @@ can never be re-approved. `approvalId` is the card's `approval.id`
   replaced with a fresh token on the next start (same as a missing file).
   The socket is disabled only when the token cannot be created/written.
 - The reference client `docs/control-client.py` fails with a clear
-  message in exactly that case.
+  message in exactly that case. The `kai` CLI (`cli/kai.py`, see
+  `cli/README.md`) - `kai status`, `kai update`, `kai <action>` - rides
+  the same socket and fails the same way.
 - If the connection is refused: KAI is not running, or the port file
   points at a stale port from a crashed run. Start KAI, check the port
   file, try again.
