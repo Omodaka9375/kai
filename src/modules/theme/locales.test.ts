@@ -6,6 +6,7 @@ import {
   activeLocale,
   resolveLocale,
   setActiveLocale,
+  subscribeLocale,
   t,
 } from "./locales";
 
@@ -44,6 +45,26 @@ describe("t()", () => {
   it("unknown locale resets to English passthrough", () => {
     setActiveLocale("xx");
     expect(activeLocale()).toBe("en");
+    expect(t("Settings")).toBe("Settings");
+  });
+});
+
+describe("reactivity seam (2026-12-28 bug fix)", () => {
+  it("setActiveLocale notifies subscribers and bumps the version", () => {
+    setActiveLocale("en");
+    let fires = 0;
+    const unsub = subscribeLocale(() => {
+      fires++;
+    });
+    setActiveLocale("de");
+    expect(fires).toBe(1);
+    expect(t("Settings")).toBe("Einstellungen");
+    // Same locale again: no spurious notification.
+    setActiveLocale("de");
+    expect(fires).toBe(1);
+    unsub();
+    setActiveLocale("en");
+    expect(fires).toBe(1); // unsubscribed - no further fires
     expect(t("Settings")).toBe("Settings");
   });
 });

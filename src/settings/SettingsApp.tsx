@@ -2,6 +2,7 @@ import { WindowControls } from "@/components/WindowControls";
 import { IS_MAC, USE_CUSTOM_WINDOW_CONTROLS } from "@/lib/platform";
 import type { SettingsTab } from "@/modules/settings/openSettingsWindow";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import { t, useLocaleVersion } from "@/modules/theme/locales";
 import AiScanIcon from "@hugeicons/core-free-icons/AiScanIcon";
 import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
 import PuzzleIcon from "@hugeicons/core-free-icons/PuzzleIcon";
@@ -100,6 +101,8 @@ function readInitialTab(): SettingsTab {
 export function SettingsApp() {
   const active = readInitialTab();
   const init = usePreferencesStore((s) => s.init);
+  // Localization (T3 parity): re-render on language switch; labels ride t().
+  useLocaleVersion();
   const ActiveSection = TABS.find(t => t.id === active)?.component;
 
   useEffect(() => {
@@ -137,14 +140,14 @@ export function SettingsApp() {
         }`}
       >
         <div className="flex-1 px-3 text-[12.5px] font-semibold text-foreground tracking-tight" data-tauri-drag-region>
-          {TABS.find((t) => t.id === active)?.label ?? "Settings"}
+          {t(TABS.find((t) => t.id === active)?.label ?? "Settings")}
         </div>
         {USE_CUSTOM_WINDOW_CONTROLS && <WindowControls closeOnly />}
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-7 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="mx-auto w-full max-w-160">
-          <Suspense fallback={<div className="py-12 text-center text-[11px] text-muted-foreground">Loading…</div>}>
+          <Suspense fallback={<div className="py-12 text-center text-[11px] text-muted-foreground">{t("Loading…")}</div>}>
             {ActiveSection && (
               <ReadyOnMount onReady={() => setSectionMounted(true)}>
                 <ActiveSection />

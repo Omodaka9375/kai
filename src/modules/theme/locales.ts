@@ -14,6 +14,8 @@
  * is mostly passthrough today.
  */
 
+import { useSyncExternalStore } from "react";
+
 export const DEFAULT_LOCALE = "en";
 
 /** Locale catalog ids. `system` resolves at runtime from navigator/OS. */
@@ -47,6 +49,9 @@ const de: Catalog = {
   // Status bar
   Searching: "Suche läuft",
   "No results": "Keine Ergebnisse",
+  // Start page
+  "New terminal": "Neues Terminal",
+  "Open chat": "Chat öffnen",
 };
 
 const fr: Catalog = {
@@ -70,6 +75,9 @@ const fr: Catalog = {
   "Source control": "Contrôle de code source",
   Searching: "Recherche",
   "No results": "Aucun résultat",
+  // Start page
+  "New terminal": "Nouveau terminal",
+  "Open chat": "Ouvrir le chat",
 };
 
 const ja: Catalog = {
@@ -93,6 +101,9 @@ const ja: Catalog = {
   "Source control": "ソース管理",
   Searching: "検索中",
   "No results": "結果なし",
+  // Start page
+  "New terminal": "新規ターミナル",
+  "Open chat": "チャットを開く",
 };
 
 const zh: Catalog = {
@@ -116,6 +127,9 @@ const zh: Catalog = {
   "Source control": "源代码管理",
   Searching: "搜索中",
   "No results": "无结果",
+  // Start page
+  "New terminal": "新建终端",
+  "Open chat": "打开聊天",
 };
 
 const CATALOGS: Record<string, Catalog> = { de, fr, ja, zh };
@@ -136,9 +150,31 @@ export function resolveLocale(
 
 let _activeLocale = DEFAULT_LOCALE;
 
+/** Reactivity seam (2026-12-28 bug fix): setActiveLocale bumps a version
+ *  counter; useLocaleVersion() subscribes so components that render t()
+ *  re-render when the user switches language. Without this the catalog
+ *  switched but every mounted component kept its English strings until
+ *  some unrelated re-render — the "switching language did nothing" bug. */
+const listeners = new Set<() => void>();
+let _localeVersion = 0;
+
+export function subscribeLocale(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Component hook: re-renders the caller whenever the active locale changes. */
+export function useLocaleVersion(): number {
+  return useSyncExternalStore(subscribeLocale, () => _localeVersion, () => _localeVersion);
+}
+
 /** Set the active catalog locale (called once at boot + on preference change). */
 export function setActiveLocale(locale: string): void {
-  _activeLocale = CATALOGS[locale] ? locale : DEFAULT_LOCALE;
+  const next = CATALOGS[locale] ? locale : DEFAULT_LOCALE;
+  if (next === _activeLocale) return;
+  _activeLocale = next;
+  _localeVersion++;
+  for (const listener of listeners) listener();
 }
 
 export function activeLocale(): string {

@@ -4,6 +4,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { t, useLocaleVersion } from "@/modules/theme/locales";
 import FolderGitTwoIcon from "@hugeicons/core-free-icons/FolderGitTwoIcon";
 import FolderTreeIcon from "@hugeicons/core-free-icons/FolderTreeIcon";
 import GitForkIcon from "@hugeicons/core-free-icons/GitForkIcon";
@@ -47,24 +48,27 @@ export function SidebarRail({
   changedCount,
   onOpenGitGraph,
 }: Props) {
+  // Localization (T3 parity): re-render on language switch; rail labels
+  // are the highest-traffic translated chrome.
+  useLocaleVersion();
   const slots: RailSlot[] = [
     {
       kind: "view",
       id: "explorer",
-      label: "Files",
+      label: t("Files"),
       icon: FolderTreeIcon,
     },
     {
       kind: "view",
       id: "source-control",
-      label: "Source Control",
+      label: t("Source control"),
       icon: FolderGitTwoIcon,
       badge: changedCount,
     },
     {
       kind: "action",
       id: "git-graph",
-      label: "Git Graph",
+      label: t("Git graph"),
       icon: GitForkIcon,
       onTrigger: () => onOpenGitGraph?.(),
       disabled: !onOpenGitGraph,
@@ -72,7 +76,7 @@ export function SidebarRail({
     {
       kind: "view",
       id: "extensions",
-      label: "Extensions",
+      label: t("Extensions"),
       icon: PuzzleIcon,
     },
   ];

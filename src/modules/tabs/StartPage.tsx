@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { IS_MAC, KEY_SEP } from "@/lib/platform";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import { t, useLocaleVersion } from "@/modules/theme/locales";
 import { useChatStore } from "@/modules/ai/store/chatStore";
 import { SHORTCUTS, getBindingTokens, type ShortcutId } from "@/modules/shortcuts/shortcuts";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -68,32 +69,33 @@ export function StartPage({
     }
   }, [panelOpen, togglePanel, openPanel, openMini, closeMini, focusInput]);
 
+  useLocaleVersion(); // re-render on language switch (T3 parity seam)
   const actions = useMemo(
     () => [
       {
         key: "terminal",
-        label: "New terminal",
+        label: t("New terminal"),
         hint: newTerminalHint,
         icon: TerminalIcon,
         onClick: onNewTerminal,
       },
       {
         key: "chat",
-        label: "Open chat",
+        label: t("Open chat"),
         hint: chatHint,
         icon: AiChat01Icon,
         onClick: openChat,
       },
       {
         key: "private",
-        label: "Private terminal",
+        label: t("Private terminal"),
         hint: "",
         icon: IncognitoIcon,
         onClick: onNewPrivateTerminal,
       },
       {
         key: "api-tester",
-        label: "API tester",
+        label: t("API tester"),
         hint: "",
         icon: ApiIcon,
         onClick: onNewApiTester,

@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/tooltip";
 import { IS_MAC } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { t, useLocaleVersion } from "@/modules/theme/locales";
 import { fileIconUrl } from "@/modules/explorer/lib/iconResolver";
 import AddSquareIcon from "@hugeicons/core-free-icons/AddSquareIcon";
 import AiContentGenerator02Icon from "@hugeicons/core-free-icons/AiContentGenerator02Icon";
@@ -178,6 +179,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
   onRequestRefresh,
 }: Props) {
   const scm = useSourceControlPanel(open, sourceControl, onOpenDiff);
+  useLocaleVersion(); // re-render on language switch (T3 parity seam)
   const refreshAnimationRef = useRef<number | null>(null);
   const [refreshAnimating, setRefreshAnimating] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
@@ -689,7 +691,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
           <div className="flex shrink-0 items-center gap-0.5">
             {scm.status ? (
               <IconActionButton
-                label="Issues"
+                label={t("Issues")}
                 onClick={() => { setIssuesOpen((value) => !value); setPrsOpen(false); }}
                 side="bottom"
               >
@@ -698,7 +700,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
             ) : null}
             {scm.status ? (
               <IconActionButton
-                label="Pull requests"
+                label={t("Pull requests")}
                 onClick={() => { setPrsOpen((value) => !value); setIssuesOpen(false); }}
                 side="bottom"
               >
