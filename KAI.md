@@ -30,7 +30,7 @@ NEVER use PowerShell search cmdlets for code/file search: `Select-String`, `Get-
 - `pty::pty_*` — long-lived interactive PTY sessions (xterm ↔ portable-pty), managed by `PtyState` (`RwLock<HashMap<id, Session>>`). Output streams via a Tauri `Channel<PtyEvent>`.
 - `fs::tree::*`, `fs::file::*`, `fs::mutate::*` — file explorer + editor IO.
 - `fs::search::*`, `fs::grep::*` — fuzzy file finder + content search (powered by `ignore` + `grep-*` crates).
-- `shell::shell_run_command` — **one-shot** subshell exec used by AI tools. Distinct from PTY sessions; not the user's interactive terminal. On Windows it shells out via PowerShell (`-NoProfile -Command`); on Unix via `$SHELL -lc`. Shared helper `build_oneshot_command`.
+- `shell::shell_run_command` — **one-shot** subshell exec used by AI tools. Distinct from PTY sessions; not the user's interactive terminal. On Windows it shells out via PowerShell (`-NoProfile -Command`); on Unix via `$SHELL -lc`. Shared helper `build_oneshot_command`. The blocking spawn+wait runs on a plain `std::thread` and the async command **awaits** it over a `tokio::sync::oneshot` (`shell_run_elevated` / `shell_session_run` too) — a `std::sync::mpsc::recv()` inside an async command parks a tokio worker thread, so 16 concurrent one-shots starved every other async IPC (2026-12-28 boot stall: session hydration stuck behind the CLI install probes).
 - `shell::shell_session_*` — persistent agent shell with state across calls.
 - `shell::shell_bg_*` — long-running background processes (dev servers etc.) with bounded ring-buffer log capture.
 - `modules::heartbeat` — 1s Rust-side tick thread feeding the watch scheduler via a Tauri Channel (immune to WebView2 hidden-page timer throttling); drops dead channels individually.

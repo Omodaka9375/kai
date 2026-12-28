@@ -241,15 +241,20 @@ function ModelDropdown() {
   const [activeProvider, setActiveProvider] = useState<ProviderId | null>(null);
   const [showUnconfigured, setShowUnconfigured] = useState(false);
   const [tab, setTab] = useState<Tab>("all");
-  // Subscription-CLI install state: probed once on mount (cached), so CLI
-  // models only appear as selectable when their CLI binary answers
-  // `<program> --version`. Until the probe resolves, state is "unknown"
-  // and CLI models stay gated (conservative: a missing CLI would fail
-  // mid-turn; a briefly-hidden model is only a momentary annoyance).
+  // Subscription-CLI install state: probed WHEN THE DROPDOWN OPENS (cached),
+  // so CLI models only appear as selectable when their CLI binary answers
+  // `<program> --version`. Probing on MOUNT ran the 8 CLI shells once per
+  // mounted workspace at boot (96 PowerShell spawns on a 6-project launch,
+  // saturating the async IPC runtime and stalling session hydration); a
+  // collapsed picker needs no install state. Until the probe resolves, state
+  // is "unknown" and CLI models stay gated (conservative: a missing CLI would
+  // fail mid-turn; a briefly-hidden model is only a momentary annoyance).
+  const [menuOpen, setMenuOpen] = useState(false);
   const [cliInstall, setCliInstall] = useState<Partial<Record<ProviderId, boolean>>>(
     {},
   );
   useEffect(() => {
+    if (!menuOpen) return;
     let cancelled = false;
     void ensureCliInstallProbed().then((map) => {
       if (cancelled) return;
@@ -258,7 +263,7 @@ function ModelDropdown() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [menuOpen]);
   const inputRef = useRef<HTMLInputElement>(null);
   const currentProviderHasKey = providerNeedsKey(current.provider)
     ? !!apiKeys[current.provider]
@@ -329,7 +334,7 @@ function ModelDropdown() {
     : sortedProviders.configured;
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
         <Button
           type="button"

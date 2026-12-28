@@ -84,6 +84,23 @@ describe("CLI install probe", () => {
     expect(runCommand).toHaveBeenCalledTimes(8);
   });
 
+  it("concurrent ensureCliInstallProbed callers share ONE probe round", async () => {
+    // 2026-12-28 boot stall: every mounted project's ModelDropdown probed on
+    // mount with no single-flight, so 12 pickers x 8 CLIs = 96 PowerShell
+    // spawns saturated the async IPC runtime and stalled session hydration.
+    runCommand.mockResolvedValue({
+      stdout: "1.0.0",
+      stderr: "",
+      exit_code: 0,
+    } as never);
+    await Promise.all([
+      ensureCliInstallProbed(),
+      ensureCliInstallProbed(),
+      ensureCliInstallProbed(),
+    ]);
+    expect(runCommand).toHaveBeenCalledTimes(8);
+  });
+
   it("probeCliInstalled returns false for non-CLI providers without probing", async () => {
     expect(await probeCliInstalled("openai")).toBe(false);
     expect(runCommand).not.toHaveBeenCalled();
@@ -95,8 +112,11 @@ describe("ModelPicker gates CLI models on install state", () => {
     new URL("../components/ModelPicker.tsx", import.meta.url),
     "utf8",
   );
-  it("probes install state on mount and partitions on hasKeyForWithCli", () => {
+  it("probes install state on OPEN (not mount) and partitions on hasKeyForWithCli", () => {
     expect(pickerSrc).toContain("ensureCliInstallProbed()");
+    // No mount-time probe: the effect is gated on the dropdown's open state.
+    expect(pickerSrc).toContain("if (!menuOpen) return;");
+    expect(pickerSrc).toContain("open={menuOpen} onOpenChange={setMenuOpen}");
     expect(pickerSrc).toContain("hasKeyForWithCli(p.id) ? configured : unconfigured");
     expect(pickerSrc).toContain("return cliInstall[id] === true;");
   });

@@ -116,8 +116,12 @@ pub async fn shell_run_command(
     );
 
     // The blocking spawn + wait runs on a worker thread so the Tauri async
-    // runtime stays unblocked.
-    let (tx, rx) = mpsc::channel::<Result<CommandOutput, String>>();
+    // runtime stays unblocked. AWAIT the worker (tokio oneshot) instead of
+    // blocking a tokio worker on a std mpsc recv: the old `rx.recv()` parked
+    // ONE of the runtime's worker threads per concurrent one-shot command, so
+    // 16 concurrent spawns (the CLI install probes at boot) froze EVERY async
+    // command behind them - including session hydration and store IO.
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<CommandOutput, String>>();
     let sandbox = sandbox_root.filter(|s| !s.is_empty());
     let read_only = sandbox_read_only.unwrap_or(false);
     thread::spawn(move || {
@@ -126,7 +130,7 @@ pub async fn shell_run_command(
         ));
     });
 
-    rx.recv().map_err(|e| e.to_string())?
+    rx.await.map_err(|e| e.to_string())?
 }
 
 /// Run a command with a privilege-elevation prompt (UAC / auth dialog /
@@ -147,11 +151,13 @@ pub async fn shell_run_elevated(
     );
 
     // Blocking spawn + wait on a worker thread so the async runtime stays free.
-    let (tx, rx) = mpsc::channel::<Result<CommandOutput, String>>();
+    // AWAIT the worker (tokio oneshot) - a std mpsc recv would park a tokio
+    // worker, starving every other async command (see shell_run_command).
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<CommandOutput, String>>();
     thread::spawn(move || {
         let _ = tx.send(elevate::run_elevated(command, cwd, &workspace, dur));
     });
-    rx.recv().map_err(|e| e.to_string())?
+    rx.await.map_err(|e| e.to_string())?
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -508,7 +514,7 @@ pub async fn shell_session_run(
     );
     // Vault refs resolve on the async runtime; the worker stays sync-only.
     let resolved_env = resolve_env_refs(&app, &vault, env)?;
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = tokio::sync::oneshot::channel();
     let sandbox = sandbox_root.filter(|s| !s.is_empty());
     let read_only = sandbox_read_only.unwrap_or(false);
     thread::spawn(move || {
@@ -521,7 +527,9 @@ pub async fn shell_session_run(
             resolved_env,
         ));
     });
-    rx.recv().map_err(|e| e.to_string())?
+    // Await (not a blocking std recv): see shell_run_command for why a parked
+    // tokio worker starves every other async command.
+    rx.await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -90,26 +90,18 @@ fn is_hex(c: char) -> bool {
 
 /// Case-sensitive prefix match at a char offset (no substring allocation).
 fn chars_start_with(chars: &[char], at: usize, pat: &str) -> bool {
-    let mut j = at;
-    for pc in pat.chars() {
-        if j >= chars.len() || chars[j] != pc {
-            return false;
-        }
-        j += 1;
-    }
-    true
+    pat.chars()
+        .enumerate()
+        .all(|(k, pc)| chars.get(at + k) == Some(&pc))
 }
 
 /// ASCII-case-insensitive prefix match at a char offset.
 fn chars_start_with_ci(chars: &[char], at: usize, pat: &str) -> bool {
-    let mut j = at;
-    for pc in pat.chars() {
-        if j >= chars.len() || !chars[j].eq_ignore_ascii_case(&pc) {
-            return false;
-        }
-        j += 1;
-    }
-    true
+    pat.chars().enumerate().all(|(k, pc)| {
+        chars
+            .get(at + k)
+            .is_some_and(|c| c.eq_ignore_ascii_case(&pc))
+    })
 }
 
 /// Scrub credential-shaped substrings from a free-text field before it hits
