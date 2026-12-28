@@ -903,6 +903,55 @@ export const MODELS = [
     capabilities: { intelligence: 3, speed: 5, cost: 5 },
     tags: ["vision", "tools", "coding"],
   },
+  // ACP subscription CLIs (T3 parity 2026-12-28). One entry per provider:
+  // these CLIs pick their own default model per login; KAI exposes a single
+  // "Auto" alias and the ACP config option is best-effort (a rejected
+  // session/set_config_option never kills the turn).
+  {
+    id: "opencode-cli-auto",
+    provider: "opencode-cli",
+    label: "OpenCode (Auto)",
+    hint: "Subscription",
+    description: "OpenCode on your subscription. The CLI runs the tools; model follows your OpenCode login.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "copilot-cli-auto",
+    provider: "copilot-cli",
+    label: "Copilot (Auto)",
+    hint: "Subscription",
+    description: "GitHub Copilot on your Copilot plan. The CLI runs the tools; model follows your Copilot account.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "kiro-cli-auto",
+    provider: "kiro-cli",
+    label: "Kiro (Auto)",
+    hint: "Subscription",
+    description: "Kiro on your Kiro account. The CLI runs the tools; model follows your Kiro login.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "pi-cli-auto",
+    provider: "pi-cli",
+    label: "Pi (Auto)",
+    hint: "Subscription",
+    description: "Pi on your pi.dev account. The CLI runs the tools; model follows your Pi login.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["tools", "coding"],
+  },
+  {
+    id: "muse-cli-auto",
+    provider: "muse-cli",
+    label: "Muse Code (Auto)",
+    hint: "Subscription",
+    description: "Muse Code on your Meta account. The CLI runs the tools; model follows your Muse login.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["tools", "coding"],
+  },
 ] as const satisfies readonly ModelInfo[];
 
 export type ModelId = (typeof MODELS)[number]["id"];

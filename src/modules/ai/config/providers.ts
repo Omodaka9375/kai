@@ -16,7 +16,12 @@ export type ProviderId =
   | "brave"
   | "claude-cli"
   | "codex-cli"
-  | "antigravity-cli";
+  | "antigravity-cli"
+  | "opencode-cli"
+  | "copilot-cli"
+  | "kiro-cli"
+  | "pi-cli"
+  | "muse-cli";
 
 export type ProviderInfo = {
   id: ProviderId;
@@ -175,6 +180,65 @@ export const PROVIDERS: readonly ProviderInfo[] = [
       loginHint: "Install `agy` (antigravity.google) then run `agy login` in a terminal.",
     },
   },
+  // ACP-CLI providers (T3 parity 2026-12-28: OpenCode / Copilot / Kiro / Pi /
+  // Muse): subscription agents speaking Agent Client Protocol over stdio,
+  // driven by the same ACP adapter as antigravity-cli. Keyless — the login
+  // lives inside each CLI's own auth store.
+  {
+    id: "opencode-cli",
+    label: "OpenCode (subscription)",
+    keyringAccount: "opencode-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://opencode.ai/docs/cli/",
+    cli: {
+      program: "opencode",
+      loginHint: "Install `@opencode/cli` then run `opencode login` in a terminal.",
+    },
+  },
+  {
+    id: "copilot-cli",
+    label: "GitHub Copilot (subscription)",
+    keyringAccount: "copilot-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+    cli: {
+      program: "copilot",
+      loginHint: "npm install -g @github/copilot, then sign in via `copilot` in a terminal (or reuse your gh login).",
+    },
+  },
+  {
+    id: "kiro-cli",
+    label: "Kiro (subscription)",
+    keyringAccount: "kiro-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://kiro.dev/docs/cli/",
+    cli: {
+      program: "kiro-cli",
+      loginHint: "Install the Kiro CLI (cli.kiro.dev) then run `kiro-cli login` in a terminal.",
+    },
+  },
+  {
+    id: "pi-cli",
+    label: "Pi (subscription)",
+    keyringAccount: "pi-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://pi.dev",
+    cli: {
+      program: "pi",
+      loginHint: "Install Pi (npm i -g @earendil-works/pi-coding-agent) then run `pi` and /login in a terminal.",
+    },
+  },
+  {
+    id: "muse-cli",
+    label: "Muse Code (subscription)",
+    keyringAccount: "muse-cli-status",
+    keyPrefix: null,
+    consoleUrl: "https://dev.meta.ai/docs/muse-code",
+    cli: {
+      program: "muse",
+      loginHint: "Install Muse Code then run `muse login` in a terminal.",
+    },
+  },
 ] as const;
 
 export function getProvider(id: ProviderId): ProviderInfo {
@@ -190,13 +254,34 @@ export const KEYLESS_PROVIDERS: readonly ProviderId[] = [
   "claude-cli",
   "codex-cli",
   "antigravity-cli",
+  "opencode-cli",
+  "copilot-cli",
+  "kiro-cli",
+  "pi-cli",
+  "muse-cli",
 ] as const;
 
-/** True for subscription-CLI providers (claude-cli / codex-cli / antigravity-cli):
- *  the run is driven by spawning the official CLI; there is no LanguageModel
- *  and no API key. Settings renders a status card for these. */
+/** Subscription-CLI providers riding the ACP adapter (all providers whose
+ *  turns are `program acp` JSON-RPC sessions — the antigravity-cli bridge
+ *  generalized, T3 parity 2026-12-28). */
+export const ACP_CLI_PROVIDERS: readonly ProviderId[] = [
+  "antigravity-cli",
+  "opencode-cli",
+  "copilot-cli",
+  "kiro-cli",
+  "pi-cli",
+  "muse-cli",
+] as const;
+
+export function isAcpCliProvider(id: ProviderId): boolean {
+  return ACP_CLI_PROVIDERS.includes(id);
+}
+
+/** True for subscription-CLI providers (claude-cli / codex-cli / the ACP
+ *  CLIs): the run is driven by spawning the official CLI; there is no
+ *  LanguageModel and no API key. Settings renders a status card for these. */
 export function isCliProvider(id: ProviderId): boolean {
-  return id === "claude-cli" || id === "codex-cli" || id === "antigravity-cli";
+  return id === "claude-cli" || id === "codex-cli" || isAcpCliProvider(id);
 }
 
 export function providerNeedsKey(id: ProviderId): boolean {

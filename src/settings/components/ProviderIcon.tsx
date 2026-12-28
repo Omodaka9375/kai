@@ -1,7 +1,9 @@
 import type { ProviderId } from "@/modules/ai/config";
+import AiBrain01Icon from "@hugeicons/core-free-icons/AiBrain01Icon";
 import AiVoiceIcon from "@hugeicons/core-free-icons/AiVoiceIcon";
 import ChatGptIcon from "@hugeicons/core-free-icons/ChatGptIcon";
 import ClaudeIcon from "@hugeicons/core-free-icons/ClaudeIcon";
+import CodeIcon from "@hugeicons/core-free-icons/CodeIcon";
 import FlashIcon from "@hugeicons/core-free-icons/FlashIcon";
 import GoogleGeminiIcon from "@hugeicons/core-free-icons/GoogleGeminiIcon";
 import Grok02Icon from "@hugeicons/core-free-icons/Grok02Icon";
@@ -10,6 +12,7 @@ import DeepseekIcon from "@hugeicons/core-free-icons/DeepseekIcon";
 import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
 import Hexagon01Icon from "@hugeicons/core-free-icons/Hexagon01Icon";
 import PlugIcon from "@hugeicons/core-free-icons/Plug01Icon";
+import KiteIcon from "@hugeicons/core-free-icons/KiteIcon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
 
@@ -34,6 +37,13 @@ const ICON_BY_PROVIDER = {
   "claude-cli": ClaudeIcon,
   "codex-cli": ChatGptIcon,
   "antigravity-cli": GoogleGeminiIcon,
+  // ACP subscription CLIs (T3 parity 2026-12-28) - no official glyphs in
+  // the free pack; distinct generic coding/agent glyphs per provider.
+  "opencode-cli": CodeIcon,
+  "copilot-cli": PlugIcon,
+  "kiro-cli": KiteIcon,
+  "pi-cli": AiBrain01Icon,
+  "muse-cli": AiVoiceIcon,
 } as const satisfies Record<ProviderId, typeof ChatGptIcon>;
 
 type Props = {

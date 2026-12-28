@@ -22,6 +22,7 @@ import {
   registerCliApproval,
 } from "./cliApprovals";
 import { isApprovalDenied } from "@/modules/ai/lib/approvalLatch";
+import { isAcpCliProvider } from "@/modules/ai/config";
 import type { CliImageInput } from "./cliInput";
 import type { CliConversationIds } from "./cliSessionStore";
 
@@ -44,7 +45,15 @@ import type { CliConversationIds } from "./cliSessionStore";
  * MemoChain, diff tabs and autoVerify do not apply (the CLI has its own).
  */
 
-export type CliProviderKind = "claude-cli" | "codex-cli" | "antigravity-cli";
+export type CliProviderKind =
+  | "claude-cli"
+  | "codex-cli"
+  | "antigravity-cli"
+  | "opencode-cli"
+  | "copilot-cli"
+  | "kiro-cli"
+  | "pi-cli"
+  | "muse-cli";
 
 export interface CliSessionDriverOptions {
   sessionId: string;
@@ -199,11 +208,11 @@ export class CliSessionDriver {
         opts.model,
         opts.resume?.claudeSessionId,
       );
-    } else if (opts.provider === "antigravity-cli") {
+    } else if (isAcpCliProvider(opts.provider)) {
       driver.antigravity = new AntigravityCliSession({
         sessionId: opts.sessionId,
         cwd: opts.cwd,
-        provider: "antigravity-cli",
+        provider: opts.provider,
         model: opts.model ?? "",
         resumeSessionId: opts.resume?.antigravitySessionId,
         shouldAutoApprove: opts.shouldAutoApprove,

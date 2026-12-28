@@ -1,6 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { native, type CliAgentEvent } from "@/modules/ai/lib/native";
 import type { CliImageInput } from "./cliInput";
+import type { ProviderId } from "@/modules/ai/config";
 import { cliModelAlias } from "../cliTurn";
 
 /**
@@ -87,8 +88,10 @@ export interface AntigravitySessionHandlers {
 export interface AntigravitySessionOpts {
   sessionId: string;
   cwd: string;
-  provider: "antigravity-cli";
-  /** KAI model id (antigravity-cli-*) -> CLI model configId, e.g. "gemini-helium". */
+  /** ACP provider id (one of ACP_PROVIDER_SPECS; antigravity-cli was the
+   *  original - the session itself is provider-agnostic ACP). */
+  provider: string;
+  /** KAI model id (provider-prefixed, e.g. antigravity-cli-helium-high). */
   model: string;
   /** Resume a previously persisted session id (session/load), else session/new. */
   resumeSessionId?: string;
@@ -249,7 +252,51 @@ export function acpToolCallOutput(update: Record<string, unknown>): string | und
   return text.slice(0, 2000) || undefined;
 }
 
-/** Map a KAI model id to the `model` configId + thought_level agy expects. */
+/** Per-provider ACP facts for the generalized session (T3 parity
+ *  2026-12-28: OpenCode / Copilot / Kiro / Pi / Muse ride the same
+ *  Agent Client Protocol adapter antigravity-cli pioneered). `models`
+ *  maps a KAI model alias to the CLI's model id; empty = the CLI default. */
+interface AcpProviderSpec {
+  /** Provider id for the Rust spawn bridge (program_for in cli_agent.rs). */
+  provider: ProviderId;
+  /** Spawn argv (after the program). All of these CLIs expose `acp`. */
+  argv: string[];
+  /** Model alias -> CLI model id (no configId/thought_level split). */
+  models: (alias: string) => string | null;
+}
+
+export const ACP_PROVIDER_SPECS: Record<string, AcpProviderSpec> = {
+  "antigravity-cli": {
+    provider: "antigravity-cli",
+    argv: ["acp"],
+    models: (alias) => antigravityConfigFor(alias)?.model ?? null,
+  },
+  "opencode-cli": {
+    provider: "opencode-cli",
+    argv: ["acp"],
+    models: (alias) => alias.replace(/^opencode-cli-/, "") || null,
+  },
+  "copilot-cli": {
+    provider: "copilot-cli",
+    argv: ["acp"],
+    models: (alias) => alias.replace(/^copilot-cli-/, "") || null,
+  },
+  "kiro-cli": {
+    provider: "kiro-cli",
+    argv: ["acp"],
+    models: (alias) => alias.replace(/^kiro-cli-/, "") || null,
+  },
+  "pi-cli": {
+    provider: "pi-cli",
+    argv: ["acp"],
+    models: (alias) => alias.replace(/^pi-cli-/, "") || null,
+  },
+  "muse-cli": {
+    provider: "muse-cli",
+    argv: ["acp"],
+    models: (alias) => alias.replace(/^muse-cli-/, "") || null,
+  },
+};
 export function antigravityConfigFor(modelId: string): { model: string; thoughtLevel: "low" | "medium" | "high" } | null {
   const alias = cliModelAlias(modelId);
   if (!alias) return null;
@@ -283,16 +330,25 @@ export class AntigravityCliSession {
     this.handlers = opts.handlers;
   }
 
+  /** ACP provider id this session drives (from opts.provider). */
+  private get acpProvider(): string {
+    return this.opts.provider;
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
+    // Generalized ACP spawn (T3 parity 2026-12-28): the spec table carries
+    // the provider id + argv; antigravity-cli is one entry among six.
+    const spec = ACP_PROVIDER_SPECS[this.acpProvider];
+    if (!spec) throw new Error(`No ACP spec for provider: ${this.acpProvider}`);
     try {
       const channel = new Channel<CliAgentEvent>();
       channel.onmessage = (event) => this.onEvent(event);
       this.handle = await native.cliAgentSpawn(
-        "antigravity-cli",
+        spec.provider,
         this.opts.cwd,
-        ["acp"],
+        spec.argv,
         channel,
       );
     } catch (err) {
@@ -306,9 +362,12 @@ export class AntigravityCliSession {
         clientInfo: { name: "kai", version: "1" },
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       });
-      if (init.error) throw new Error(init.error.message ?? "agy initialize failed");
+      if (init.error) throw new Error(init.error.message ?? `${this.acpProvider} initialize failed`);
+      // antigravity-cli maps to configId+thought_level; the others take a
+      // plain model id via the same config option (best-effort, below).
       const config = antigravityConfigFor(this.opts.model);
-      if (!config) throw new Error(`Unknown Antigravity model: ${this.opts.model}`);
+      if (!config && this.acpProvider === "antigravity-cli")
+        throw new Error(`Unknown Antigravity model: ${this.opts.model}`);
 
       if (this.opts.resumeSessionId) {
         try {
@@ -323,17 +382,24 @@ export class AntigravityCliSession {
       }
       if (!this.sessionId) {
         const created = await this.rpc("session/new", { cwd: this.opts.cwd });
-        if (created.error) throw new Error(created.error.message ?? "agy session/new failed");
+        if (created.error) throw new Error(created.error.message ?? `${this.acpProvider} session/new failed`);
         const sid = created.result?.sessionId;
-        if (typeof sid !== "string") throw new Error("agy session/new returned no sessionId");
+        if (typeof sid !== "string") throw new Error(`${this.acpProvider} session/new returned no sessionId`);
         this.sessionId = sid;
         this.handlers.onSessionStarted?.(sid);
       }
       // Pin model + thinking after session creation (spike verified).
       // Best-effort: a rejected config option (e.g. older agy without
-      // thought_level) must not kill a usable session - the turn still runs.
-      await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: config.model }).catch(() => {});
-      await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: config.thoughtLevel }).catch(() => {});
+      // thought_level, or an ACP CLI with a different config vocabulary)
+      // must not kill a usable session - the turn still runs.
+      const spec = ACP_PROVIDER_SPECS[this.acpProvider]!;
+      const modelValue = config?.model ?? spec.models(this.opts.model) ?? undefined;
+      if (modelValue) {
+        await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: modelValue }).catch(() => {});
+      }
+      if (config) {
+        await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: config.thoughtLevel }).catch(() => {});
+      }
     } catch (err) {
       this.dead = true;
       this.handlers.onError?.(err instanceof Error ? err.message : String(err));
@@ -351,7 +417,7 @@ export class AntigravityCliSession {
     try {
       const res = await this.rpc("session/prompt", { sessionId: this.sessionId, prompt });
       if (res.error) {
-        this.handlers.onError?.(res.error.message ?? "agy turn failed");
+        this.handlers.onError?.(res.error.message ?? `${this.acpProvider} turn failed`);
         // Error response is not a completed turn - no handleTurnEnd, so the
         // bridge does not mark the turn finished on a failed prompt.
         return;

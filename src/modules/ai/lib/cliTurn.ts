@@ -300,12 +300,7 @@ export async function runCliTurnStream(
         cliDrivers.delete(deps.sessionId);
         driver = null;
       }
-      const providerKind: CliProviderKind =
-        provider === "claude-cli"
-          ? "claude-cli"
-          : provider === "antigravity-cli"
-            ? "antigravity-cli"
-            : "codex-cli";
+      const providerKind = (isCliProvider(provider) ? provider : "codex-cli") as CliProviderKind;
       // MID-THREAD MODEL SWITCH (T3 parity, 2026-12-28): the driver is pinned
       // to the provider + model it was spawned with. A switch to a DIFFERENT
       // provider must replace the process (one process = one provider); a

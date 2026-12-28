@@ -142,6 +142,18 @@ function touchModelCache(key: string, model: LanguageModel): void {
   }
 }
 
+/** Display names for the subscription-CLI providers (error messages, UI). */
+const CLI_PROVIDER_LABEL: Record<string, string> = {
+  "claude-cli": "Claude Code",
+  "codex-cli": "Codex",
+  "antigravity-cli": "Antigravity",
+  "opencode-cli": "OpenCode",
+  "copilot-cli": "GitHub Copilot",
+  "kiro-cli": "Kiro",
+  "pi-cli": "Pi",
+  "muse-cli": "Muse Code",
+};
+
 export async function buildLanguageModel(
   provider: ProviderId,
   keys: ProviderKeys,
@@ -286,12 +298,16 @@ export async function buildLanguageModel(
     }
     case "claude-cli":
     case "codex-cli":
-    case "antigravity-cli": {
+    case "antigravity-cli":
+    case "opencode-cli":
+    case "copilot-cli":
+    case "kiro-cli":
+    case "pi-cli":
+    case "muse-cli": {
       // Subscription-CLI providers never build a LanguageModel: the run is
       // driven by spawning the official CLI (see lib/cli/). Reaching the
       // chat-model builder means the CLI run path was skipped - a bug.
-      const name =
-        provider === "claude-cli" ? "Claude Code" : provider === "codex-cli" ? "Codex" : "Antigravity";
+      const name = CLI_PROVIDER_LABEL[provider];
       throw new Error(
         `${name} runs through its CLI, not the API. The CLI turn path must handle this model.`,
       );

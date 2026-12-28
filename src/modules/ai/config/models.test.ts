@@ -35,6 +35,13 @@ const UNPRICED_PLACEHOLDERS: readonly string[] = [
   "antigravity-cli-hydrogen-high",
   "antigravity-cli-hydrogen-medium",
   "antigravity-cli-hydrogen-low",
+  // ACP subscription CLIs (T3 parity 2026-12-28): the login's plan bills
+  // the turn, never tokens - same permanent exemption.
+  "opencode-cli-auto",
+  "copilot-cli-auto",
+  "kiro-cli-auto",
+  "pi-cli-auto",
+  "muse-cli-auto",
 ];
 
 /** Real models still missing a MODEL_PRICING entry. Every entry here is a

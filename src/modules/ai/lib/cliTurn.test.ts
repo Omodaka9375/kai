@@ -57,8 +57,11 @@ describe("cli turn wiring pins", () => {
   it("agent.ts throws for CLI providers (never builds a LanguageModel)", () => {
     const i = agentSource.indexOf('case "claude-cli":');
     expect(i).toBeGreaterThan(-1);
-    expect(agentSource.slice(i, i + 400)).toContain("case \"codex-cli\":");
-    expect(agentSource.slice(i, i + 500)).toContain("through its CLI");
+    // 2026-12-28 (T3 parity): the throw covers claude/codex plus the ACP
+    // CLIs (opencode/copilot/kiro/pi/muse) through one grouped case arm.
+    expect(agentSource.slice(i, i + 400)).toContain('case "opencode-cli":');
+    expect(agentSource.slice(i, i + 500)).toContain('case "muse-cli":');
+    expect(agentSource.slice(i, i + 700)).toContain("through its CLI");
   });
 
   it("transport.ts branches CLI turns and no-ops SDK continuations", () => {

@@ -8,11 +8,13 @@ import {
 import { cn } from "@/lib/utils";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import AiBookIcon from "@hugeicons/core-free-icons/AiBookIcon";
+import AiBrain01Icon from "@hugeicons/core-free-icons/AiBrain01Icon";
 import AiVoiceIcon from "@hugeicons/core-free-icons/AiVoiceIcon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import BrainIcon from "@hugeicons/core-free-icons/BrainIcon";
 import ChatGptIcon from "@hugeicons/core-free-icons/ChatGptIcon";
 import ClaudeIcon from "@hugeicons/core-free-icons/ClaudeIcon";
+import CodeIcon from "@hugeicons/core-free-icons/CodeIcon";
 import Clock01Icon from "@hugeicons/core-free-icons/Clock01Icon";
 import CoinsDollarIcon from "@hugeicons/core-free-icons/CoinsDollarIcon";
 import CpuIcon from "@hugeicons/core-free-icons/CpuIcon";
@@ -23,6 +25,7 @@ import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
 import GoogleGeminiIcon from "@hugeicons/core-free-icons/GoogleGeminiIcon";
 import Grok02Icon from "@hugeicons/core-free-icons/Grok02Icon";
 import Hexagon01Icon from "@hugeicons/core-free-icons/Hexagon01Icon";
+import KiteIcon from "@hugeicons/core-free-icons/KiteIcon";
 import PlugIcon from "@hugeicons/core-free-icons/Plug01Icon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import Settings01Icon from "@hugeicons/core-free-icons/Settings01Icon";
@@ -76,6 +79,12 @@ const PROVIDER_ICON = {
   "claude-cli": ClaudeIcon,
   "codex-cli": ChatGptIcon,
   "antigravity-cli": GoogleGeminiIcon,
+  // ACP subscription CLIs (T3 parity 2026-12-28) - mirror ProviderIcon.
+  "opencode-cli": CodeIcon,
+  "copilot-cli": PlugIcon,
+  "kiro-cli": KiteIcon,
+  "pi-cli": AiBrain01Icon,
+  "muse-cli": AiVoiceIcon,
 } as const satisfies Record<ProviderId, typeof ChatGptIcon>;
 
 /** Non-chat providers (voice/search keys only) have no models and should not

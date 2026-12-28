@@ -99,6 +99,13 @@ fn program_for(provider: &str) -> Result<&'static str, String> {
         "claude-cli" => Ok("claude"),
         "codex-cli" => Ok("codex"),
         "antigravity-cli" => Ok("agy"),
+        // ACP subscription CLIs (T3 parity 2026-12-28) - same spawn bridge,
+        // argv "acp" (Agent Client Protocol over stdio).
+        "opencode-cli" => Ok("opencode"),
+        "copilot-cli" => Ok("copilot"),
+        "kiro-cli" => Ok("kiro-cli"),
+        "pi-cli" => Ok("pi"),
+        "muse-cli" => Ok("muse"),
         other => Err(format!("unknown CLI provider: {other}")),
     }
 }

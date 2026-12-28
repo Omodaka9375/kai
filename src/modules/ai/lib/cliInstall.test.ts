@@ -51,14 +51,14 @@ describe("CLI install probe", () => {
     runCommand.mockRejectedValueOnce(new Error("not found"));
     expect(await probeCliInstalled("antigravity-cli")).toBe(false);
     expect(cliInstallState("antigravity-cli")).toBe("missing");
-    // ensure probes only the still-uncached providers (claude + codex),
-    // antigravity is cached from the rejected probe.
+    // ensure probes only the still-uncached providers (claude, codex + the
+    // five new ACP CLIs), antigravity is cached from the rejected probe.
     runCommand.mockResolvedValue({ stdout: "1", stderr: "", exit_code: 0 } as never);
     await ensureCliInstallProbed();
-    expect(runCommand).toHaveBeenCalledTimes(3);
+    expect(runCommand).toHaveBeenCalledTimes(8);
     // Second ensure hits the cache entirely.
     await ensureCliInstallProbed();
-    expect(runCommand).toHaveBeenCalledTimes(3);
+    expect(runCommand).toHaveBeenCalledTimes(8);
   });
 
   it("ensureCliInstallProbed covers exactly the CLI providers", async () => {
@@ -72,11 +72,16 @@ describe("CLI install probe", () => {
       "antigravity-cli",
       "claude-cli",
       "codex-cli",
+      "copilot-cli",
+      "kiro-cli",
+      "muse-cli",
+      "opencode-cli",
+      "pi-cli",
     ]);
-    expect(runCommand).toHaveBeenCalledTimes(3);
+    expect(runCommand).toHaveBeenCalledTimes(8);
     // Second call hits cache.
     await ensureCliInstallProbed();
-    expect(runCommand).toHaveBeenCalledTimes(3);
+    expect(runCommand).toHaveBeenCalledTimes(8);
   });
 
   it("probeCliInstalled returns false for non-CLI providers without probing", async () => {
