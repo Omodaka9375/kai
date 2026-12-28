@@ -110,4 +110,24 @@ describe("archive tail hold", () => {
     expect(payload[0]?.id).toBe("a2");
     expect(payload[0]?.text).toContain("final answer");
   });
+
+  it("a sent fresher copy cancels the stale held snapshot", () => {
+    vi.useFakeTimers();
+    let busy = true;
+    setSessionBusyProbe(() => busy);
+    const sid = "s-tail-supersede";
+    const messages = [msg("u3", "hi", "user"), msg("a3", "v1")];
+    archiveSessionMessages(sid, messages); // a3 held as "v1"
+    expect(appended().length).toBe(1);
+
+    // Run ends, tail "v1" is flushed... but a newer version gets sent first
+    // (e.g. a later flush runs after idle). The stale snapshot must not land
+    // on top of the fresher one.
+    busy = false;
+    archiveSessionMessages(sid, [msg("u3", "hi", "user"), msg("a3", "v2 final")]);
+    const afterFresh = appended().length;
+    expect(afterFresh).toBe(2);
+    vi.advanceTimersByTime(3000);
+    expect(appended().length).toBe(afterFresh);
+  });
 });

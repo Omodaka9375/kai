@@ -253,6 +253,16 @@ export function archiveSessionMessages(
     delta.push(entry);
   }
   if (delta.length > 0) sendArchiveDelta(sessionId, sessionSent, delta);
+  // A sent entry supersedes any held snapshot of the SAME message: without
+  // this, the settle timer would later append its older (shorter) copy on top
+  // of the fresher one that just went out.
+  const held = pendingTails.get(sessionId);
+  if (held && delta.some((e) => e.id === held.id)) {
+    pendingTails.delete(sessionId);
+    const t = tailTimers.get(sessionId);
+    if (t) clearTimeout(t);
+    tailTimers.delete(sessionId);
+  }
   if (heldTail) {
     pendingTails.set(sessionId, heldTail);
     armTailFlush(sessionId);
@@ -317,6 +327,10 @@ export async function grepArchivedSessionTurns(
 export function clearSessionArchive(sessionId: string): void {
   if (!sessionId) return;
   sentFingerprints.delete(sessionId);
+  pendingTails.delete(sessionId);
+  const pendingTimer = tailTimers.get(sessionId);
+  if (pendingTimer) clearTimeout(pendingTimer);
+  tailTimers.delete(sessionId);
   try {
     const req = invoke("session_archive_clear", { sessionId });
     if (req && typeof req.catch === "function") {
