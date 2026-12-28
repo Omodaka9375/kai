@@ -1,0 +1,251 @@
+/**
+ * Scheduled tasks (T3 parity, 2026-12-28: workflows "scheduled task" trigger).
+ *
+ * T3 separates "scheduled task" (a single prompt on a timer or webhook)
+ * from "workflow" (a durable multi-stage server pipeline). KAI is a
+ * desktop app - the meaningful subset is the scheduled task: a prompt +
+ * interval (or daily time) + target session. At fire time the prompt is
+ * injected into the session via chatStore.injectMessage (idle wakes the
+ * agent, busy rides along - the same contract as reminders and chat.send).
+ *
+ * Delivery model, deliberately NOT T3's: if the session is BUSY at fire
+ * time a recurring task SKIPS the occurrence (T3's "skipped runs") and a
+ * one-shot is retried at the next tick - prompts landing mid-run on a
+ * desktop chat would interleave turns unpredictably.
+ *
+ * Persistence: tauri-plugin-store (same file class as reminders). The Rust
+ * 1s heartbeat drives the tick; boot catch-up fires everything overdue
+ * that the machine missed while off (marked as such in the injected text).
+ */
+
+import { LazyStore } from "@tauri-apps/plugin-store";
+import { z } from "zod";
+
+export const TASKS_STORE = "kai-tasks.json";
+const KEY_TASKS = "tasks";
+const store = new LazyStore(TASKS_STORE, { defaults: {}, autoSave: 200 });
+
+export const taskScheduleSchema = z.union([
+  z.object({
+    kind: z.literal("interval"),
+    /** Minutes between fires. >= 1. */
+    everyMinutes: z.number().int().min(1).max(525600),
+  }),
+  z.object({
+    kind: z.literal("daily"),
+    /** Local time of day "HH:MM" (24h). */
+    at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  }),
+]);
+export type TaskSchedule = z.infer<typeof taskScheduleSchema>;
+
+export interface ScheduledTask {
+  id: string;
+  /** The prompt injected into the target session at fire time. */
+  prompt: string;
+  schedule: TaskSchedule;
+  /** Session the prompt lands in. */
+  sessionId: string;
+  createdAt: string;
+  /** ISO instant of the NEXT planned fire (updated after each fire/skip). */
+  nextFireAt: string;
+  /** ISO instant of the last actual fire. */
+  lastFiredAt?: string;
+  /** Enabled toggle (pause without delete). */
+  enabled: boolean;
+}
+
+interface TaskFile {
+  tasks: ScheduledTask[];
+}
+
+let cache: ScheduledTask[] | null = null;
+let loading: Promise<ScheduledTask[]> | null = null;
+let schedulerStarted = false;
+
+function newId(): string {
+  return `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Next occurrence after `from` for a schedule (local time for daily). */
+export function computeNextFire(schedule: TaskSchedule, from = new Date()): Date {
+  if (schedule.kind === "interval") {
+    return new Date(from.getTime() + schedule.everyMinutes * 60_000);
+  }
+  const [h, m] = schedule.at.split(":").map(Number) as [number, number];
+  const next = new Date(from);
+  next.setHours(h, m, 0, 0);
+  if (next.getTime() <= from.getTime()) next.setDate(next.getDate() + 1);
+  return next;
+}
+
+async function persist(): Promise<void> {
+  if (!cache) return;
+  await store.set(KEY_TASKS, { tasks: cache } satisfies TaskFile);
+  await store.save();
+}
+
+export async function loadTasks(): Promise<ScheduledTask[]> {
+  if (cache) return cache;
+  if (!loading) {
+    loading = (async () => {
+      const raw = await store.get<unknown>(KEY_TASKS);
+      const parsed = z
+        .looseObject({ tasks: z.array(z.unknown()).default([]) })
+        .catch({ tasks: [] })
+        .parse(raw);
+      const tasks: ScheduledTask[] = [];
+      for (const item of parsed.tasks) {
+        try {
+          tasks.push(taskSchema.parse(item) as ScheduledTask);
+        } catch {
+          /* corrupt entry - drop it, never crash the scheduler */
+        }
+      }
+      cache = tasks;
+      return tasks;
+    })();
+  }
+  const loaded = await loading;
+  loading = null;
+  return loaded;
+}
+
+const taskSchema = z.object({
+  id: z.string(),
+  prompt: z.string(),
+  schedule: taskScheduleSchema,
+  sessionId: z.string(),
+  createdAt: z.string(),
+  nextFireAt: z.string(),
+  lastFiredAt: z.string().optional(),
+  enabled: z.boolean(),
+});
+
+export async function createTask(input: {
+  prompt: string;
+  schedule: TaskSchedule;
+  sessionId: string;
+}): Promise<ScheduledTask> {
+  const tasks = await loadTasks();
+  const task: ScheduledTask = {
+    id: newId(),
+    prompt: input.prompt,
+    schedule: input.schedule,
+    sessionId: input.sessionId,
+    createdAt: new Date().toISOString(),
+    nextFireAt: computeNextFire(input.schedule).toISOString(),
+    enabled: true,
+  };
+  tasks.push(task);
+  await persist();
+  return task;
+}
+
+export async function deleteTask(id: string): Promise<void> {
+  const tasks = await loadTasks();
+  cache = tasks.filter((t) => t.id !== id);
+  await persist();
+}
+
+export async function setTaskEnabled(id: string, enabled: boolean): Promise<void> {
+  const tasks = await loadTasks();
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return;
+  task.enabled = enabled;
+  // Re-arm the timer on re-enable so a long-disabled task does not
+  // immediately dump every missed occurrence.
+  if (enabled) task.nextFireAt = computeNextFire(task.schedule).toISOString();
+  await persist();
+}
+
+/** Session-busy probe injected by the app shell (avoids a chatStore import
+ *  cycle; the store is the one place that knows run status). */
+let sessionBusyProbe: ((sessionId: string) => boolean) | null = null;
+export function setTaskSessionBusyProbe(probe: (sessionId: string) => boolean): void {
+  sessionBusyProbe = probe;
+}
+
+async function fireTask(task: ScheduledTask, skippedWhileAway: boolean): Promise<void> {
+  const { useChatStore } = await import("@/modules/ai/store/chatStore");
+  const text =
+    `<scheduled-task id="${task.id}"${skippedWhileAway ? ' missed="machine-off"' : ""}>\n${task.prompt}\n</scheduled-task>\n` +
+    `(This is a scheduled task you created with the user firing on its timer - ` +
+    `do the work it asks for now and report back. Do not re-create the task; it fires again on its own.)`;
+  await useChatStore.getState().injectMessage(task.sessionId, text);
+  task.lastFiredAt = new Date().toISOString();
+}
+
+/** One scheduler pass. Returns the number of tasks FIRED (skips not counted). */
+export async function taskTick(now = new Date()): Promise<number> {
+  const tasks = await loadTasks();
+  let fired = 0;
+  for (const task of tasks) {
+    if (!task.enabled) continue;
+    if (new Date(task.nextFireAt).getTime() > now.getTime()) continue;
+
+    const busy = sessionBusyProbe?.(task.sessionId) ?? false;
+    const missedBy = now.getTime() - new Date(task.nextFireAt).getTime();
+    // A fire older than 10 minutes means the machine was off/asleep (T3's
+    // daily "skipped if missed by >10 minutes" rule). Skip the occurrence
+    // and re-arm; fresh fires deliver normally.
+    const skippedWhileAway = missedBy > 10 * 60_000;
+
+    if (busy || skippedWhileAway) {
+      task.nextFireAt = computeNextFire(task.schedule, now).toISOString();
+      continue;
+    }
+    try {
+      await fireTask(task, false);
+      fired++;
+    } catch {
+      /* session gone - re-arm so one dead session cannot stall the rest */
+    }
+    task.nextFireAt = computeNextFire(task.schedule, now).toISOString();
+  }
+  if (tasks.length) await persist();
+  return fired;
+}
+
+/** Start the passive scheduler on the Rust heartbeat (30s fallback). */
+export async function startTaskScheduler(): Promise<void> {
+  if (schedulerStarted) return;
+  schedulerStarted = true;
+  void taskTick().catch(() => {});
+  try {
+    const { Channel } = await import("@tauri-apps/api/core");
+    const { native } = await import("./native");
+    const channel = new Channel<void>();
+    channel.onmessage = () => {
+      void taskTick().catch(() => {});
+    };
+    await native.watchHeartbeat(channel);
+  } catch {
+    setInterval(() => {
+      void taskTick().catch(() => {});
+    }, 30_000);
+  }
+}
+
+/** Webhook event delivery (see webhook.rs -> event "kai-webhook"). The app
+ *  shell registers the listener; this routes the payload to the first
+ *  webhook-bound task's session. */
+export async function deliverWebhookEvent(payload: string): Promise<void> {
+  const tasks = await loadTasks();
+  const target = tasks.find((t) => t.enabled && t.schedule.kind === "daily" && t.prompt.includes("[webhook]"));
+  const sessionId = target?.sessionId;
+  if (!sessionId) return;
+  const { useChatStore } = await import("@/modules/ai/store/chatStore");
+  const capped = payload.length > 60_000 ? `${payload.slice(0, 60_000)}…` : payload;
+  await useChatStore
+    .getState()
+    .injectMessage(sessionId, `<webhook-delivery>\n${capped}\n</webhook-delivery>\n`);
+}
+
+/** Test seam. */
+export function resetTasksForTests(): void {
+  cache = null;
+  loading = null;
+  schedulerStarted = false;
+  sessionBusyProbe = null;
+}

@@ -389,6 +389,31 @@ export function WorkspaceActivationGate(props: ActivationGateProps) {
           const { startReminderScheduler } = await import("@/modules/ai/lib/reminders");
           void startReminderScheduler();
         }
+        // Scheduled-task scheduler (T3 parity 2026-12-28): same heartbeat
+        // seam as reminders. Also installs the session-busy probe (import
+        // injection to avoid the tasks -> chatStore -> sessions cycle) and
+        // the webhook event listener (webhook.rs -> kai-webhook event).
+        {
+          const { startTaskScheduler, setTaskSessionBusyProbe, deliverWebhookEvent } = await import(
+            "@/modules/ai/lib/tasks"
+          );
+          const { getSessionAgentMeta } = await import("@/modules/ai/store/chatStore");
+          setTaskSessionBusyProbe((id) => {
+            const st = getSessionAgentMeta(id).status;
+            return st === "thinking" || st === "streaming" || st === "awaiting-approval";
+          });
+          void startTaskScheduler();
+          try {
+            const { invoke } = await import("@tauri-apps/api/core");
+            const { listen } = await import("@tauri-apps/api/event");
+            await invoke("webhook_server_start");
+            await listen<{ payload: string }>("kai-webhook", (event) => {
+              void deliverWebhookEvent(event.payload.payload).catch(() => {});
+            });
+          } catch {
+            /* no Tauri (tests) - webhook receiver unavailable, scheduler still runs */
+          }
+        }
       })
       .catch((e) => console.warn("[kai:assistant] bridge import failed:", e));
     return () => {

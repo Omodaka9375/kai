@@ -914,6 +914,26 @@ const REGISTRY: Record<string, ToolPresentation> = {
     fence: true,
     remoteSurface: false,
   },
+  schedule_task: {
+    label: "Schedule task",
+    summary: (a) => str(a, "prompt"),
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
+  list_tasks: {
+    label: "List scheduled tasks",
+    effect: "NONE",
+    fence: true,
+    remoteSurface: false,
+  },
+  cancel_task: {
+    label: "Cancel scheduled task",
+    summary: (a) => str(a, "id"),
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
   radio_list_stations: {
     label: "Stations",
     effect: "NONE",

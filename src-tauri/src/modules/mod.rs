@@ -14,6 +14,7 @@ pub mod mcp_oauth;
 pub mod memochain;
 pub mod net;
 pub mod remote;
+pub mod webhook;
 pub mod pty;
 pub mod radio_proxy;
 pub mod reflex;

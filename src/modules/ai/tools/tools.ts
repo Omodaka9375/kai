@@ -25,6 +25,7 @@ import { buildGroupTools, buildCreateGroupTool } from "./group";
 import { buildGmailTools } from "./gmail";
 import { buildSocialTools } from "./social";
 import { buildReminderTools } from "./reminders";
+import { buildTaskTools } from "./tasks";
 import { buildPlatformReachTools } from "./platformReach";
 import { buildDomainTools } from "./domain";
 import { buildPersonaTools } from "./persona";
@@ -82,6 +83,7 @@ export function buildCoreTools(ctx: import("./context").ToolContext) {
     ...buildTerminalVideoTools(ctx),
     ...buildWatchTools(ctx),
     ...buildReminderTools(ctx),
+    ...buildTaskTools(ctx),
     ...buildScreenTools(ctx),
     ...buildMcpTools(ctx),
     ...buildRadioTools(ctx),

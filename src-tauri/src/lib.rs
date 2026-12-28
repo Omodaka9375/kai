@@ -2,7 +2,8 @@ pub mod modules;
 
 use modules::lock::mutex_lock;
 use modules::{
-    cli_agent, diagnostics, fs, git, gpg, mcp, mcp_oauth, net, pty, remote, screen, secrets, shell, vault, workspace,
+    cli_agent, diagnostics, fs, git, gpg, mcp, mcp_oauth, net, pty, remote, screen, secrets,
+    shell, vault, webhook, workspace,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -1091,6 +1092,7 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
             remote::ssh_check,
             remote::ssh_exec,
             remote::tailscale_status,
+            webhook::webhook_server_start,
             diagnostics::diagnostics_collect,
             diagnostics::health_counts,
             get_launch_dir,
