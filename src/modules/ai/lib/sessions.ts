@@ -121,6 +121,13 @@ async function takeLegacyBlob(
     return null;
   }
   if (!Array.isArray(raw) || raw.length === 0) return null;
+  // SLIM BEFORE MIGRATING (2026-12-28): a legacy blob holding multi-MB media
+  // base64 (three sessions, 9-19 MB each, in this project's 43 MB store) was
+  // written RAW to the per-session file, which exceeds the Rust 8 MB cap -
+  // the write failed, the legacy key stayed, and the shared store was
+  // rewritten at 43 MB on every save. Strip the dead media weight first so
+  // the migrated file is small and the legacy key can finally be dropped.
+  slimLoadedMessages(raw, id);
   try {
     await writeBlobFile(id, raw);
   } catch {

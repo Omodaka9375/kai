@@ -63,11 +63,17 @@ export function buildArchiveEntry(msg: UIMessage, index: number): ArchivedTurnEn
   // 100-200+ times (~33 MB of duplicates per archive). Skipping the whole
   // message while any part is unresolved means the archive only ever sees
   // settled turns; the finalized version lands on the first idle flush.
+  // The guard ALSO covers `state === "streaming"` (text/reasoning parts): a
+  // streaming reply's parts are `streaming` (NOT `input-streaming`), so a run
+  // that streams text for minutes used to pass this guard and archive its
+  // growing message on EVERY ~300ms persist flush - 112 copies of one
+  // assistant message (~32 MB exactly at the archive cap) in the real
+  // 2026-12-28 transcript. One growing turn must never be archived.
   const earlyParts = Array.isArray(msg.parts) ? msg.parts : [];
   for (const rawPart of earlyParts) {
     if (!rawPart || typeof rawPart !== "object") continue;
     const st = (rawPart as { state?: string }).state;
-    if (st === "input-streaming" || st === "approval-requested") return null;
+    if (st === "streaming" || st === "input-streaming" || st === "approval-requested") return null;
   }
 
   const meta = (msg as { metadata?: { createdAt?: unknown } }).metadata;

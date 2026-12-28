@@ -78,13 +78,64 @@ fn blob_path(dir: &Path, session_id: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{name}.json")))
 }
 
-fn write_core(dir: &Path, session_id: &str, json: &str) -> Result<(), String> {
-    if json.len() > MAX_BLOB_BYTES {
-        return Err(format!(
+/// Keep the newest messages that fit under MAX_BLOB_BYTES.
+///
+/// An OVERSIZED blob used to be rejected outright. That left the legacy
+/// `messages:<id>` keys of big pre-split sessions inside the shared store
+/// forever (2026-12-28: three blobs of 9/15/19 MB in one 43 MB store file —
+/// every `set()` rewrote all 43 MB and stalled parallel runs). Trimming to
+/// the newest suffix lets the write succeed so the legacy key can be dropped.
+///
+/// The newest message is ALWAYS kept, even when it alone exceeds the cap —
+/// same contract as the JS persist trim (`slice(-lo || -1)`). Dropping it
+/// would migrate a one-message session to `[]` and lose the history.
+fn trim_array_to_cap(value: &serde_json::Value) -> serde_json::Value {
+    let Some(items) = value.as_array() else {
+        return value.clone();
+    };
+    if items.is_empty() {
+        return value.clone();
+    }
+    let item_len = |idx: usize| -> usize {
+        serde_json::to_string(&items[idx])
+            .map(|s| s.len())
+            .unwrap_or(usize::MAX)
+    };
+    let mut start = items.len() - 1;
+    let mut total = 2usize; // '[' + ']'
+    let mut sep = 0usize;
+    total = total.saturating_add(item_len(start));
+    while start > 0 {
+        let next_len = item_len(start - 1);
+        let candidate = total.saturating_add(next_len).saturating_add(sep.max(1));
+        if candidate > MAX_BLOB_BYTES {
+            break;
+        }
+        total = candidate;
+        sep = 1;
+        start -= 1;
+    }
+    serde_json::Value::Array(items[start..].to_vec())
+}
+
+fn fit_blob_json(json: &str) -> Result<String, String> {
+    if json.len() <= MAX_BLOB_BYTES {
+        return Ok(json.to_string());
+    }
+    match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(value) if value.is_array() => serde_json::to_string(&trim_array_to_cap(&value))
+            .map_err(|e| format!("encode: {e}")),
+        // Not a JSON array (garbage payload) — refuse as before.
+        _ => Err(format!(
             "session messages too large: {} bytes (limit {MAX_BLOB_BYTES})",
             json.len()
-        ));
+        )),
     }
+}
+
+fn write_core(dir: &Path, session_id: &str, json: &str) -> Result<(), String> {
+    let fitted = fit_blob_json(json)?;
+    let json = fitted.as_str();
     let name = safe_file_name(session_id)?;
     let path = blob_path(dir, session_id)?;
     let lock = session_lock(&path);
@@ -315,6 +366,44 @@ mod tests {
         assert!(safe_file_name("").is_err());
         let big = "x".repeat(MAX_BLOB_BYTES + 1);
         assert!(write_core(&dir, "s-big", &big).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-12-28: a legacy `messages:<id>` blob over the cap used to make the
+    /// whole write fail, which kept the shared store file at 43 MB forever.
+    /// Oversized ARRAYS are trimmed to the newest messages instead.
+    #[test]
+    fn oversized_array_is_trimmed_to_the_newest_messages() {
+        let dir = temp_dir("trim");
+        let chunk = "y".repeat(1024 * 1024);
+        let items: Vec<serde_json::Value> = (0..12)
+            .map(|i| serde_json::json!({ "id": i, "body": chunk }))
+            .collect();
+        let big = serde_json::to_string(&items).unwrap();
+        assert!(big.len() > MAX_BLOB_BYTES);
+        write_core(&dir, "s-trim", &big).expect("oversized array must shrink, not fail");
+        let got = read_core(&dir, "s-trim").unwrap().unwrap();
+        assert!(got.len() <= MAX_BLOB_BYTES);
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&got).unwrap();
+        assert!(!parsed.is_empty());
+        let last = parsed.last().unwrap()["id"].as_u64().unwrap();
+        assert_eq!(last, 11, "newest message must survive");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A single message bigger than the cap must still be kept — dropping it
+    /// would migrate the session to `[]` and lose the history.
+    #[test]
+    fn single_message_over_the_cap_is_still_kept() {
+        let dir = temp_dir("trim-single");
+        let msg = serde_json::json!({ "id": 7, "body": "z".repeat(MAX_BLOB_BYTES + 1024) });
+        let big = serde_json::to_string(&vec![msg]).unwrap();
+        assert!(big.len() > MAX_BLOB_BYTES);
+        write_core(&dir, "s-single", &big).expect("single oversized message is kept");
+        let got = read_core(&dir, "s-single").unwrap().unwrap();
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&got).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0]["id"].as_u64().unwrap(), 7);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

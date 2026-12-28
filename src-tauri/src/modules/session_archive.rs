@@ -103,6 +103,16 @@ fn forget_seen_map(path: &PathBuf) {
 /// while holding tens of thousands of full verbatim turns comfortably.
 const MAX_ARCHIVE_BYTES: u64 = 32 * 1024 * 1024;
 
+/// COMPACTION THRESHOLD (2026-12-28 freeze fix). The file is append-only, so
+/// an updated message id adds a whole new line. Before the JS streaming-skip
+/// guard covered `state === "streaming"`, one assistant message was appended
+/// 100-300+ times per session - 80 archives hit the 32 MB ceiling (one id
+/// repeated 301x). At the ceiling `session_archive_append` returns Ok(0)
+/// silently, so a frozen session stopped recording AND every reader paid the
+/// 32 MB parse. Compact (rewrite to latest-version-per-id) once the file
+/// passes this size; boot also sweeps anything oversized.
+const COMPACT_THRESHOLD_BYTES: u64 = 8 * 1024 * 1024;
+
 fn archive_dir() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("KAI_TRANSCRIPT_ARCHIVE_DIR") {
         if !p.trim().is_empty() {
@@ -174,6 +184,81 @@ fn load_latest_map(path: &PathBuf) -> Vec<ArchiveEntry> {
     ordered
 }
 
+/// Rewrite an archive as one line per message id (latest version, original
+/// order). A no-op for a small file. Returns true when a rewrite landed.
+/// Caller must hold ARCHIVE_LOCK.
+fn compact_archive_if_bloated(path: &PathBuf) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() < COMPACT_THRESHOLD_BYTES {
+        return false;
+    }
+    let latest = load_latest_map(path);
+    if latest.is_empty() {
+        return false;
+    }
+    let mut out = String::new();
+    for entry in &latest {
+        match serde_json::to_string(entry) {
+            Ok(line) => {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            Err(_) => return false,
+        }
+    }
+    let tmp = path.with_extension(format!("jsonl.{}.compact.tmp", std::process::id()));
+    if std::fs::write(&tmp, out.as_bytes()).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    let renamed = std::fs::rename(&tmp, path).is_ok() || {
+        let _ = std::fs::remove_file(path);
+        std::fs::rename(&tmp, path).is_ok()
+    };
+    if !renamed {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    forget_seen_map(path);
+    true
+}
+
+/// Boot sweep (2026-12-28 freeze fix): compact every transcript that ballooned
+/// past COMPACT_THRESHOLD_BYTES. 80 archives left by the pre-fix streaming
+/// archive (one message id repeated 100-300x, up to the 32 MB ceiling) stop
+/// costing a full parse on every read and stop silently refusing appends.
+pub fn compact_bloated_archives() {
+    let Ok(dir) = archive_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.len() < COMPACT_THRESHOLD_BYTES {
+            continue;
+        }
+        if compact_archive_if_bloated(&path) {
+            log::info!(
+                "session archive: compacted {} ({} -> {} bytes)",
+                path.display(),
+                meta.len(),
+                std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+            );
+        }
+    }
+}
+
 fn scrub_entry(mut e: ArchiveEntry) -> ArchiveEntry {
     e.role = scrub(&e.role);
     e.text = scrub(&e.text);
@@ -228,6 +313,10 @@ fn session_archive_append_core(
 
     let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
     let path = dir.join(&file_name).with_extension("jsonl");
+
+    // Self-heal: a bloated archive is compacted to latest-per-id before the
+    // size cap is checked, so the cap can never silently freeze appends.
+    compact_archive_if_bloated(&path);
 
     if let Ok(meta) = std::fs::metadata(&path) {
         if meta.len() >= MAX_ARCHIVE_BYTES {
@@ -582,6 +671,56 @@ mod tests {
 
         session_archive_clear("s-arch-1".into());
         assert!(session_archive_read_blocking("s-arch-1".into()).unwrap().is_empty());
+
+        std::env::remove_var("KAI_TRANSCRIPT_ARCHIVE_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-12-28 freeze regression: an archive ballooned by repeated
+    /// appends of ONE id (the pre-fix streaming loop) must compact back to a
+    /// single latest line, keep every distinct id, and leave the file small.
+    #[test]
+    fn compact_bloated_archive_keeps_only_latest_per_id() {
+        let _lock = crate::modules::lock::mutex_lock(&ENV_LOCK);
+        let dir = temp_dir("compact");
+        std::env::set_var("KAI_TRANSCRIPT_ARCHIVE_DIR", &dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s-bloat.jsonl");
+        let mut lines = String::new();
+        // One id appended 200 times with growing text: far over threshold.
+        for i in 0..200 {
+            let entry = ArchiveEntry {
+                id: "hot".into(),
+                role: "assistant".into(),
+                text: format!("grow {i} {}", "x".repeat(60_000)),
+                tools: vec![],
+                timestamp: None,
+                fingerprint: format!("fp{i}"),
+            };
+            lines.push_str(&serde_json::to_string(&entry).unwrap());
+            lines.push('\n');
+        }
+        let cold = ArchiveEntry {
+            id: "cold".into(),
+            role: "user".into(),
+            text: "kept".into(),
+            tools: vec![],
+            timestamp: None,
+            fingerprint: "c1".into(),
+        };
+        lines.push_str(&serde_json::to_string(&cold).unwrap());
+        lines.push('\n');
+        std::fs::write(&path, lines).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > COMPACT_THRESHOLD_BYTES);
+
+        compact_bloated_archives();
+        let after = std::fs::metadata(&path).unwrap().len();
+        assert!(after < 200_000, "bloated archive must shrink, got {after}");
+        let latest = session_archive_read_blocking("s-bloat".into()).unwrap();
+        assert_eq!(latest.len(), 2, "one line per id after compaction");
+        assert_eq!(latest[0].id, "hot");
+        assert!(latest[0].text.contains("grow 199"), "latest version wins");
+        assert_eq!(latest[1].id, "cold");
 
         std::env::remove_var("KAI_TRANSCRIPT_ARCHIVE_DIR");
         let _ = std::fs::remove_dir_all(&dir);
