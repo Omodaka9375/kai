@@ -147,6 +147,7 @@ export function buildTurnStartParams(
   threadId: string,
   text: string,
   images: CliImageInput[] = [],
+  model?: string,
 ): Record<string, unknown> {
   const input: Array<Record<string, unknown>> = [];
   if (text.trim()) input.push({ type: "text", text });
@@ -160,12 +161,18 @@ export function buildTurnStartParams(
   return {
     threadId,
     input,
+    // PER-TURN MODEL (2026-12-28, mid-thread model switch): Codex applies the
+    // model on turn/start, so a model switch mid-thread needs no respawn.
+    ...(model ? { model } : {}),
   };
 }
 
 /** Resume a stored thread after a KAI restart (docs: thread/resume). */
-export function buildThreadResumeParams(threadId: string): Record<string, unknown> {
-  return { threadId };
+export function buildThreadResumeParams(
+  threadId: string,
+  model?: string,
+): Record<string, unknown> {
+  return { threadId, ...(model ? { model } : {}) };
 }
 
 export interface ParsedCodexLine {
@@ -387,21 +394,34 @@ export class CodexCliSession {
       // sendRpc consumes nextRpcId synchronously - record it first so a fast
       // response can never miss the match.
       session.threadRpcId = nextRpcId;
-      await session.sendRpc("thread/resume", buildThreadResumeParams(resumeThreadId));
+      await session.sendRpc("thread/resume", buildThreadResumeParams(resumeThreadId, model));
+      // Remember the model so send() can carry it per turn (Codex applies the
+      // model on turn/start; a switch mid-thread just changes this field).
+      session.model = model;
       return session;
     }
     // thread/start: every risky action must route back to us (approvalsReviewer
     // "user", approvalPolicy "untrusted").
     session.threadRpcId = nextRpcId;
     await session.sendRpc("thread/start", buildThreadStartParams(cwd, sandbox, model));
+    session.model = model;
     return session;
+  }
+
+  /** Model pinned to the thread (updated on a mid-thread model switch). */
+  model?: string;
+
+  /** Switch the model for the NEXT turn without respawning (Codex applies it
+   *  on turn/start). */
+  setModel(model: string | undefined): void {
+    this.model = model;
   }
 
   /** Send the next user turn on the started thread. */
   async send(text: string, images: CliImageInput[] = []): Promise<void> {
     const threadId = this.threadId;
     if (!threadId) throw new Error("codex thread not started yet");
-    await this.sendRpc("turn/start", buildTurnStartParams(threadId, text, images));
+    await this.sendRpc("turn/start", buildTurnStartParams(threadId, text, images, this.model));
   }
 
   /** True while the app-server process is alive. */

@@ -1006,13 +1006,43 @@ export function patchSessionAgentMeta(sessionId: string, patch: Partial<AgentMet
   for (const listener of sessionMetaListeners) listener();
 }
 const sessionSteeringMessages = new Map<string, LoosePart[] | null>();
-export function setSessionSteeringMessage(sessionId: string, parts: LoosePart[] | null): void {
+/** Per-message follow-up override (T3 parity, 2026-12-28): the composer can
+ *  force the OPPOSITE of the user's default follow-up behavior for one send
+ *  (mod+Enter). Unset = follow the `followUpBehavior` preference. */
+const sessionSteeringModes = new Map<string, "steer" | "queue">();
+export function setSessionSteeringMessage(
+  sessionId: string,
+  parts: LoosePart[] | null,
+  mode?: "steer" | "queue",
+): void {
   if (parts) sessionSteeringMessages.set(sessionId, parts);
   else sessionSteeringMessages.delete(sessionId);
+  if (!parts) sessionSteeringModes.delete(sessionId);
+  else if (mode) sessionSteeringModes.set(sessionId, mode);
+  else sessionSteeringModes.delete(sessionId);
   useChatStore.setState({ steeringMessage: parts });
 }
 export function getSessionSteeringMessage(sessionId: string): LoosePart[] | null {
   return sessionSteeringMessages.get(sessionId) ?? null;
+}
+export function getSessionSteeringMode(sessionId: string): "steer" | "queue" | null {
+  return sessionSteeringModes.get(sessionId) ?? null;
+}
+
+/**
+ * Effective model id for a session — the same resolution the chat runtime
+ * uses (session preference -> project pin -> global default). Stamped onto
+ * user messages so the transcript can show a model-switch divider (T3 parity).
+ */
+export function getSessionEffectiveModelId(sessionId: string): ModelId {
+  const pref = getSessionPreferences(sessionId).modelId;
+  if (pref) return pref;
+  const pid = projectIdForSession(sessionId);
+  if (pid) {
+    const pinned = getProjectModel(pid, useChatStore.getState().selectedModelId);
+    if (pinned) return pinned as ModelId;
+  }
+  return useChatStore.getState().selectedModelId;
 }
 export function getApprovalResponder(sessionId: string): ApprovalResponder | null {
   return approvalResponders.get(sessionId) ?? null;
@@ -2455,7 +2485,21 @@ export const useChatStore = create<StoreState>((set, get) => ({
       const m = messages[i]!;
       const mMeta = m.metadata as { createdAt?: number; legacyNoTs?: boolean } | undefined;
       if (mMeta?.createdAt || mMeta?.legacyNoTs) break;
-      m.metadata = { ...(m.metadata as object | undefined), createdAt: Date.now() };
+      const stamp: Record<string, unknown> = { createdAt: Date.now() };
+      // MID-THREAD MODEL SWITCH (T3 parity, 2026-12-28): stamp the model in
+      // effect when the USER message was sent. The transcript compares it to
+      // the previous user turn's stamp and renders a "model switched" divider
+      // (T3 draws the same note under the switching message). Stamped here so
+      // EVERY send path (composer, Workspaces cards, steering, phone/Telegram
+      // bridge) is covered by one place.
+      if (m.role === "user" && !(mMeta as { kind?: string } | undefined)?.kind) {
+        try {
+          stamp.modelId = getSessionEffectiveModelId(id);
+        } catch {
+          // best-effort; the divider simply omits the note
+        }
+      }
+      m.metadata = { ...(m.metadata as object | undefined), ...stamp };
     }
     // Debounce the message-blob write so streaming doesn't pound the store.
     const existing = pendingPersist.get(id);

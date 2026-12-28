@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  buildCliHandoffContext,
   cliModelAlias,
   cliNoopStream,
   isCliProviderTurn,
@@ -103,5 +104,70 @@ describe("cli turn wiring pins", () => {
     expect(cliSource).toContain("deps.sessionId,\n                modelId,");
     expect(cliSource).toContain("// Ledger append is fire-and-forget");
     void i;
+  });
+});
+
+// 2026-12-28 T3 parity: portable handoff into a fresh CLI thread. When a KAI
+// session switches from an API model to a subscription CLI, the CLI's own
+// thread starts empty - the handoff block carries a budgeted slice of the
+// conversation so the model continues it (T3's "Context in portable
+// handoffs").
+describe("CLI context handoff on provider switch", () => {
+  const msg = (role: "user" | "assistant", text: string) => ({
+    id: `${role}-${Math.random()}`,
+    role,
+    parts: [{ type: "text", text }],
+  });
+
+  it("carries prior turns and keeps the newest prompt out of the block", () => {
+    const out = buildCliHandoffContext([
+      msg("user", "Build a login form"),
+      msg("assistant", "Sure, using React Hook Form"),
+      msg("user", "Also add validation"),
+    ] as never);
+    expect(out).not.toBeNull();
+    expect(out).toContain("<prior-conversation>");
+    expect(out).toContain("User: Build a login form");
+    expect(out).toContain("Assistant: Sure, using React Hook Form");
+    // The newest user turn is the prompt the CLI receives on its own.
+    expect(out).not.toContain("Also add validation");
+    expect(out).toContain("</prior-conversation>");
+  });
+
+  it("skips reasoning and tool parts - only prose transfers", () => {
+    const out = buildCliHandoffContext([
+      { id: "a", role: "assistant", parts: [{ type: "reasoning", text: "secret thinking" }, { type: "tool-bash_run", state: "output-available" }] },
+      msg("user", "ok continue"),
+      msg("assistant", "Done"),
+      msg("user", "next"),
+    ] as never);
+    expect(out).not.toContain("secret thinking");
+    expect(out).toContain("Assistant: Done");
+  });
+
+  it("budgets: keeps the original request + the newest turns, notes the omission", () => {
+    const messages = [msg("user", "the original request")];
+    for (let i = 0; i < 40; i++) {
+      messages.push(msg("user", `filler user ${i} `.repeat(40)));
+    }
+    messages.push(msg("user", "latest prompt"));
+    const out = buildCliHandoffContext(messages as never, 3000)!;
+    expect(out).toContain("the original request");
+    expect(out).toContain("omitted to fit the handoff budget");
+    expect(out!.length).toBeLessThan(4000);
+  });
+
+  it("returns null when there is nothing to carry", () => {
+    expect(buildCliHandoffContext([])).toBeNull();
+    expect(buildCliHandoffContext([msg("assistant", "")] as never)).toBeNull();
+  });
+
+  it("cliTurn sends the handoff ahead of the prompt only for a fresh thread", () => {
+    const cliSource = readFileSync(new URL("./cliTurn.ts", here), "utf8");
+    expect(cliSource).toContain("buildCliHandoffContext(messages)");
+    expect(cliSource).toContain("await driver.send(handoff ? `${handoff}${turn.text}` : turn.text, turn.images);");
+    // A resumed CLI thread already owns the history - no block.
+    expect(cliSource).toContain("if (!driver) await hydrateCliSessionStore();");
+    expect(cliSource).toContain("const hasCliThread =");
   });
 });

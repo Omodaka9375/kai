@@ -92,6 +92,7 @@ import {
   toolLoopFingerprint,
   type LoopDetectionResult,
 } from "./streamGuard";
+import { noteConsumedSteers, takePendingSteers } from "./steering";
 
 const localProxyFetch = createProxyFetch({ allowPrivateNetwork: true });
 
@@ -1715,6 +1716,55 @@ const modelTags = getModel(modelId).tags;
         return {
           messages: extendCacheBreakpointTail(
             [...messages, { role: "user", content: nudge }],
+            provider,
+            modelId,
+          ),
+        };
+      }
+      // MID-RUN STEERING (2026-12-28, T3 parity): a follow-up the user sent
+      // while a tool was executing is drained HERE and appended to this
+      // step's request as a user message. The run is never aborted: the
+      // model reads the steer on the next step, after the tool's result.
+      // Gated on stepsSeen > 0 so step 0 (the pre-run prompt) is untouched;
+      // anything injected is recorded so the finished assistant message can
+      // be split at the injection points by the UI (T3 timeline parity).
+      const steerSessionId = opts.toolContext.getSessionId() ?? "";
+      const injectedSteers =
+        steerSessionId && stepsSeen > 0 ? takePendingSteers(steerSessionId) : [];
+      if (steerSessionId && injectedSteers.length > 0) {
+        const steerMessages: ModelMessage[] = injectedSteers.map((entry) => {
+          const content: Array<
+            { type: "text"; text: string } | { type: "file"; mediaType: string; data: string }
+          > = [];
+          for (const p of entry.parts) {
+            if (p.type === "text" && typeof p.text === "string") {
+              content.push({ type: "text", text: p.text });
+            } else if (p.type === "file") {
+              const mediaType = String(p.mediaType ?? "");
+              const url = String(p.url ?? "");
+              const comma = url.indexOf(",");
+              const data = url.startsWith("data:") && comma >= 0 ? url.slice(comma + 1) : url;
+              if (mediaType.startsWith("image/") && data) {
+                content.push({ type: "file", mediaType, data });
+              }
+            }
+          }
+          return { role: "user", content } as ModelMessage;
+        });
+        noteConsumedSteers(
+          steerSessionId,
+          injectedSteers.map((e) => e.parts),
+          stepsSeen,
+        );
+        appendSessionEvent(steerSessionId, {
+          kind: "steer",
+          count: injectedSteers.length,
+          afterSteps: stepsSeen,
+        });
+        if (opts.onStep) opts.onStep("Steering");
+        return {
+          messages: extendCacheBreakpointTail(
+            [...messages, ...steerMessages],
             provider,
             modelId,
           ),

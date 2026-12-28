@@ -126,8 +126,14 @@ type ComposerCtx = {
   /** Transient group send error (draft preserved on failure). */
   groupSendError: string | null;
   clearGroupSendError: () => void;
-  /** Alt+Enter / background start leaves the current surface untouched. */
-  submit: (options?: { text?: string; background?: boolean }) => void;
+  /** Alt+Enter / background start leaves the current surface untouched.
+   *  `followUp` (T3 parity, 2026-12-28): force the OPPOSITE follow-up action
+   *  for this send while the agent is busy (mod+Enter) - steer vs queue. */
+  submit: (options?: {
+    text?: string;
+    background?: boolean;
+    followUp?: "steer" | "queue";
+  }) => void;
   stop: () => void;
   voice: Voice;
   /** Voice-start wrapper: snapshots the capture session (2026-11-02
@@ -587,7 +593,11 @@ export function AiComposerProvider({ children }: ProviderProps) {
     }
   };
 
-  const submit = async (options?: { text?: string; background?: boolean }) => {
+  const submit = async (options?: {
+    text?: string;
+    background?: boolean;
+    followUp?: "steer" | "queue";
+  }) => {
     // `text` overrides the field value — used by hands-free voice: the
     // transcript arrives via callback before the field's setState flushes,
     // so reading `value` there would miss it.
@@ -796,7 +806,14 @@ export function AiComposerProvider({ children }: ProviderProps) {
     // match the normal path exactly: attachments included.
     if (isBusy) {
       const pending = sessionId ? getSessionSteeringMessage(sessionId) : null;
-      if (sessionId) setSessionSteeringMessage(sessionId, (pending ?? []).concat(parts as LoosePart[]));
+      // Follow-up override (T3 parity): options.followUp forces the opposite of
+      // the configured behavior for this one send (mod+Enter).
+      const mode =
+        options?.followUp ??
+        undefined;
+      if (sessionId) {
+        setSessionSteeringMessage(sessionId, (pending ?? []).concat(parts as LoosePart[]), mode);
+      }
       setSessionValue("");
       setFiles([]);
       setPickedSnippets([]);

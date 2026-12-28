@@ -170,7 +170,9 @@ describe("multi-project workspace ownership", () => {
     // No OS popups from the agent pipeline (removed 2026-10-29) — the
     // rail dot is the attention surface.
     expect(bridge).not.toContain("notifyBackgroundAgent");
-    expect(input).toContain("c.submit({ background: e.altKey })");
+    // 2026-12-28 T3 parity: mod+Enter forces the opposite follow-up action
+    // (steer vs queue) while the agent is busy; alt+Enter still backgrounds.
+    expect(input).toContain("c.submit({ background: e.altKey, followUp });");
     expect(composer).toContain("setSessionPreferences(sessionId, { draft:");
   });
 

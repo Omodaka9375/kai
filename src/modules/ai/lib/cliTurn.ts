@@ -149,6 +149,77 @@ export const CLI_UNTRUSTED_PROJECT_MESSAGE =
   "card can fire, so an untrusted repository must not be handed to it. " +
   "Trust this project first (Trust button on the banner), or use an API model for this chat.";
 
+/** Character budget for the handoff preamble (T3's default: 16000 tokens). */
+export const CLI_HANDOFF_CHAR_CAP = 48_000;
+
+/**
+ * CONTEXT HANDOFF for a provider switch into a subscription CLI (T3 parity,
+ * 2026-12-28).
+ *
+ * A CLI driver keeps its OWN conversation thread. When a KAI session that was
+ * running an API model switches to a CLI provider, the CLI thread starts
+ * EMPTY - the model would see only the newest user turn and lose the whole
+ * conversation. T3 transfers a budgeted selection of history in that case
+ * ("portable handoffs").
+ *
+ * This builds that preamble from the UI messages: the original request, the
+ * most recent turns (user + assistant prose), newest first, up to the cap.
+ * Tool calls / reasoning are skipped (raw tool state means nothing to the CLI
+ * unless it made them). Returns null when there is nothing to carry.
+ */
+export function buildCliHandoffContext(
+  messages: UIMessage[],
+  cap = CLI_HANDOFF_CHAR_CAP,
+): string | null {
+  const turns: Array<{ role: string; text: string }> = [];
+  for (const m of messages) {
+    if (m.role !== "user" && m.role !== "assistant") continue;
+    const text = (m.parts ?? [])
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join("\n")
+      .trim();
+    if (text) turns.push({ role: m.role, text });
+  }
+  // The newest user turn IS the prompt the CLI receives; drop it from the
+  // history block unless it's the only turn.
+  if (turns.length === 0) return null;
+  const cutoff = turns.length - 1;
+  const history = cutoff > 0 ? turns.slice(0, cutoff) : turns;
+
+  // Budgeted selection: keep the FIRST turn (the original request) and then
+  // as many of the newest turns as fit in the cap.
+  const budget = Math.max(2000, cap);
+  const head = history[0]!;
+  const picked: Array<{ role: string; text: string }> = [head];
+  let used = head.text.length;
+  const tail: Array<{ role: string; text: string }> = [];
+  for (let i = history.length - 1; i >= 1; i--) {
+    const t = history[i]!;
+    if (used + t.text.length + 64 > budget) break;
+    tail.unshift(t);
+    used += t.text.length + 64;
+  }
+  for (const t of tail) picked.push(t);
+  if (picked.length === 0) return null;
+  const omitted = history.length - picked.length;
+
+  const lines = picked.map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text}`);
+  const omittedNote =
+    omitted > 0
+      ? `\n\n[${omitted} earlier message${omitted === 1 ? "" : "s"} omitted to fit the handoff budget. Ask the user to repeat anything critical.]`
+      : "";
+  return [
+    "<prior-conversation>",
+    "This conversation was continued from another model. Here is the relevant history from before the switch; continue from it.",
+    "",
+    ...lines,
+    omittedNote,
+    "</prior-conversation>",
+    "",
+  ].join("\n");
+}
+
 export interface CliTurnDeps {
   sessionId: string;
   cwd: string;
@@ -235,16 +306,46 @@ export async function runCliTurnStream(
           : provider === "antigravity-cli"
             ? "antigravity-cli"
             : "codex-cli";
+      // MID-THREAD MODEL SWITCH (T3 parity, 2026-12-28): the driver is pinned
+      // to the provider + model it was spawned with. A switch to a DIFFERENT
+      // provider must replace the process (one process = one provider); a
+      // switch to another model on the same provider goes through setModel -
+      // Codex applies it per turn (no respawn), Claude/Antigravity pin the
+      // model at spawn so they respawn with the persisted conversation id
+      // (--resume / session/load) to keep the CLI-side thread.
+      if (driver && driver.providerKind !== providerKind) {
+        cliDrivers.delete(deps.sessionId);
+        await driver.stop().catch(() => undefined);
+        driver = null;
+      } else if (driver && alias && driver.currentModel !== alias) {
+        if (!driver.setModel(alias)) {
+          cliDrivers.delete(deps.sessionId);
+          await driver.stop().catch(() => undefined);
+          driver = null;
+        }
+      }
       // Resume-after-restart: hydrate the persisted conversation ids before
       // the first spawn so a respawned process continues the CLI-side thread.
       if (!driver) await hydrateCliSessionStore();
+      // CONTEXT HANDOFF (T3 parity, 2026-12-28): a fresh CLI thread (no
+      // persisted conversation id for this provider) means the KAI session
+      // was on another model/provider before. The CLI would only see this
+      // turn - carry a budgeted history block in the prompt so it continues
+      // the conversation. A resumed thread already has the history: no block.
+      const resume = driver ? undefined : getCliConversationIds(deps.sessionId);
+      const hasCliThread =
+        (providerKind === "claude-cli" && !!resume?.claudeSessionId) ||
+        (providerKind === "codex-cli" && !!resume?.codexThreadId) ||
+        (providerKind === "antigravity-cli" && !!resume?.antigravitySessionId);
+      const handoff =
+        !driver && !hasCliThread ? buildCliHandoffContext(messages) : null;
       const driverOpts: CliSessionDriverOptions = {
         sessionId: deps.sessionId,
         provider: providerKind,
         cwd: deps.cwd,
         model: alias,
         sandbox: deps.sandbox,
-        resume: driver ? undefined : getCliConversationIds(deps.sessionId),
+        resume,
         onConversationId: (patch) => rememberCliConversationId(deps.sessionId, patch),
         shouldAutoApprove: deps.shouldAutoApprove,
         handleText: (delta) => {
@@ -348,7 +449,10 @@ export async function runCliTurnStream(
       }
 
       try {
-        await driver.send(turn.text, turn.images);
+        // The handoff preamble rides AHEAD of the user's own prompt (T3 sends
+        // it as part of the first prompt; the new prompt itself is never
+        // shortened to make history fit).
+        await driver.send(handoff ? `${handoff}${turn.text}` : turn.text, turn.images);
       } catch (err) {
         // A dead driver at send time is the signature of a bad persisted
         // resume id (claude rejects an unknown --resume session id and exits

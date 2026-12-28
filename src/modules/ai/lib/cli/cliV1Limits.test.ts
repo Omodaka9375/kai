@@ -97,7 +97,11 @@ describe("CLI image attachments (v1 limit #2)", () => {
   it("cliTurn extracts images from the newest user message (images-only counts)", () => {
     expect(cliTurnSource).toContain("export function newestUserTurn");
     expect(cliTurnSource).toContain("cliImageFromPart");
-    expect(cliTurnSource).toContain("await driver.send(turn.text, turn.images)");
+    // 2026-12-28: the handoff preamble (provider switch with no CLI thread)
+    // rides ahead of the user's own prompt.
+    expect(cliTurnSource).toContain(
+      "await driver.send(handoff ? `${handoff}${turn.text}` : turn.text, turn.images);",
+    );
   });
 });
 
@@ -149,7 +153,8 @@ describe("resume-after-restart (v1 limit #4)", () => {
 
   it("cliTurn hydrates + passes persisted ids + records new ones", () => {
     expect(cliTurnSource).toContain("await hydrateCliSessionStore()");
-    expect(cliTurnSource).toContain("resume: driver ? undefined : getCliConversationIds(deps.sessionId)");
+    expect(cliTurnSource).toContain("const resume = driver ? undefined : getCliConversationIds(deps.sessionId);");
+    expect(cliTurnSource).toContain("        resume,");
     expect(cliTurnSource).toContain("onConversationId: (patch) => rememberCliConversationId(deps.sessionId, patch)");
   });
 
@@ -173,5 +178,39 @@ describe("Stop path (v1 limit #5)", () => {
   it("a dead driver is reaped before reuse (never a silent no-op send)", () => {
     expect(cliTurnSource).toContain("if (driver && !driver.isAlive) {");
     expect(cliTurnSource).toContain("cliDrivers.delete(deps.sessionId);");
+  });
+});
+
+// 2026-12-28 T3 parity: mid-thread model switching for subscription CLIs.
+// A switch to another MODEL on the same provider goes through setModel
+// (Codex applies it on turn/start - no respawn); a switch to a DIFFERENT
+// provider (or a model the driver pins at spawn: Claude/Antigravity) replaces
+// the process and resumes the CLI-side conversation id.
+describe("CLI mid-thread model switching", () => {
+  it("Codex carries the model on turn/start and thread/resume", () => {
+    const turn = buildTurnStartParams("t-1", "hello", [], "gpt-6.3-astra");
+    expect(turn.model).toBe("gpt-6.3-astra");
+    expect(turn.threadId).toBe("t-1");
+    // No model -> the param is omitted (server uses the thread's own).
+    expect("model" in buildTurnStartParams("t-1", "hello")).toBe(false);
+    expect(buildThreadResumeParams("t-1", "gpt-6.3-astra").model).toBe("gpt-6.3-astra");
+    expect("model" in buildThreadResumeParams("t-1")).toBe(false);
+  });
+
+  it("driver exposes its provider + pinned model and switches in place for codex", () => {
+    const driver = readFileSync(new URL("./cliSessionDriver.ts", here), "utf8");
+    expect(driver).toContain("get providerKind(): CliProviderKind");
+    expect(driver).toContain("get currentModel(): string | undefined");
+    expect(driver).toContain("setModel(model: string | undefined): boolean");
+    expect(driver).toContain("this.codex.setModel(model);");
+  });
+
+  it("cliTurn replaces the driver on provider switch and on pinned-model switch", () => {
+    expect(cliTurnSource).toContain("if (driver && driver.providerKind !== providerKind) {");
+    expect(cliTurnSource).toContain("} else if (driver && alias && driver.currentModel !== alias) {");
+    expect(cliTurnSource).toContain("if (!driver.setModel(alias)) {");
+    // A replaced driver is stopped and the next spawn resumes the persisted
+    // conversation id (resume: driver ? undefined : getCliConversationIds(...)).
+    expect(cliTurnSource).toContain("await driver.stop().catch(() => undefined);");
   });
 });

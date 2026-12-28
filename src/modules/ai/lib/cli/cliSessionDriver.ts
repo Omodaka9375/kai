@@ -326,6 +326,32 @@ export class CliSessionDriver {
     return this.running;
   }
 
+  /** Provider this driver's process was spawned for. A KAI session that
+   *  switches to a CLI model on a DIFFERENT provider must replace the driver
+   *  (one process = one provider). */
+  get providerKind(): CliProviderKind {
+    return this.opts.provider;
+  }
+
+  /** Model alias this driver was spawned with. */
+  get currentModel(): string | undefined {
+    return this.opts.model;
+  }
+
+  /** Mid-thread model switch without a respawn (T3 parity, 2026-12-28).
+   *  Codex applies the model on turn/start, so it can switch in place.
+   *  Claude / Antigravity pin the model at spawn - caller must respawn with
+   *  the persisted conversation id (`--resume` / session/load) instead.
+   *  Returns true when the switch was applied in place. */
+  setModel(model: string | undefined): boolean {
+    if (this.codex) {
+      this.codex.setModel(model);
+      this.opts.model = model;
+      return true;
+    }
+    return false;
+  }
+
   /** True while the underlying CLI process is alive (a driver whose process
    *  exited/stopped stays in the pool only until the next turn reaps it). */
   get isAlive(): boolean {

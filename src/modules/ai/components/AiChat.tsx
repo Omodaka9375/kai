@@ -34,6 +34,7 @@ import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
 import LeftToRightBlockQuoteIcon from "@hugeicons/core-free-icons/LeftToRightBlockQuoteIcon";
 import TerminalIcon from "@hugeicons/core-free-icons/TerminalIcon";
 import { SLASH_COMMANDS, Kai_CMD_RE } from "../lib/slashCommands";
+import { getModel, type ModelId } from "../config";
 import { useChatFontSize, installChatZoomShortcuts } from "../lib/chatFont";
 import { Spinner } from "@/components/ui/spinner";
 import { useChatStore, sendMessage, respondToApprovalStandalone, resolveErrorDisplay, approvalContinuationPending, getMediaOverride, getOrCreateChat, patchSessionAgentMeta, subscribeSessionAgentMeta, getSessionAgentMeta, getSessionMetaVersionFor } from "../store/chatStore";
@@ -607,9 +608,27 @@ export function AiChatView({
           const dayKey = ts ? new Date(ts).toDateString() : null;
           const prevDayKey = prevTs ? new Date(prevTs).toDateString() : null;
           const showDay = dayKey != null && dayKey !== prevDayKey;
+          // MID-THREAD MODEL SWITCH (T3 parity): the stamped modelId on this
+          // user turn vs the previous stamped user turn. A prefix window keeps
+          // the walk O(1) in the common case (only user messages carry it).
+          const myModel =
+            m.role === "user"
+              ? (m.metadata as { modelId?: string } | undefined)?.modelId
+              : undefined;
+          let prevModel: string | undefined;
+          for (let j = idx - 1; j >= 0; j--) {
+            const pm = messages[j];
+            if (pm.role !== "user") continue;
+            prevModel = (pm.metadata as { modelId?: string } | undefined)?.modelId;
+            break;
+          }
+          const showModelSwitch = !!myModel && !!prevModel && myModel !== prevModel;
           return (
             <Fragment key={m.id}>
               {showDay && <DaySeparator ts={ts as number} />}
+              {showModelSwitch && (
+                <ModelSwitchDivider from={prevModel as string} to={myModel as string} />
+              )}
               <div
                 className="group/msg relative"
                 // Author stamp for the transcript Quote action: the
@@ -1973,6 +1992,47 @@ function DaySeparator({ ts }: { ts: number }) {
     >
       <span className="h-px flex-1 bg-border/60" />
       <span>{label}</span>
+      <span className="h-px flex-1 bg-border/60" />
+    </div>
+  );
+}
+
+/** Display name of a model id, falling back to the raw id. */
+function modelDisplayName(modelId: string): string {
+  try {
+    const m = getModel(modelId as ModelId);
+    return m?.label ?? modelId;
+  } catch {
+    return modelId;
+  }
+}
+
+/**
+ * MID-THREAD MODEL SWITCH divider (T3 parity, 2026-12-28).
+ *
+ * T3 draws a note under the message that switched models ("GPT-5 -> Mini").
+ * KAI stamps `metadata.modelId` on every user message in `persistMessages`
+ * (so every send path is covered) and this renders the same note above the
+ * switching message whenever the stamped model differs from the previous
+ * stamped user turn.
+ */
+function ModelSwitchDivider({
+  from,
+  to,
+}: {
+  from: string;
+  to: string;
+}) {
+  const label = `${modelDisplayName(from)} → ${modelDisplayName(to)}`;
+  return (
+    <div
+      className="flex select-none items-center gap-2 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground/70"
+      role="separator"
+      aria-label={`Model switched: ${label}`}
+      data-model-switch={to}
+    >
+      <span className="h-px flex-1 bg-border/60" />
+      <span>Model switched: {label}</span>
       <span className="h-px flex-1 bg-border/60" />
     </div>
   );

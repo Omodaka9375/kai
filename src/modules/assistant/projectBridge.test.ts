@@ -191,43 +191,40 @@ describe("/tell routing", () => {
     expect((await listBoundProjects())["demo-id"]!.sessionId).toBe("s-2");
   });
 
-  it("steering also releases an approval-paused run before sending", async () => {
+  it("steering injects mid-run instead of killing the run (T3 parity, 2026-12-28)", async () => {
     const source = readFileSync(new URL("../ai/components/AgentRunBridge.tsx", import.meta.url), "utf8");
     const effect = source.slice(
       source.indexOf("useEffect(() => {", source.indexOf("const steeringMessage")),
       source.indexOf("// ── Group chat: delegation preamble"),
     );
-    expect(effect).toContain("status === \"submitted\" || status === \"streaming\" || approvalsPending > 0");
-    expect(effect).toContain("stopSession(sessionId);");
-    // 2026-12-19: `messages` joined the deps so the command-finished
-    // transition re-fires the effect (see the hasExecutingTool guard).
+    // A follow-up sent while busy is parked in the steer inbox and drained by
+    // the agent's own next prepareStep - the run is NEVER aborted.
     expect(effect).toContain(
-      "[steeringMessage, status, approvalsPending, messages, chat, setSteeringMessage]",
+      "const busy = status === \"submitted\" || status === \"streaming\" || approvalsPending > 0;",
     );
+    expect(effect).toContain("enqueueSteer(sessionId, parts);");
+    expect(effect).not.toContain("stopSession(sessionId);");
+    // Follow-up behavior preference gates steer vs queue (T3 Settings parity).
+    expect(effect).toContain("if (followUpBehavior === \"queue\") return;");
+    expect(effect).toContain("followUpBehavior,");
   });
 
-  it("a message sent during a running command is QUEUED, not a steer (no abort)", async () => {
+  it("steers the run never drained are sent as the next turn (idle fallback)", async () => {
     const source = readFileSync(new URL("../ai/components/AgentRunBridge.tsx", import.meta.url), "utf8");
     const effect = source.slice(
       source.indexOf("useEffect(() => {", source.indexOf("const steeringMessage")),
       source.indexOf("// ── Group chat: delegation preamble"),
     );
-    // The executing-tool branch runs BEFORE any stopSession: it latches the
-    // queue and returns - the command is never aborted (2026-12-19: "it
-    // shouldn't stop the command - it should just do it after").
-    expect(effect).toContain("const executing = approvalsPending === 0 && hasExecutingTool(messages);");
-    expect(effect).toContain("if (executing) steerQueuedRef.current = true;");
-    expect(effect).toContain("if (steerQueuedRef.current) return;");
-    const latchIdx = effect.indexOf("steerQueuedRef.current = true");
-    const stopIdx = effect.indexOf("stopSession(sessionId);");
-    expect(latchIdx).toBeGreaterThan(-1);
-    expect(stopIdx).toBeGreaterThan(latchIdx);
-    // One stopSession per steering message (the effect re-runs on messages).
-    expect(effect).toContain("if (!steerStopRef.current) {");
-    // STOP remains the escape hatch: stopSession aborts, the status settles
-    // to idle, and the idle branch (below) sends the queued message.
+    // Idle: whatever is still waiting (a steer the run never reached, or a
+    // queued message) is sent as the NEXT turn - never swallowed.
+    expect(effect).toContain("const drained = takePendingSteers(sessionId);");
     expect(effect).toContain("setSessionSteeringMessage(sessionId, null);");
-    expect(source).toContain('import { hasExecutingTool } from "../lib/steering";');
+    expect(effect).toContain("void chat.sendMessage({");
+    // Steers actually injected get spliced into the assistant message at the
+    // recorded step boundary (assistant half -> steer -> continuation).
+    expect(source).toContain("takeConsumedSteers(sessionId)");
+    expect(source).toContain("spliceSteerMessages(last, consumed,");
+    expect(source).toContain('import {\n  enqueueSteer,');
   });
 
   it("reuses composer steering when the target agent is busy", async () => {

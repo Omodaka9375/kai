@@ -293,6 +293,7 @@ export function AiInputBar() {
   // The Settings → Models → Vision override (on/off) wins over the name guess.
   const compatModelId = usePreferencesStore((s) => s.openaiCompatibleModelId);
   const compatVision = usePreferencesStore((s) => s.openaiCompatibleVision);
+  const followUpBehavior = usePreferencesStore((s) => s.followUpBehavior);
   const isCustom = selectedModelId === "openai-compatible-custom";
   const runtimeModelName = isCustom ? compatModelId : null;
   const visionOverride = isCustom ? compatVision : null;
@@ -507,7 +508,17 @@ export function AiInputBar() {
                   }
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    c.submit({ background: e.altKey });
+                    // OPPOSITE FOLLOW-UP ACTION (T3 parity, 2026-12-28):
+                    // mod+Enter while the agent is busy forces the non-default
+                    // action - steer when the preference is queue, queue when
+                    // it is steer.
+                    const mod = e.metaKey || e.ctrlKey;
+                    const followUp = mod && c.isBusy
+                      ? followUpBehavior === "queue"
+                        ? ("steer" as const)
+                        : ("queue" as const)
+                      : undefined;
+                    c.submit({ background: e.altKey, followUp });
                   }
                 }}
                 placeholder={

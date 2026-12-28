@@ -129,6 +129,11 @@ export type Preferences = {
    *  Ctrl+scroll and Ctrl+plus/minus/0 (when an AI/group window is hovered)
    *  adjust it live. */
   chatFontSize: number;
+  /** Follow-up behavior while the agent is busy (T3 parity, 2026-12-28):
+   *  "steer" injects the message into the running turn's next step (mid-run
+   *  steering - the run is never killed); "queue" holds it and sends it as
+   *  the next turn once the run settles. */
+  followUpBehavior: "steer" | "queue";
   /** SomaFM status-bar radio - opt-in chill music feature. */
   radioEnabled: boolean;
   /** Show the model's inner-thinking (reasoning) blocks in the chat.
@@ -291,6 +296,7 @@ const KEY_NETWORK_POLICY = "networkPolicy";
 const KEY_STANDING_AUTHORITY_ALWAYS_ALLOWED = "standingAuthorityAlwaysAllowed";
 const KEY_STANDING_AUTHORITY_GRANT_PROJECTS = "standingAuthorityGrantProjects";
 const KEY_REPLY_STYLE = "replyStyle";
+const KEY_FOLLOW_UP_BEHAVIOR = "followUpBehavior";
 const KEY_GRID_ORDER = "gridOrder";
 const KEY_GRID_LAYOUT_SHAPE = "gridLayoutShape";
 
@@ -381,6 +387,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 
   updaterLastCheck: 0,
   chatFontSize: CHAT_FONT_SIZE_DEFAULT,
+  followUpBehavior: "steer",
   radioEnabled: false,
   showModelThinking: true,
   notificationsMuted: false,
@@ -578,6 +585,8 @@ export async function loadPreferences(): Promise<Preferences> {
         ? "lan"
         : "full",
     replyStyle: sanitizeReplyStyle(get<Partial<ReplyStyle>>(KEY_REPLY_STYLE)),
+    followUpBehavior:
+      get<string>(KEY_FOLLOW_UP_BEHAVIOR) === "queue" ? "queue" : "steer",
     gridOrder: sanitizeGridOrder(get<unknown>(KEY_GRID_ORDER)),
     gridLayoutShape: sanitizeGridLayoutShape(get<unknown>(KEY_GRID_LAYOUT_SHAPE)),
     standingAuthorityAlwaysAllowed:
@@ -623,6 +632,12 @@ export async function setNetworkPolicy(value: "full" | "lan"): Promise<void> {
 
 export async function setReplyStyle(value: ReplyStyle): Promise<void> {
   await writePref(KEY_REPLY_STYLE, sanitizeReplyStyle(value));
+}
+
+export async function setFollowUpBehavior(
+  value: "steer" | "queue",
+): Promise<void> {
+  await writePref(KEY_FOLLOW_UP_BEHAVIOR, value === "queue" ? "queue" : "steer");
 }
 
 /** Workspaces grid card order: project ids only, deduped, capped - a
@@ -1131,6 +1146,7 @@ export async function onPreferencesChange(
     [KEY_VOICE_TTS_ASSEMBLY_VOICE]: "voiceTtsAssemblyVoice",
     [KEY_NETWORK_POLICY]: "networkPolicy",
     [KEY_REPLY_STYLE]: "replyStyle",
+    [KEY_FOLLOW_UP_BEHAVIOR]: "followUpBehavior",
     [KEY_GRID_ORDER]: "gridOrder",
     [KEY_GRID_LAYOUT_SHAPE]: "gridLayoutShape",
     [KEY_STANDING_AUTHORITY_ALWAYS_ALLOWED]: "standingAuthorityAlwaysAllowed",

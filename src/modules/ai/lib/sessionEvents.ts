@@ -64,6 +64,13 @@ export type SessionEvent =
       kind: "loop-nudge";
       toolName: string;
       repeatCount: number;
+    }
+  | {
+      /** Mid-run steering: user follow-ups injected into the running turn's
+       *  next step (T3 parity - the run is steered, never killed). */
+      kind: "steer";
+      count: number;
+      afterSteps: number;
     };
 
 /**
