@@ -13,6 +13,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { estimateCost, getModelPricing, type ModelPricing } from "../config";
+import { isCliProvider } from "@/modules/ai/config/providers";
 
 export const USAGE_LEDGER_SCHEMA_VERSION = 1;
 
@@ -197,15 +198,16 @@ export function isLocalEndpointRow(
   return r.provider === "openai-compatible" && r.price === null;
 }
 
-/** True for subscription-CLI rows (claude-cli / codex-cli). These count in
- *  the token/request totals — the plan usage is real and users want to see
- *  how much of their subscription they exercised — but never in spentUsd:
- *  a plan turn bills the subscription, not tokens. The CostTracker shows
- *  "included in plan" instead of a dollar amount for these rows. */
+/** True for subscription-CLI rows (all CLI providers: claude-cli / codex-cli
+ *  / the ACP CLIs). These count in the token/request totals — the plan
+ *  usage is real and users want to see how much of their subscription they
+ *  exercised — but never in spentUsd: a plan turn bills the subscription,
+ *  not tokens. The CostTracker shows "included in plan" instead of a dollar
+ *  amount for these rows. */
 export function isSubscriptionCliRow(
   r: Pick<UsageLedgerRow, "modelId" | "provider" | "price">,
 ): boolean {
-  return r.provider === "claude-cli" || r.provider === "codex-cli" || r.provider === "antigravity-cli";
+  return isCliProvider(r.provider as Parameters<typeof isCliProvider>[0]);
 }
 
 export function aggregateUsage(rows: UsageLedgerRow[]): CostReport {

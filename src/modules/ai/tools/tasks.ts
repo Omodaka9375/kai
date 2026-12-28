@@ -20,17 +20,25 @@ export function buildTaskTools(ctx: ToolContext) {
       inputSchema: z.object({
         prompt: z.string().describe("The prompt to run at each fire - specific enough to act on unattended."),
         schedule: taskScheduleSchema,
+        webhook: z
+          .boolean()
+          .optional()
+          .describe(
+            "Bind this task to the local webhook receiver instead of the timer (the schedule is ignored). " +
+            "The receiver is loopback-only; the secret path is in app-data `kai-hook-port` / `kai-hook-secret`.",
+          ),
       }),
       needsApproval: true,
-      execute: async ({ prompt, schedule }) => {
+      execute: async ({ prompt, schedule, webhook }) => {
         const { createTask } = await import("../lib/tasks");
         try {
-          const task = await createTask({ prompt, schedule, sessionId });
+          const task = await createTask({ prompt, schedule, sessionId, webhook });
           return {
             ok: true,
             id: task.id,
             nextFireAt: task.nextFireAt,
             schedule: task.schedule,
+            webhook: task.webhook === true,
           };
         } catch (error) {
           return { error: String(error) };
@@ -54,6 +62,7 @@ export function buildTaskTools(ctx: ToolContext) {
               nextFireAt: t.nextFireAt,
               lastFiredAt: t.lastFiredAt,
               enabled: t.enabled,
+              webhook: t.webhook === true,
             })),
           };
         } catch (error) {

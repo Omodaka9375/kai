@@ -52,6 +52,12 @@ const de: Catalog = {
   // Start page
   "New terminal": "Neues Terminal",
   "Open chat": "Chat öffnen",
+  "Private terminal": "Privates Terminal",
+  "API tester": "API-Tester",
+  // Sidebar rail (2026-12-28 review fix)
+  Files: "Dateien",
+  Extensions: "Erweiterungen",
+  "Git graph": "Git-Graph",
 };
 
 const fr: Catalog = {
@@ -78,6 +84,12 @@ const fr: Catalog = {
   // Start page
   "New terminal": "Nouveau terminal",
   "Open chat": "Ouvrir le chat",
+  "Private terminal": "Terminal privé",
+  "API tester": "Testeur d'API",
+  // Sidebar rail (2026-12-28 review fix)
+  Files: "Fichiers",
+  Extensions: "Extensions",
+  "Git graph": "Graphe Git",
 };
 
 const ja: Catalog = {
@@ -104,6 +116,12 @@ const ja: Catalog = {
   // Start page
   "New terminal": "新規ターミナル",
   "Open chat": "チャットを開く",
+  "Private terminal": "プライベートターミナル",
+  "API tester": "API テスター",
+  // Sidebar rail (2026-12-28 review fix)
+  Files: "ファイル",
+  Extensions: "拡張機能",
+  "Git graph": "Git グラフ",
 };
 
 const zh: Catalog = {
@@ -130,6 +148,12 @@ const zh: Catalog = {
   // Start page
   "New terminal": "新建终端",
   "Open chat": "打开聊天",
+  "Private terminal": "私有终端",
+  "API tester": "API 测试器",
+  // Sidebar rail (2026-12-28 review fix)
+  Files: "文件",
+  Extensions: "扩展",
+  "Git graph": "Git 图表",
 };
 
 const CATALOGS: Record<string, Catalog> = { de, fr, ja, zh };

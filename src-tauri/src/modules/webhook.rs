@@ -54,10 +54,30 @@ fn rate_limited() -> bool {
     state.count > RATE_LIMIT_PER_MIN
 }
 
+/// Parsed HTTP request head (request line + the two headers we use).
+struct RequestHead {
+    request_line: String,
+    content_length: usize,
+    /// Delivery id from a provider header (X-GitHub-Delivery, X-Kai-Delivery-Id
+    /// or X-Request-Id). Retries carry the same id - the webview dedups on it.
+    delivery_id: Option<String>,
+}
+
+fn header_delivery_id(name_lower: &str, value: &str) -> Option<String> {
+    match name_lower {
+        "x-github-delivery" | "x-kai-delivery-id" | "x-request-id" => {
+            let v = value.trim();
+            (!v.is_empty()).then(|| v.chars().take(128).collect())
+        }
+        _ => None,
+    }
+}
+
 /// Read one CRLF-terminated HTTP header block, bounded.
-fn read_headers(reader: &mut BufReader<std::net::TcpStream>) -> Option<(String, usize)> {
+fn read_headers(reader: &mut BufReader<std::net::TcpStream>) -> Option<RequestHead> {
     let mut request_line = String::new();
     let mut content_length = 0usize;
+    let mut delivery_id = None;
     // Bounded header read: 16 KiB of headers is plenty for webhook posts.
     let mut budget = 16 * 1024u64;
     loop {
@@ -76,16 +96,22 @@ fn read_headers(reader: &mut BufReader<std::net::TcpStream>) -> Option<(String, 
                 }
                 if request_line.is_empty() {
                     request_line = trimmed.to_string();
-                } else if let Some(value) = trimmed
-                    .to_ascii_lowercase()
-                    .strip_prefix("content-length:")
-                {
-                    content_length = value.trim().parse().unwrap_or(0);
+                } else if let Some((name, value)) = trimmed.split_once(':') {
+                    let name_lower = name.trim().to_ascii_lowercase();
+                    if name_lower == "content-length" {
+                        content_length = value.trim().parse().unwrap_or(0);
+                    } else if delivery_id.is_none() {
+                        delivery_id = header_delivery_id(&name_lower, value);
+                    }
                 }
             }
         }
     }
-    Some((request_line, content_length))
+    Some(RequestHead {
+        request_line,
+        content_length,
+        delivery_id,
+    })
 }
 
 fn respond(stream: &mut std::net::TcpStream, status: u16, reason: &str, body: &str) {
@@ -104,10 +130,21 @@ fn parse_request_line(line: &str) -> Option<(String, String)> {
     Some((method, path))
 }
 
-/// Spawns the loopback webhook receiver. Idempotent. Writes
-/// `kai-hook-port` and `kai-hook-secret` into app-local-data.
+/// Already-running port (idempotency latch, mirrors control_socket_start).
+/// Without it a re-invocation (the activation effect re-running when a
+/// workspace flips active) bound a fresh port, overwrote the port/secret
+/// files, and spawned an orphan accept thread while external integrations
+/// kept pointing at the stale port.
+static RUNNING_PORT: Mutex<Option<u16>> = Mutex::new(None);
+
+/// Spawns the loopback webhook receiver. Idempotent: a second call returns
+/// the already-bound port and leaves the listener + secret files alone.
+/// Writes `kai-hook-port` and `kai-hook-secret` into app-local-data.
 #[tauri::command]
 pub fn webhook_server_start(app: tauri::AppHandle) -> Result<u16, String> {
+    if let Some(port) = *RUNNING_PORT.lock().unwrap_or_else(|p| p.into_inner()) {
+        return Ok(port);
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("bind failed: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
@@ -117,6 +154,7 @@ pub fn webhook_server_start(app: tauri::AppHandle) -> Result<u16, String> {
         .map_err(|e| format!("write port file: {e}"))?;
     std::fs::write(dir.join("kai-hook-secret"), &secret)
         .map_err(|e| format!("write secret file: {e}"))?;
+    *RUNNING_PORT.lock().unwrap_or_else(|p| p.into_inner()) = Some(port);
     log::info!("webhook: listening on 127.0.0.1:{port}, secret path /kai-hook/<secret>");
 
     let expected_path = format!("/kai-hook/{secret}");
@@ -140,11 +178,12 @@ pub fn webhook_server_start(app: tauri::AppHandle) -> Result<u16, String> {
             let Ok(read_stream) = stream.try_clone() else { continue };
             let mut reader = BufReader::new(read_stream);
 
-            let Some((request_line, content_length)) = read_headers(&mut reader) else {
+            let Some(head) = read_headers(&mut reader) else {
                 respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
                 continue;
             };
-            let Some((method, path)) = parse_request_line(&request_line) else {
+            let content_length = head.content_length;
+            let Some((method, path)) = parse_request_line(&head.request_line) else {
                 respond(&mut stream, 400, "Bad Request", "{\"ok\":false}");
                 continue;
             };
@@ -154,13 +193,14 @@ pub fn webhook_server_start(app: tauri::AppHandle) -> Result<u16, String> {
                 respond(&mut stream, 404, "Not Found", "{\"ok\":false}");
                 continue;
             }
-            if rate_limited() {
-                respond(&mut stream, 429, "Too Many Requests", "{\"ok\":false}");
-                continue;
-            }
-
+            // Health check first: GET/HEAD probes must not eat the POST
+            // rate-limit budget (2026-12-28 review nit).
             if method == "GET" || method == "HEAD" {
                 respond(&mut stream, 204, "No Content", "");
+                continue;
+            }
+            if rate_limited() {
+                respond(&mut stream, 429, "Too Many Requests", "{\"ok\":false}");
                 continue;
             }
             if method != "POST" {
@@ -183,6 +223,7 @@ pub fn webhook_server_start(app: tauri::AppHandle) -> Result<u16, String> {
             let event = serde_json::json!({
                 "method": method,
                 "payload": payload,
+                "deliveryId": head.delivery_id,
             });
             if let Err(e) = app.emit("kai-webhook", &event) {
                 log::warn!("webhook: emit failed: {e}");

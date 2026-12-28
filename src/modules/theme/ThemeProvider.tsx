@@ -68,6 +68,12 @@ export function ThemeProvider({
   // re-runs on (uiThemeId, mode) change — re-rendering the tree for a theme
   // list change would remount nothing but waste a paint.
   const customThemesRef = useRef<CustomUiTheme[]>([]);
+  // Bumped whenever the custom-theme list changes - part of the apply
+  // effect's deps so editing the ACTIVE custom theme re-applies its
+  // palette + CSS (2026-12-28 review fix: the old listener reset
+  // lastAppliedRef and then set the theme id to the same value, which is a
+  // React bail-out - the effect never re-ran and the edit never showed).
+  const [customThemesVersion, setCustomThemesVersion] = useState(0);
 
   // Hydrate from the persistent store (cross-window source of truth).
   useEffect(() => {
@@ -81,6 +87,7 @@ export function ThemeProvider({
       // selection resolves on the same paint.
       registerCustomThemes(p.customUiThemes ?? []);
       customThemesRef.current = p.customUiThemes ?? [];
+      setCustomThemesVersion((v) => v + 1);
       // Locale (T3 parity): resolve + activate the catalog once prefs load.
       setActiveLocale(resolveLocale(p.uiLanguage ?? "system", navigator.languages));
     });
@@ -97,8 +104,10 @@ export function ThemeProvider({
         registerCustomThemes(value);
         customThemesRef.current = value;
         // Force a re-apply: the active theme's CSS may have changed under us.
+        // A version bump (not a same-value setState, which React bails on)
+        // re-runs the apply effect below.
         lastAppliedRef.current = null;
-        setUiThemeIdState((prev) => prev);
+        setCustomThemesVersion((v) => v + 1);
       }
       if (key === "uiLanguage" && typeof value === "string") {
         setActiveLocale(resolveLocale(value as LocalePref, navigator.languages));
@@ -140,7 +149,7 @@ export function ThemeProvider({
         ? customThemesRef.current.find((theme) => customThemeKey(theme.id) === uiThemeId)
         : undefined,
     );
-  }, [resolvedTheme, uiThemeId]);
+  }, [resolvedTheme, uiThemeId, customThemesVersion]);
 
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next);

@@ -1357,16 +1357,12 @@ function CostTrackerBlock() {
                       <span
                         className="w-16 shrink-0 text-right tabular-nums"
                         title={
-                          m.provider === "claude-cli" ||
-                          m.provider === "codex-cli" ||
-                          m.provider === "antigravity-cli"
+                          isCliProvider(m.provider as ProviderId)
                             ? `${m.modelId} runs on a subscription plan - usage is included, not billed per token`
                             : undefined
                         }
                       >
-                        {m.provider === "claude-cli" ||
-                        m.provider === "codex-cli" ||
-                        m.provider === "antigravity-cli"
+                        {isCliProvider(m.provider as ProviderId)
                           ? "plan"
                           : formatUsd(m.spentUsd)}
                       </span>

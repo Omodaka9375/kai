@@ -3,6 +3,7 @@ import {
   computeNextFire,
   createTask,
   deleteTask,
+  deliverWebhookEvent,
   loadTasks,
   resetTasksForTests,
   setTaskEnabled,
@@ -38,6 +39,13 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 const injectMessage = vi.hoisted(() => vi.fn());
 vi.mock("@/modules/ai/store/chatStore", () => ({
   useChatStore: { getState: () => ({ injectMessage }) },
+}));
+
+/** Webhook delivery fences the payload with the session's tool nonce - the
+ *  fence module is real (cheap, pure); transport's fence-state cache is
+ *  mocked so no session machinery loads. */
+vi.mock("@/modules/ai/lib/transport", () => ({
+  getSessionFenceState: () => ({ nonces: { tool: "testnonce" } }),
 }));
 
 beforeEach(() => {
@@ -117,10 +125,10 @@ describe("taskTick", () => {
     expect(new Date(tasks[0]!.nextFireAt).getTime()).toBeGreaterThan(Date.now());
   });
 
-  it("skips an occurrence missed by >10 minutes (machine off)", async () => {
+  it("skips a DAILY occurrence missed by >10 minutes (machine off)", async () => {
     await createTask({
       prompt: "old fire",
-      schedule: { kind: "interval", everyMinutes: 60 },
+      schedule: { kind: "daily", at: "09:00" },
       sessionId: "s-away",
     });
     const tasks = await loadTasks();
@@ -129,6 +137,68 @@ describe("taskTick", () => {
     const fired = await taskTick();
     expect(fired).toBe(0);
     expect(new Date(tasks[0]!.nextFireAt).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("an INTERVAL task fires late once on wake (no 10-minute skip)", async () => {
+    await createTask({
+      prompt: "late interval",
+      schedule: { kind: "interval", everyMinutes: 5 },
+      sessionId: "s-wake",
+    });
+    const tasks = await loadTasks();
+    tasks[0]!.nextFireAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    injectMessage.mockClear();
+
+    const fired = await taskTick();
+    expect(fired).toBe(1);
+    expect(injectMessage).toHaveBeenCalledTimes(1);
+    expect(new Date(tasks[0]!.nextFireAt).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("does not write the store when nothing is due", async () => {
+    await createTask({
+      prompt: "future",
+      schedule: { kind: "interval", everyMinutes: 60 },
+      sessionId: "s-future",
+    });
+    storeMock.set.mockClear();
+    storeMock.save.mockClear();
+    expect(await taskTick()).toBe(0);
+    expect(storeMock.set).not.toHaveBeenCalled();
+    expect(storeMock.save).not.toHaveBeenCalled();
+  });
+
+  it("webhook-bound tasks are skipped by the timer", async () => {
+    await createTask({
+      prompt: "hook",
+      schedule: { kind: "interval", everyMinutes: 1 },
+      sessionId: "s-hook",
+      webhook: true,
+    });
+    const tasks = await loadTasks();
+    tasks[0]!.nextFireAt = new Date(Date.now() - 1000).toISOString();
+    injectMessage.mockClear();
+
+    expect(await taskTick()).toBe(0);
+    expect(injectMessage).not.toHaveBeenCalled();
+  });
+
+  it("overlapping ticks do not double-fire (re-entrancy latch)", async () => {
+    await createTask({
+      prompt: "slow",
+      schedule: { kind: "interval", everyMinutes: 5 },
+      sessionId: "s-slow",
+    });
+    const tasks = await loadTasks();
+    tasks[0]!.nextFireAt = new Date(Date.now() - 1000).toISOString();
+    injectMessage.mockClear();
+
+    // fireTask awaits injectMessage; a second tick starts while it's in flight.
+    const first = taskTick();
+    const second = taskTick();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a + b).toBe(1);
+    expect(injectMessage).toHaveBeenCalledTimes(1);
   });
 
   it("does not fire disabled tasks", async () => {
@@ -171,5 +241,55 @@ describe("task lifecycle", () => {
     storeMock.data.set("tasks", { tasks: [{ id: 1 }, "garbage", null] });
     const tasks = await loadTasks();
     expect(tasks).toEqual([]);
+  });
+});
+
+describe("webhook delivery (2026-12-28 review fix)", () => {
+  const hookTask = () =>
+    createTask({
+      prompt: "handle the hook",
+      schedule: { kind: "daily", at: "09:00" },
+      sessionId: "s-hook",
+      webhook: true,
+    });
+
+  it("injects a FENCED payload into the webhook-bound session", async () => {
+    await hookTask();
+    injectMessage.mockClear();
+    await deliverWebhookEvent("{\"action\":\"opened\"}");
+    expect(injectMessage).toHaveBeenCalledTimes(1);
+    const text = injectMessage.mock.calls[0]![1] as string;
+    expect(text).toContain("[start tool_testnonce]");
+    expect(text).toContain("opened");
+    expect(text).toContain("untrusted remote data");
+  });
+
+  it("dedups retries by delivery id", async () => {
+    await hookTask();
+    injectMessage.mockClear();
+    await deliverWebhookEvent("{}", "delivery-1");
+    await deliverWebhookEvent("{}", "delivery-1");
+    expect(injectMessage).toHaveBeenCalledTimes(1);
+    await deliverWebhookEvent("{}", "delivery-2");
+    expect(injectMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("no-op without a webhook-bound task", async () => {
+    await createTask({
+      prompt: "timer only",
+      schedule: { kind: "interval", everyMinutes: 5 },
+      sessionId: "s-x",
+    });
+    injectMessage.mockClear();
+    await deliverWebhookEvent("{}", "d-1");
+    expect(injectMessage).not.toHaveBeenCalled();
+  });
+
+  it("unbound payload is not delivered to a disabled hook task", async () => {
+    const t = await hookTask();
+    await setTaskEnabled(t.id, false);
+    injectMessage.mockClear();
+    await deliverWebhookEvent("{}", "d-2");
+    expect(injectMessage).not.toHaveBeenCalled();
   });
 });

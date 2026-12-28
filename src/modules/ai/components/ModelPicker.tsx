@@ -103,6 +103,12 @@ const PROVIDER_SHORT_LABEL: Partial<Record<ProviderId, string>> = {
   "claude-cli": "Claude CLI",
   "codex-cli": "Codex CLI",
   "antigravity-cli": "Antigravity CLI",
+  // ACP subscription CLIs (T3 parity 2026-12-28) - keep the chips short.
+  "opencode-cli": "OpenCode CLI",
+  "copilot-cli": "Copilot CLI",
+  "kiro-cli": "Kiro CLI",
+  "pi-cli": "Pi CLI",
+  "muse-cli": "Muse CLI",
 };
 
 type Tab = "all" | "favorites" | "recent";

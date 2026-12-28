@@ -1011,6 +1011,22 @@ export async function setUiThemeId(value: string): Promise<void> {
   await writePref(KEY_UI_THEME, value);
 }
 
+/** Keep only valid CSS-variable entries (key starts with `--`, string value).
+ *  applyUiTheme hands these plus random CSSOM setProperty anyway, but a
+ *  non-string value is persisted junk (2026-12-28 review nit). */
+function sanitizeThemeVars(
+  raw: Record<string, unknown> | undefined,
+): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key.startsWith("--") || key.length > 64) continue;
+    if (typeof value !== "string" || value.length > 200) continue;
+    out[key] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Fail-closed validation of persisted custom themes: shape-check each entry,
  *  drop anything malformed, cap the list (T3-style runaway guard). */
 function sanitizeCustomUiThemes(
@@ -1031,8 +1047,8 @@ function sanitizeCustomUiThemes(
       id: entry.id,
       label: entry.label,
       swatch: entry.swatch,
-      light: entry.light,
-      dark: entry.dark,
+      light: sanitizeThemeVars(entry.light),
+      dark: sanitizeThemeVars(entry.dark),
       css: entry.css,
     });
   }

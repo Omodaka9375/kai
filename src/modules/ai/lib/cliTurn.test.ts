@@ -48,6 +48,13 @@ describe("cli provider registry", () => {
     expect(cliModelAlias("claude-sonnet-cli")).toBe("sonnet");
     expect(cliModelAlias("claude-haiku-cli")).toBe("haiku");
     expect(cliModelAlias("codex-cli-astra")).toBe("gpt-6.3-astra");
+    // ACP subscription CLIs (T3 parity 2026-12-28): prefix + alias.
+    expect(cliModelAlias("opencode-cli-auto")).toBe("auto");
+    expect(cliModelAlias("copilot-cli-auto")).toBe("auto");
+    expect(cliModelAlias("kiro-cli-auto")).toBe("auto");
+    expect(cliModelAlias("pi-cli-auto")).toBe("auto");
+    expect(cliModelAlias("muse-cli-auto")).toBe("auto");
+    expect(cliModelAlias("antigravity-cli-helium-high")).toBe("helium-high");
     expect(cliModelAlias("claude-nonsense-cli")).toBeNull();
     expect(cliModelAlias("gpt-5.6-sol")).toBeNull();
   });

@@ -15,16 +15,36 @@ import { LazyStore } from "@tauri-apps/plugin-store";
  *    `--resume <session_id>`.
  *  - Codex: the `thread.id` from thread/start (`thread/started`) ->
  *    `thread/resume { threadId }`.
+ *  - ACP CLIs (antigravity/opencode/copilot/kiro/pi/muse): the `sessionId`
+ *    from session/new -> session/load on respawn. Keyed PER PROVIDER
+ *    (2026-12-28 review fix): all six CLIs share the ACP protocol but each
+ *    has its own session ids - a single shared field made switching
+ *    providers load the other provider's id and overwrite it. The pre-fix
+ *    remember() also DROPPED antigravitySessionId entirely (never persisted).
  *
  * Stored as `kai-cli-sessions.json` { "cli:<sessionId>": { claudeSessionId?,
- * codexThreadId? } }, mirroring the per-session key style of
- * sessionPreferences (incremental single-key writes, debounced).
+ * codexThreadId?, acpSessionIds? } }, mirroring the per-session key style
+ * of sessionPreferences (incremental single-key writes, debounced).
  */
 
 export interface CliConversationIds {
   claudeSessionId?: string;
   codexThreadId?: string;
+  /** ACP session id per ACP CLI provider id (antigravity-cli, opencode-cli, ...). */
+  acpSessionIds?: Record<string, string>;
+  /** Legacy single-id shape (pre-2026-12-28) - still read for antigravity-cli. */
   antigravitySessionId?: string;
+}
+
+/** The persisted ACP session id for `provider`, honoring the legacy field. */
+export function acpSessionIdFor(
+  ids: CliConversationIds | undefined,
+  provider: string,
+): string | undefined {
+  const fromMap = ids?.acpSessionIds?.[provider];
+  if (fromMap) return fromMap;
+  if (provider === "antigravity-cli") return ids?.antigravitySessionId;
+  return undefined;
 }
 
 const store = new LazyStore("kai-cli-sessions.json", { defaults: {}, autoSave: 200 });
@@ -95,12 +115,23 @@ export function rememberCliConversationId(
   const current = ids.get(sessionId) ?? {};
   let changed = false;
   const next: CliConversationIds = { ...current };
-  for (const key of ["claudeSessionId", "codexThreadId"] as const) {
+  for (const key of ["claudeSessionId", "codexThreadId", "antigravitySessionId"] as const) {
     const v = patch[key];
     if (v && next[key] !== v) {
       next[key] = v;
       changed = true;
     }
+  }
+  // ACP per-provider map: merge keys so switching providers keeps each id.
+  if (patch.acpSessionIds) {
+    const merged: Record<string, string> = { ...(next.acpSessionIds ?? {}) };
+    for (const [provider, v] of Object.entries(patch.acpSessionIds)) {
+      if (v && merged[provider] !== v) {
+        merged[provider] = v;
+        changed = true;
+      }
+    }
+    next.acpSessionIds = merged;
   }
   if (!changed) return;
   ids.set(sessionId, next);

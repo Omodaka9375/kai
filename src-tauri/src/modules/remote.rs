@@ -171,10 +171,17 @@ fn run_ssh_with_timeout(
     cmd.arg("-o")
         .arg("BatchMode=yes")
         .arg("-o")
-        .arg(format!("ConnectTimeout={connect_timeout_secs}"))
-        .arg("-o")
-        .arg("StrictHostKeyChecking=accept-new")
-        .arg(host);
+        .arg(format!("ConnectTimeout={connect_timeout_secs}"));
+    // Host-key policy (2026-12-28 review nit): an unapproved probe
+    // (ssh_check, command == None) must NOT silently write a first-seen key
+    // into known_hosts - a spoofed first answer would be trusted forever.
+    // Only the approval-gated exec path (ssh_exec) accepts a new key.
+    cmd.arg("-o").arg(if command.is_some() {
+        "StrictHostKeyChecking=accept-new"
+    } else {
+        "StrictHostKeyChecking=yes"
+    });
+    cmd.arg(host);
     if let Some(command) = command {
         cmd.arg(command);
     } else {

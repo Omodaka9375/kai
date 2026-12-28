@@ -1,5 +1,11 @@
 import type { InferUIMessageChunk, UIMessage } from "ai";
-import { isCliProvider, type ProviderId } from "@/modules/ai/config/providers";
+import {
+  ACP_CLI_PROVIDERS,
+  isAcpCliProvider,
+  isCliProvider,
+  type ProviderId,
+} from "@/modules/ai/config/providers";
+import { acpSessionIdFor } from "./cli/cliSessionStore";
 import { appendUsageRows, buildUsageRow } from "./usageLedger";
 import {
   CliSessionDriver,
@@ -64,6 +70,15 @@ export function cliModelAlias(modelId: string): string | null {
   // antigravity-cli-helium-high -> "helium-high" (configId + thought_level).
   if (modelId.startsWith("antigravity-cli-")) {
     return modelId.slice("antigravity-cli-".length);
+  }
+  // ACP subscription CLIs (T3 parity 2026-12-28): the KAI model id is the
+  // provider prefix + the CLI alias (opencode-cli-auto -> "auto"). Without
+  // this the run exits BEFORE the driver spawns (runCliTurnStream returns
+  // null on a null alias) and transport falls through to buildLanguageModel,
+  // which throws for every CLI provider - the five new CLIs never ran.
+  for (const provider of ACP_CLI_PROVIDERS) {
+    const prefix = `${provider}-`;
+    if (modelId.startsWith(prefix)) return modelId.slice(prefix.length) || null;
   }
   return null;
 }
@@ -331,7 +346,9 @@ export async function runCliTurnStream(
       const hasCliThread =
         (providerKind === "claude-cli" && !!resume?.claudeSessionId) ||
         (providerKind === "codex-cli" && !!resume?.codexThreadId) ||
-        (providerKind === "antigravity-cli" && !!resume?.antigravitySessionId);
+        // Any ACP CLI (antigravity + opencode/copilot/kiro/pi/muse): the
+        // persisted id is per provider (2026-12-28 review fix).
+        (isAcpCliProvider(providerKind) && !!acpSessionIdFor(resume, providerKind));
       const handoff =
         !driver && !hasCliThread ? buildCliHandoffContext(messages) : null;
       const driverOpts: CliSessionDriverOptions = {

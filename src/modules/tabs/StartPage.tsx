@@ -69,7 +69,7 @@ export function StartPage({
     }
   }, [panelOpen, togglePanel, openPanel, openMini, closeMini, focusInput]);
 
-  useLocaleVersion(); // re-render on language switch (T3 parity seam)
+  const localeVersion = useLocaleVersion(); // re-render on language switch (T3 parity seam)
   const actions = useMemo(
     () => [
       {
@@ -101,7 +101,9 @@ export function StartPage({
         onClick: onNewApiTester,
       },
     ],
-    [onNewTerminal, onNewPrivateTerminal, onNewApiTester, openChat, newTerminalHint, chatHint],
+    // localeVersion: the labels are t() calls resolved inside the memo -
+    // without the version the memo returns stale English labels after a switch.
+    [onNewTerminal, onNewPrivateTerminal, onNewApiTester, openChat, newTerminalHint, chatHint, localeVersion],
   );
 
   return (

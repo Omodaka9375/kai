@@ -61,6 +61,12 @@ import { getProjectLayout, patchProjectLayout } from "@/modules/workspace/projec
 import { setLastWorkspaceCwd, setRecentProjects } from "@/modules/settings/store";
 import type { ModelId } from "@/modules/ai/config";
 
+/** Once-guard for app-wide boot tasks started by the activation effect
+ *  (which re-runs on every workspace flip): the reminder + task schedulers
+ *  are internally idempotent, but the webhook listener registration is NOT -
+ *  a second listen() would stack duplicate handlers on the same event. */
+let appWideBootStarted = false;
+
 export type ActivationGateProps = {
   explorerRoot: string | null;
   launchCwd: string | null;
@@ -385,33 +391,39 @@ export function WorkspaceActivationGate(props: ActivationGateProps) {
         // Long-term reminder scheduler (passive, restart-safe): boot
         // catch-up + Rust-heartbeat tick. The main window is the
         // long-lived surface and the process is shared — one scheduler.
-        {
-          const { startReminderScheduler } = await import("@/modules/ai/lib/reminders");
-          void startReminderScheduler();
-        }
-        // Scheduled-task scheduler (T3 parity 2026-12-28): same heartbeat
-        // seam as reminders. Also installs the session-busy probe (import
-        // injection to avoid the tasks -> chatStore -> sessions cycle) and
-        // the webhook event listener (webhook.rs -> kai-webhook event).
-        {
-          const { startTaskScheduler, setTaskSessionBusyProbe, deliverWebhookEvent } = await import(
-            "@/modules/ai/lib/tasks"
-          );
-          const { getSessionAgentMeta } = await import("@/modules/ai/store/chatStore");
-          setTaskSessionBusyProbe((id) => {
-            const st = getSessionAgentMeta(id).status;
-            return st === "thinking" || st === "streaming" || st === "awaiting-approval";
-          });
-          void startTaskScheduler();
-          try {
-            const { invoke } = await import("@tauri-apps/api/core");
-            const { listen } = await import("@tauri-apps/api/event");
-            await invoke("webhook_server_start");
-            await listen<{ payload: string }>("kai-webhook", (event) => {
-              void deliverWebhookEvent(event.payload.payload).catch(() => {});
+        // The once-guard covers the NON-idempotent half below (webhook
+        // listener registration): the effect re-runs on every workspace
+        // flip and a second listen() would stack duplicate handlers.
+        if (!appWideBootStarted) {
+          appWideBootStarted = true;
+          {
+            const { startReminderScheduler } = await import("@/modules/ai/lib/reminders");
+            void startReminderScheduler();
+          }
+          // Scheduled-task scheduler (T3 parity 2026-12-28): same heartbeat
+          // seam as reminders. Also installs the session-busy probe (import
+          // injection to avoid the tasks -> chatStore -> sessions cycle) and
+          // the webhook event listener (webhook.rs -> kai-webhook event).
+          {
+            const { startTaskScheduler, setTaskSessionBusyProbe, deliverWebhookEvent } = await import(
+              "@/modules/ai/lib/tasks"
+            );
+            const { getSessionAgentMeta } = await import("@/modules/ai/store/chatStore");
+            setTaskSessionBusyProbe((id) => {
+              const st = getSessionAgentMeta(id).status;
+              return st === "thinking" || st === "streaming" || st === "awaiting-approval";
             });
-          } catch {
-            /* no Tauri (tests) - webhook receiver unavailable, scheduler still runs */
+            void startTaskScheduler();
+            try {
+              const { invoke } = await import("@tauri-apps/api/core");
+              const { listen } = await import("@tauri-apps/api/event");
+              await invoke("webhook_server_start");
+              await listen<{ payload: string; deliveryId?: string | null }>("kai-webhook", (event) => {
+                void deliverWebhookEvent(event.payload.payload, event.payload.deliveryId).catch(() => {});
+              });
+            } catch {
+              /* no Tauri (tests) - webhook receiver unavailable, scheduler still runs */
+            }
           }
         }
       })

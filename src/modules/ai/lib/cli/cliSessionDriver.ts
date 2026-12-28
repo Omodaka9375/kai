@@ -24,7 +24,7 @@ import {
 import { isApprovalDenied } from "@/modules/ai/lib/approvalLatch";
 import { isAcpCliProvider } from "@/modules/ai/config";
 import type { CliImageInput } from "./cliInput";
-import type { CliConversationIds } from "./cliSessionStore";
+import { acpSessionIdFor, type CliConversationIds } from "./cliSessionStore";
 
 /**
  * Per-KAI-session driver for a subscription CLI run (Phase A4,
@@ -214,7 +214,7 @@ export class CliSessionDriver {
         cwd: opts.cwd,
         provider: opts.provider,
         model: opts.model ?? "",
-        resumeSessionId: opts.resume?.antigravitySessionId,
+        resumeSessionId: acpSessionIdFor(opts.resume, opts.provider),
         shouldAutoApprove: opts.shouldAutoApprove,
         handlers: {
           onTextDelta: (delta) => driver.sinks.handleText(delta),
@@ -229,7 +229,8 @@ export class CliSessionDriver {
               output: done.output,
             }),
           onPermission: (req, respond) => driver.antigravityCardApproval(req, respond),
-          onSessionStarted: (id) => opts.onConversationId?.({ antigravitySessionId: id }),
+          onSessionStarted: (id) =>
+            opts.onConversationId?.({ acpSessionIds: { [opts.provider]: id } }),
           onTurnEnd: (result) => {
             driver.running = false;
             driver.sinks.handleTurnEnd({
