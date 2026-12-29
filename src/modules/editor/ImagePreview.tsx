@@ -1,12 +1,14 @@
 import { native } from "@/modules/ai/lib/native";
 import { useEffect, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 /** Read-only image preview with browser conversion for HEIC and TIFF files. */
 export function ImagePreview({ path, ext }: { path: string; ext: string }) {
+  const tr = useT();
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,7 +56,7 @@ export function ImagePreview({ path, ext }: { path: string; ext: string }) {
     return <div role="alert" className="p-6 text-sm text-destructive">{error}</div>;
   }
   if (!url) {
-    return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Loading image…</div>;
+    return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">{tr("Loading image…")}</div>;
   }
   return (
     <div className="flex h-full items-center justify-center overflow-auto bg-background p-4">

@@ -8,6 +8,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
+import { useT } from "@/modules/theme/locales";
 const MODES: { id: SandboxMode; label: string; description: string }[] = [
   {
     id: "off",
@@ -29,11 +30,12 @@ const MODES: { id: SandboxMode; label: string; description: string }[] = [
 ];
 
 function CapabilityRow({ label, ok, note }: { label: string; ok: boolean; note: string }) {
+  const tr = useT();
   return (
     <div className="flex items-center justify-between text-[12px]">
       <span className="text-muted-foreground">{label}</span>
       <span className="font-mono text-[11.5px]">
-        {ok ? <span className="text-emerald-500">available</span> : <span className="text-muted-foreground/70">{note}</span>}
+        {ok ? <span className="text-emerald-500">{tr("available")}</span> : <span className="text-muted-foreground/70">{note}</span>}
       </span>
     </div>
   );
@@ -66,6 +68,7 @@ function SettingBlock({
 }
 
 export function SandboxSection() {
+  const tr = useT();
   const [status, setStatus] = useState<SandboxStatus | null>(null);
   const [mode, setMode] = useState<SandboxMode>("off");
   const [saving, setSaving] = useState(false);
@@ -167,12 +170,12 @@ export function SandboxSection() {
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
-        title="Sandbox"
-        description="Per-project execution policy for AI tools. Written to .kai/sandbox.json in the project."
+        title={tr("Sandbox")}
+        description={tr("Per-project execution policy for AI tools. Written to .kai/sandbox.json in the project.")}
       />
 
       <SettingBlock
-        title="Mode"
+        title={tr("Mode")}
         description={root ? `Applies to ${root}` : "No project open — open a workspace first."}
       >
         <div className="flex flex-col gap-1.5">
@@ -196,24 +199,24 @@ export function SandboxSection() {
       </SettingBlock>
 
       <SettingBlock
-        title="OS enforcement (Layer 2)"
-        description="Detected sandboxing mechanisms for this machine. Both read-only and workspace-only modes confine agent shells at the OS level; when no runner is available the shell refuses to run rather than silently run unconfined."
+        title={tr("OS enforcement (Layer 2)")}
+        description={tr("Detected sandboxing mechanisms for this machine. Both read-only and workspace-only modes confine agent shells at the OS level; when no runner is available the shell refuses to run rather than silently run unconfined.")}
       >
         <div className="flex flex-col gap-1.5">
           {status === null ? (
-            <span className="text-[11.5px] text-muted-foreground">Detecting…</span>
+            <span className="text-[11.5px] text-muted-foreground">{tr("Detecting…")}</span>
           ) : (
             <>
-              <CapabilityRow label="Landlock (Linux)" ok={status.landlock} note="kernel < 5.13" />
-              <CapabilityRow label="bubblewrap (Linux)" ok={status.bwrap} note="not installed" />
-              <CapabilityRow label="sandbox-exec (macOS)" ok={status.sandboxExec} note="not available" />
+              <CapabilityRow label={tr("Landlock (Linux)")} ok={status.landlock} note="kernel < 5.13" />
+              <CapabilityRow label={tr("bubblewrap (Linux)")} ok={status.bwrap} note="not installed" />
+              <CapabilityRow label={tr("sandbox-exec (macOS)")} ok={status.sandboxExec} note="not available" />
               <CapabilityRow
-                label="WSL (Windows)"
+                label={tr("WSL (Windows)")}
                 ok={status.wslDistro}
                 note={status.wsl ? "platform installed — no distro" : "not installed"}
               />
               {status.kernel ? (
-                <span className="text-[11px] text-muted-foreground/70">kernel {status.kernel}</span>
+                <span className="text-[11px] text-muted-foreground/70">{tr("kernel")}{" "}{status.kernel}</span>
               ) : null}
             </>
           )}
@@ -222,8 +225,8 @@ export function SandboxSection() {
 
       {IS_WINDOWS && status?.wsl ? (
         <SettingBlock
-          title="Windows sandbox distro"
-          description="A dedicated minimal WSL distro (kai-sandbox) with host-drive automount disabled — agent shells see ONLY the project. Filesystem confinement; network isolation is not possible per-distro under WSL2."
+          title={tr("Windows sandbox distro")}
+          description={tr("A dedicated minimal WSL distro (kai-sandbox) with host-drive automount disabled — agent shells see ONLY the project. Filesystem confinement; network isolation is not possible per-distro under WSL2.")}
         >
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
@@ -243,8 +246,7 @@ export function SandboxSection() {
                 disabled={wslBusy || !status?.kaiSandboxDistro}
                 onClick={() => void onRemoveWsl()}
               >
-                Remove
-              </Button>
+                {tr("Remove")}{" "}</Button>
             </div>
 
             {wslProgress?.phase === "download" && wslProgress.total > 0 ? (
@@ -263,10 +265,10 @@ export function SandboxSection() {
               </div>
             ) : null}
             {wslProgress?.phase === "import" ? (
-              <span className="text-[11.5px] text-muted-foreground">Importing distro — this takes ~10 seconds…</span>
+              <span className="text-[11.5px] text-muted-foreground">{tr("Importing distro — this takes ~10 seconds…")}</span>
             ) : null}
             {wslProgress?.phase === "done" ? (
-              <span className="text-[11.5px] text-emerald-500">Sandbox distro ready</span>
+              <span className="text-[11.5px] text-emerald-500">{tr("Sandbox distro ready")}</span>
             ) : null}
             {wslError ? (
               <span className="text-[11.5px] text-red-500">{wslError}</span>

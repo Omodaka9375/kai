@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { memo, useEffect, useRef, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 let mermaidLoaded = false;
 let mermaidReady: Promise<typeof import("mermaid")> | null = null;
 
@@ -44,6 +45,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 }: {
   code: string;
 }) {
+  const tr = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,9 +83,8 @@ export const MermaidBlock = memo(function MermaidBlock({
       <div className="not-prose my-2 overflow-hidden rounded-lg border border-border/50 bg-muted/30">
         <div className="flex items-center gap-2 border-b border-border/40 bg-muted/20 px-3 py-1">
           <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-            mermaid
-          </span>
-          <span className="text-[10px] text-destructive">render error</span>
+            {tr("mermaid")}{" "}</span>
+          <span className="text-[10px] text-destructive">{tr("render error")}</span>
         </div>
         <pre className="m-0 overflow-x-auto px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-foreground">
           {code}

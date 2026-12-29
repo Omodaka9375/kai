@@ -17,6 +17,7 @@ import { useChatStore } from "../store/chatStore";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   sessionId: string | null;
 };
@@ -31,6 +32,7 @@ type Props = {
  * Starting Shadow mode lives on the strip (below) and in the session dropdown.
  */
 export function ShadowStrip({ sessionId }: Props) {
+  const tr = useT();
   const root = useChatStore((s) => s.live.getWorkspaceRoot());
   const [shadow, setShadow] = useState<ShadowInfo | null>(null);
   const [busy, setBusy] = useState(false);
@@ -127,9 +129,9 @@ export function ShadowStrip({ sessionId }: Props) {
         className="shrink-0 text-primary"
       />
       <span className="min-w-0 flex-1 truncate text-[11px]">
-        <span className="font-medium">Shadow mode</span>
+        <span className="font-medium">{tr("Shadow mode")}</span>
         <span className="text-muted-foreground">
-          {" "}— working on an isolated copy of your files{shadow.sharedDirs.length > 0 ? ` (${shadow.sharedDirs.join(", ")} shared)` : ""}
+          {" "}{tr("— working on an isolated copy of your files")}{shadow.sharedDirs.length > 0 ? ` (${shadow.sharedDirs.join(", ")} shared)` : ""}
         </span>
       </span>
       <Button
@@ -139,11 +141,10 @@ export function ShadowStrip({ sessionId }: Props) {
         className="h-6 px-2 text-[11px]"
         disabled={busy}
         onClick={() => void onApply()}
-        title="Copy the changes made in Shadow mode back into the real project"
+        title={tr("Copy the changes made in Shadow mode back into the real project")}
       >
         <HugeiconsIcon icon={Copy02Icon} size={11} strokeWidth={1.75} />
-        Apply
-      </Button>
+        {tr("Apply")}{" "}</Button>
       <Button
         type="button"
         size="sm"
@@ -151,11 +152,10 @@ export function ShadowStrip({ sessionId }: Props) {
         className="h-6 px-2 text-[11px]"
         disabled={busy}
         onClick={() => void onDiscard()}
-        title="Delete the isolated copy — the real project keeps nothing from it"
+        title={tr("Delete the isolated copy — the real project keeps nothing from it")}
       >
         <HugeiconsIcon icon={Delete02Icon} size={11} strokeWidth={1.75} />
-        Discard
-      </Button>
+        {tr("Discard")}{" "}</Button>
       {message ? (
         <span
           className={cn(
@@ -184,6 +184,7 @@ export function ShadowStrip({ sessionId }: Props) {
  * failure; `close()` runs on success.
  */
 export function ShadowSessionMenuItem({ close }: { close: () => void }) {
+  const tr = useT();
   const root = useChatStore((s) => s.live.getWorkspaceRoot());
   // null = resolving, false = no shadow (show), true = active (hide)
   const [state, setState] = useState<boolean | null>(null);
@@ -243,7 +244,7 @@ export function ShadowSessionMenuItem({ close }: { close: () => void }) {
         }}
         disabled={busy}
         className="gap-2 text-xs"
-        title="Try changes safely: edits go to an isolated copy of the files and a branched conversation. Apply copies the changes back, Discard deletes them. (Fork branches the conversation only.)"
+        title={tr("Try changes safely: edits go to an isolated copy of the files and a branched conversation. Apply copies the changes back, Discard deletes them. (Fork branches the conversation only.)")}
       >
         <HugeiconsIcon icon={Shield01Icon} size={12} strokeWidth={1.75} />
         {busy ? "Starting Shadow mode…" : "Shadow mode"}

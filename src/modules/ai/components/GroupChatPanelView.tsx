@@ -74,6 +74,7 @@ export { resolveGroupMentionTarget } from "../lib/groupMention";
 import { unfence } from "../lib/fence";
 import { useChatFontSize, installChatZoomShortcuts } from "../lib/chatFont";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Cross-project group chat panel — app-level surface (mounted once in
  * AppShell, sibling of AiMiniWindow's slot), NOT bound to any project's
@@ -93,6 +94,7 @@ export function GroupChatPanel({
   projects: ProjectSwitcherItem[];
   activeProjectId: string | null;
 }) {
+  const tr = useT();
   // Monotonic store version as the snapshot — group deletes/ends/messages
   // MUST re-render this panel, or it shows ghosts of dead groups (the X
   // would seem not to work: the pill/panel would keep pointing at a group
@@ -375,7 +377,7 @@ export function GroupChatPanel({
                 <span className="min-w-0 flex-1 truncate">{actionError}</span>
                 <button
                   type="button"
-                  aria-label="Dismiss"
+                  aria-label={tr("Dismiss")}
                   onClick={() => setActionError(null)}
                   className="shrink-0 rounded p-0.5 hover:text-foreground"
                 >
@@ -410,8 +412,7 @@ export function GroupChatPanel({
             <ActivityStrip group={active} />
             {active.endedAt !== null ? (
               <div className="shrink-0 border-t border-border/60 px-3 py-2 text-center text-[11px] text-muted-foreground">
-                Group ended - participants continue independently. Resume to re-open.
-              </div>
+                {tr("Group ended - participants continue independently. Resume to re-open.")}{" "}</div>
             ) : null}
           </motion.div>
         ) : null}
@@ -466,6 +467,7 @@ function PanelHeader({
   onToggleExpand: () => void;
   onClose: () => void;
 }) {
+  const tr = useT();
   // Inline rename (2026-11-01): the auto-name is bounded but the user's
   // own label always beats a generated one. Human-only, like every group
   // mutation; Enter commits, Escape cancels, blur cancels.
@@ -519,8 +521,8 @@ function PanelHeader({
               }
             }}
             onBlur={() => setEditingName(false)}
-            placeholder="Group name"
-            aria-label="Group name"
+            placeholder={tr("Group name")}
+            aria-label={tr("Group name")}
             className="min-w-0 flex-1 rounded-md border border-border/70 bg-background/60 px-1.5 py-0.5 text-[12px] font-medium outline-none focus:border-primary/50"
           />
         ) : (
@@ -543,13 +545,12 @@ function PanelHeader({
                 className="shrink-0 whitespace-nowrap rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[9.5px] font-medium text-primary"
                 title={`Swarm chat — persona members have workspace access to ${group.swarm.root}`}
               >
-                Swarm
-              </span>
+                {tr("Swarm")}{" "}</span>
             ) : null}
             <button
               type="button"
-              title="Rename group"
-              aria-label="Rename group"
+              title={tr("Rename group")}
+              aria-label={tr("Rename group")}
               onClick={() => {
                 setNameDraft(group.name);
                 setEditingName(true);
@@ -569,8 +570,7 @@ function PanelHeader({
         {group.endedAt !== null ? (
           <span className="flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border/60 px-2.5 text-[10.5px] font-medium text-muted-foreground">
             <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />
-            Ended
-          </span>
+            {tr("Ended")}{" "}</span>
         ) : (
           <ParticipantsMenu
             group={group}
@@ -579,8 +579,8 @@ function PanelHeader({
             trigger={(open) => (
               <button
                 type="button"
-                title="Participants — click to view, invite, stop or remove"
-                aria-label="Participants"
+                title={tr("Participants — click to view, invite, stop or remove")}
+                aria-label={tr("Participants")}
                 aria-expanded={open}
                 className={cn(
                   "flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border/60 px-2.5 text-[10.5px] font-medium transition-colors hover:border-foreground/30 hover:text-foreground",
@@ -588,8 +588,7 @@ function PanelHeader({
                 )}
               >
                 <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-                {group.participants.length} participant
-                {group.participants.length === 1 ? "" : "s"}
+                {group.participants.length} {tr("participant")}{" "}{group.participants.length === 1 ? "" : "s"}
                 <HugeiconsIcon
                   icon={ArrowDown01Icon}
                   size={10}
@@ -608,8 +607,7 @@ function PanelHeader({
             className="mr-1 shrink-0 rounded-md bg-primary/10 px-1.5 py-1 text-[10px] font-medium text-primary"
             title={`${group.participants.find((p) => group.coordinator.kind === "agent" && p.projectId === group.coordinator.projectId)?.name ?? "Participant"} coordinates this group`}
           >
-            Delegated
-          </span>
+            {tr("Delegated")}{" "}</span>
         ) : null}
         {group.endedAt !== null ? (
           <Button
@@ -632,8 +630,7 @@ function PanelHeader({
                   });
               }}
           >
-            Resume
-          </Button>
+            {tr("Resume")}{" "}</Button>
         ) : (
           <>
             <GroupAutoApproveToggle group={group} />
@@ -643,8 +640,8 @@ function PanelHeader({
               size="icon"
               variant="ghost"
               className="size-6 shrink-0 rounded-full border border-border/60 text-muted-foreground"
-              title="Stop every busy participant agent now"
-              aria-label="Stop every busy participant agent now"
+              title={tr("Stop every busy participant agent now")}
+              aria-label={tr("Stop every busy participant agent now")}
               onClick={onStopAll}
             >
               <HugeiconsIcon icon={StopIcon} size={11} strokeWidth={1.75} />
@@ -654,8 +651,8 @@ function PanelHeader({
               size="icon"
               variant="ghost"
               className="size-6 shrink-0 rounded-full border border-border/60 text-muted-foreground"
-              title="End group chat - every agent keeps running as before"
-              aria-label="End group chat"
+              title={tr("End group chat - every agent keeps running as before")}
+              aria-label={tr("End group chat")}
               onClick={onEnd}
             >
               <HugeiconsIcon icon={Logout03Icon} size={12} strokeWidth={1.75} />
@@ -671,8 +668,8 @@ function PanelHeader({
           size="icon"
           variant="ghost"
           className="size-5"
-          aria-label="Minimize group chat"
-          title="Minimize — the group keeps running in its pill"
+          aria-label={tr("Minimize group chat")}
+          title={tr("Minimize — the group keeps running in its pill")}
           onClick={onClose}
         >
           <HugeiconsIcon icon={MinusSignIcon} size={11} strokeWidth={1.75} />
@@ -683,7 +680,7 @@ function PanelHeader({
           <span className="max-w-full truncate">{resumeRefusal}</span>
           <button
             type="button"
-            aria-label="Dismiss"
+            aria-label={tr("Dismiss")}
             className="shrink-0 rounded p-0.5 hover:text-foreground"
             onClick={() => setResumeRefusal(null)}
           >
@@ -785,6 +782,7 @@ function tintForProject(projectId: string) {
 }
 
 function Transcript({ group }: { group: GroupChat }) {
+  const tr = useT();
   const version = useSyncExternalStore(
     subscribeGroupChats,
     getGroupStoreVersion,
@@ -844,12 +842,9 @@ function Transcript({ group }: { group: GroupChat }) {
               <HugeiconsIcon icon={Link01Icon} size={20} strokeWidth={1.5} />
             </span>
             <span className="text-[12px] font-medium text-foreground/80">
-              Coordinate your projects together
-            </span>
+              {tr("Coordinate your projects together")}{" "}</span>
             <span className="mt-1 max-w-64 text-[11px] leading-relaxed text-muted-foreground">
-              Send a message and each project's agent receives it in its own
-              session.
-            </span>
+              {tr("Send a message and each project's agent receives it in its own session.")}{" "}</span>
           </div>
         ) : (
           live.messages.map((m) =>
@@ -1099,6 +1094,7 @@ const GroupMessageBody = memo(function GroupMessageBody({
  * the group-store version (queue changes also notify).
  */
 function ActivityStrip({ group }: { group: GroupChat }) {
+  const tr = useT();
   // Real version snapshot: the old constant (() => 0) NEVER notified React,
   // so the strip only refreshed by accident of parent re-renders. The group
   // store version joins it: persona busy/queue changes bump THAT signal.
@@ -1127,7 +1123,7 @@ function ActivityStrip({ group }: { group: GroupChat }) {
               <span className="truncate font-medium text-foreground/80">
                 {p.name}
               </span>
-              <span>is working…</span>
+              <span>{tr("is working…")}</span>
             </>
           ) : act === "approval" ? (
             <>
@@ -1135,7 +1131,7 @@ function ActivityStrip({ group }: { group: GroupChat }) {
               <span className="truncate font-medium text-foreground/80">
                 {p.name}
               </span>
-              <span>needs your approval</span>
+              <span>{tr("needs your approval")}</span>
             </>
           ) : act === "queued" ? (
             <>
@@ -1143,7 +1139,7 @@ function ActivityStrip({ group }: { group: GroupChat }) {
               <span className="truncate font-medium text-foreground/80">
                 {p.name}
               </span>
-              <span>queued (busy)</span>
+              <span>{tr("queued (busy)")}</span>
             </>
           ) : (
             <>
@@ -1151,7 +1147,7 @@ function ActivityStrip({ group }: { group: GroupChat }) {
               <span className="truncate font-medium text-foreground/80">
                 {p.name}
               </span>
-              <span>stopped on error</span>
+              <span>{tr("stopped on error")}</span>
             </>
           )}
         </span>
@@ -1196,6 +1192,7 @@ function GroupListTray({
    *  surface — minimizing the panel never deletes anything. */
   onEnd: (id: string) => void | Promise<void>;
 }) {
+  const tr = useT();
   // ONE pill for the whole gutter: it names the most recent live group and
   // WIDTH STRETCH (2026-11-14 ask): while the AI window above is EXPANDED,
   // this pill anchors to the expanded geometry's left edge instead of the
@@ -1233,7 +1230,7 @@ function GroupListTray({
       <button
         type="button"
         onClick={() => onOpen(g.id)}
-        title="Open group chat"
+        title={tr("Open group chat")}
         className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left"
       >
         <HugeiconsIcon
@@ -1254,8 +1251,8 @@ function GroupListTray({
           needs a deliberate click on the name. */}
       <button
         type="button"
-        aria-label="End and close group chat"
-        title="End & close this group chat"
+        aria-label={tr("End and close group chat")}
+        title={tr("End & close this group chat")}
         onClick={(e) => {
           e.stopPropagation();
           void onEnd(g.id);

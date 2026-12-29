@@ -48,6 +48,7 @@ import {
   formatSelection,
 } from "./lib/formatter";
 
+import { useT } from "@/modules/theme/locales";
 /** Built ONCE per module. `buildSharedExtensions()` returns a fresh
  *  EditorView.theme() value each call, and CM6 keys its injected stylesheet
  *  on the theme object — building it per editor means every open editor tab
@@ -228,6 +229,7 @@ function minimalDocChange(
 
 export const EditorPane = forwardRef<EditorPaneHandle, Props>(
   function EditorPane({ path, onDirtyChange, onSaved, onClose }, ref) {
+  const tr = useT();
     const { doc, dirty, conflict, onChange, save, overwriteDisk, reload, takeDiskVersion } =
       useDocument({ path, onDirtyChange });
     const reloadRef = useRef(reload);
@@ -611,8 +613,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
     if (doc.status === "loading") {
       return (
         <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-          Loading…
-        </div>
+          {tr("Loading…")}{" "}</div>
       );
     }
     if (doc.status === "error") {
@@ -648,20 +649,18 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
       }
       return (
         <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
-          <div className="text-sm text-foreground">Binary file</div>
+          <div className="text-sm text-foreground">{tr("Binary file")}</div>
           <div className="text-xs text-muted-foreground">
-            {formatBytes(doc.size)} · preview not supported
-          </div>
+            {formatBytes(doc.size)} {tr("· preview not supported")}{" "}</div>
         </div>
       );
     }
     if (doc.status === "toolarge") {
       return (
         <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
-          <div className="text-sm text-foreground">File too large</div>
+          <div className="text-sm text-foreground">{tr("File too large")}</div>
           <div className="text-xs text-muted-foreground">
-            {formatBytes(doc.size)} exceeds the {formatBytes(doc.limit)} limit.
-          </div>
+            {formatBytes(doc.size)} {tr("exceeds the")}{" "}{formatBytes(doc.limit)} {tr("limit.")}{" "}</div>
         </div>
       );
     }
@@ -674,7 +673,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
             role="alert"
           >
             <span className="min-w-0 flex-1">
-              <span className="font-medium">File changed on disk.</span>{" "}
+              <span className="font-medium">{tr("File changed on disk.")}</span>{" "}
               {dirty
                 ? "Your unsaved edits conflict with the external change (e.g. the AI agent). Reload to take the new version — your edits are discarded — or overwrite to keep your buffer."
                 : "The file changed outside the editor while you had it open. Your buffer is now out of date."}
@@ -731,6 +730,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
 );
 
 function BinaryPreview({ path, ext }: { path: string; ext: string }) {
+  const tr = useT();
   const mime = MIME_MAP[ext] ?? "application/octet-stream";
   const isBrowserImage = IMAGE_EXTS.has(ext) && !["tif", "tiff", "heic", "heif"].includes(ext);
   const { url, error } = useBlobUrl(path, mime, isBrowserImage || AUDIO_EXTS.has(ext) || VIDEO_EXTS.has(ext) || ext === PDF_EXT);
@@ -744,16 +744,14 @@ function BinaryPreview({ path, ext }: { path: string; ext: string }) {
   if (!url) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-        Loading preview…
-      </div>
+        {tr("Loading preview…")}{" "}</div>
     );
   }
   if (AUDIO_EXTS.has(ext)) {
     return (
       <div className="flex h-full items-center justify-center p-6">
         <audio controls src={url} className="w-full max-w-lg">
-          Your browser cannot play this audio file.
-        </audio>
+          {tr("Your browser cannot play this audio file.")}{" "}</audio>
       </div>
     );
   }

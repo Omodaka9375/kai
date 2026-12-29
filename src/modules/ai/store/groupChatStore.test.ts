@@ -838,7 +838,7 @@ describe("source pins — trust boundary & wiring", () => {
     // ...and the store pool is what actually generates names.
     expect(store).toContain("GROUP_NAME_POOL");
     // The header has the inline rename UI (edit → renameGroupChat).
-    expect(panel).toContain('title="Rename group"');
+    expect(panel).toMatch(/title=(?:"Rename group"|\{tr\("Rename group"\)\})/);
     expect(panel).toMatch(/renameGroupChat\(group\.id, nameDraft\)/);
     // Store mutation exists with the human-only guard comment.
     expect(store).toContain("export async function renameGroupChat(");

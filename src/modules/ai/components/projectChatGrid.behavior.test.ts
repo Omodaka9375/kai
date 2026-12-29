@@ -219,9 +219,9 @@ describe("Workspaces grid behavior (source pins)", () => {
     const picker = grid.slice(pickerStart, pickerEnd);
     expect(picker).toContain("<DropdownMenuSeparator");
     expect(picker).toContain("newSessionForProject(projectId)");
-    expect(picker).toContain("<span>New session</span>");
+    expect(picker).toMatch(/<span>\{tr\("New session"\)\}<\/span>|<span>New session<\/span>/);
     // New session sits ABOVE the separator, the session list below it.
-    const newIdx = picker.indexOf('<span>New session</span>');
+    const newIdx = picker.search(/<span>(?:\{tr\("New session"\)\}|New session)<\/span>/);
     const sepIdx = picker.indexOf("<DropdownMenuSeparator");
     const listIdx = picker.indexOf("items.map((s)");
     expect(newIdx).toBeGreaterThan(-1);
@@ -246,7 +246,7 @@ describe("Workspaces grid behavior (source pins)", () => {
     // Position: the + button comes AFTER the mic block in the input strip
     // (mic icon/button first, then the attach affordance).
     const micBtn = inputSrc.indexOf("icon={Mic01Icon} size={13} strokeWidth={1.75}");
-    const attachBtn = inputSrc.indexOf('title="Attach file or image"');
+    const attachBtn = inputSrc.search(/title=(?:"Attach file or image"|\{tr\("Attach file or image"\)\})/);
     expect(micBtn).toBeGreaterThan(-1);
     expect(attachBtn).toBeGreaterThan(micBtn);
   });
@@ -407,8 +407,8 @@ describe("Workspaces grid behavior (source pins)", () => {
     expect(header).toContain("{chatGridOpen && projectsMenu && (");
     expect(header).toContain("projectsMenu.newProject()");
     expect(header).toContain("projectsMenu.addProject()");
-    expect(header).toContain('<span className="flex-1">New Project</span>');
-    expect(header).toContain('<span className="flex-1">Open Project</span>');
+    expect(header).toMatch(/<span className="flex-1">(?:\{tr\("New Project"\)\}|New Project)<\/span>/);
+    expect(header).toMatch(/<span className="flex-1">(?:\{tr\("Open Project"\)\}|Open Project)<\/span>/);
     // The earlier per-button hideNew prop is gone - hiding must happen at
     // the TabBar mount, not per control inside it.
     const tabBar = readFileSync(
@@ -603,7 +603,7 @@ describe("Workspaces grid behavior (source pins)", () => {
     expect(grid).toContain("<ContextTrigger asChild>");
     // The ring's trigger is a SPAN now (it nests inside the model pill's
     // dropdown-trigger button - nested buttons would break clicks).
-    expect(grid).toContain('aria-label="Model context usage"');
+    expect(grid).toMatch(/aria-label=(?:"Model context usage"|\{tr\("Model context usage"\)\})/);
     const ringSrc = grid.slice(
       grid.indexOf("const CardContextRing = memo"),
       grid.indexOf("const CardSessionPicker = memo"),

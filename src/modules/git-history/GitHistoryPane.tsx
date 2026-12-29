@@ -56,6 +56,7 @@ import {
   type RemoteWebInfo,
 } from "./lib/remoteWebUrl";
 
+import { useT } from "@/modules/theme/locales";
 const RAIL_RESERVED_PX = railWidth(MAX_VISIBLE_LANES);
 // rail | sha | subject(capped) | spacer(absorbs slack) | author(hugs) | date | changes
 const GRID_TEMPLATE = `${RAIL_RESERVED_PX + 4}px 60px minmax(0, 560px) minmax(12px, 1fr) minmax(140px, max-content) 96px 116px`;
@@ -194,6 +195,7 @@ function highlight(text: string, query: string): ReactNode {
 }
 
 export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
+  const tr = useT();
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -525,8 +527,7 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
               className="text-muted-foreground"
             />
             <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/85">
-              Git Graph
-            </span>
+              {tr("Git Graph")}{" "}</span>
             {branch ? (
               <div className="ml-1 inline-flex items-center gap-1 rounded-md border border-border/55 bg-background/70 px-1.5 py-0.5 text-[11px] font-medium leading-none text-foreground">
                 <HugeiconsIcon
@@ -552,14 +553,14 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
               onChange={(event: ChangeEvent<HTMLInputElement>) =>
                 setSearchInput(event.target.value)
               }
-              placeholder="Search subject, author, sha…"
+              placeholder={tr("Search subject, author, sha…")}
               className="h-7 rounded-md border-border/55 bg-background/85 pl-7 pr-7 text-[12px] placeholder:text-muted-foreground/70 focus-visible:border-border/80 focus-visible:ring-0"
             />
             {searchInput ? (
               <button
                 type="button"
                 onClick={() => setSearchInput("")}
-                aria-label="Clear search"
+                aria-label={tr("Clear search")}
                 className="absolute right-1 top-1/2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent/50 hover:text-foreground"
               >
                 <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
@@ -580,7 +581,7 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label="Refresh history"
+                aria-label={tr("Refresh history")}
                 disabled={loadStatus === "initial"}
                 onClick={handleRefresh}
                 className="cursor-pointer rounded-md text-muted-foreground disabled:cursor-not-allowed"
@@ -597,8 +598,7 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom" className="text-[10.5px]">
-              Refresh
-            </TooltipContent>
+              {tr("Refresh")}{" "}</TooltipContent>
           </Tooltip>
         </header>
 
@@ -606,27 +606,23 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
           <CenterPlaceholder>
             <Spinner className="size-4" />
             <span className="text-[11.5px] text-muted-foreground">
-              Loading commits…
-            </span>
+              {tr("Loading commits…")}{" "}</span>
           </CenterPlaceholder>
         ) : loadStatus === "error" && commits.length === 0 ? (
           <CenterPlaceholder>
             <div className="text-[13px] font-medium">
-              Could not load history
-            </div>
+              {tr("Could not load history")}{" "}</div>
             <div className="max-w-md text-[11px] leading-relaxed text-muted-foreground">
               {error ?? "Unknown error"}
             </div>
             <Button size="sm" onClick={handleRefresh}>
-              Retry
-            </Button>
+              {tr("Retry")}{" "}</Button>
           </CenterPlaceholder>
         ) : commits.length === 0 ? (
           <CenterPlaceholder>
-            <div className="text-[13px] font-medium">No commits yet</div>
+            <div className="text-[13px] font-medium">{tr("No commits yet")}</div>
             <div className="max-w-md text-[11px] leading-relaxed text-muted-foreground">
-              This branch has no commits.
-            </div>
+              {tr("This branch has no commits.")}{" "}</div>
           </CenterPlaceholder>
         ) : (
           <>
@@ -638,12 +634,12 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
               }}
             >
               <div />
-              <div className="pl-px">SHA</div>
-              <div className="min-w-0">Subject</div>
+              <div className="pl-px">{tr("SHA")}</div>
+              <div className="min-w-0">{tr("Subject")}</div>
               <div />
-              <div className="ml-2">Author</div>
-              <div className="text-right">Date</div>
-              <div className="text-right">Changes</div>
+              <div className="ml-2">{tr("Author")}</div>
+              <div className="text-right">{tr("Date")}</div>
+              <div className="text-right">{tr("Changes")}</div>
             </div>
             <div
               ref={scrollRef}
@@ -689,13 +685,11 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
               {loadStatus === "more" ? (
                 <div className="flex items-center justify-center gap-2 py-3 text-[11px] text-muted-foreground">
                   <Spinner className="size-3" />
-                  Loading more…
-                </div>
+                  {tr("Loading more…")}{" "}</div>
               ) : null}
               {endReached && !deferredSearch ? (
                 <div className="py-3 text-center text-[10.5px] text-muted-foreground/65">
-                  End of history
-                </div>
+                  {tr("End of history")}{" "}</div>
               ) : null}
               {loadStatus === "error" && commits.length > 0 ? (
                 <div className="flex items-center justify-center gap-2 py-3 text-[11px] text-destructive">
@@ -706,8 +700,7 @@ export function GitHistoryPane({ repoRoot, branch, onOpenCommitFile }: Props) {
                     className="h-6 cursor-pointer text-[11px]"
                     onClick={() => void loadMore()}
                   >
-                    Retry
-                  </Button>
+                    {tr("Retry")}{" "}</Button>
                 </div>
               ) : null}
             </div>
@@ -799,6 +792,7 @@ const CommitRow = memo(function CommitRow({
   gridTemplate,
   onClick,
 }: CommitRowProps) {
+  const tr = useT();
   const date = compactDate(commit.timestampSecs);
   const initials = authorInitials(commit.author);
   const totalStat = commit.insertions + commit.deletions;
@@ -836,7 +830,7 @@ const CommitRow = memo(function CommitRow({
         {commit.subject ? (
           highlight(commit.subject, query)
         ) : (
-          <span className="text-muted-foreground">(no subject)</span>
+          <span className="text-muted-foreground">{tr("(no subject)")}</span>
         )}
       </span>
       <span aria-hidden />
@@ -924,6 +918,7 @@ function CommitDetail({
   onOpenFile,
   onRetryFiles,
 }: CommitDetailProps) {
+  const tr = useT();
   const absolute = absoluteTime(commit.timestampSecs);
   const webUrl = remoteWeb ? commitWebUrl(remoteWeb, commit.sha) : null;
   const [copied, setCopied] = useState(false);
@@ -952,7 +947,7 @@ function CommitDetail({
           </span>
           <div className="min-w-0 flex-1 text-[12.5px] font-semibold leading-snug text-foreground">
             {commit.subject || (
-              <span className="text-muted-foreground">(no subject)</span>
+              <span className="text-muted-foreground">{tr("(no subject)")}</span>
             )}
           </div>
         </div>
@@ -1004,8 +999,7 @@ function CommitDetail({
       {description ? (
         <div className="shrink-0 border-b border-border/45 bg-muted/25 px-3 py-2">
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground/80">
-            Description
-          </div>
+            {tr("Description")}{" "}</div>
           <div className="max-h-[28vh] overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-foreground/90">
             {description}
           </div>
@@ -1038,12 +1032,12 @@ function CommitFiles({
   ) => Promise<void> | void;
   onRetry: () => void;
 }) {
+  const tr = useT();
   if (!filesEntry || filesEntry.state === "loading") {
     return (
       <div className="flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
         <Spinner className="size-3" />
-        Loading files…
-      </div>
+        {tr("Loading files…")}{" "}</div>
     );
   }
   if (filesEntry.state === "error") {
@@ -1056,22 +1050,20 @@ function CommitFiles({
           className="h-6 cursor-pointer text-[11px]"
           onClick={onRetry}
         >
-          Retry
-        </Button>
+          {tr("Retry")}{" "}</Button>
       </div>
     );
   }
   if (filesEntry.files.length === 0) {
     return (
       <div className="px-3 py-3 text-[11px] text-muted-foreground">
-        No file changes.
-      </div>
+        {tr("No file changes.")}{" "}</div>
     );
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/85">
-        <span>Files</span>
+        <span>{tr("Files")}</span>
         <span className="rounded-sm bg-muted/55 px-1 py-px text-[9.5px] tabular-nums text-muted-foreground/85 normal-case tracking-normal">
           {filesEntry.files.length}
         </span>
@@ -1099,6 +1091,7 @@ const FileRow = memo(function FileRow({
   file: GitCommitFileChange;
   onOpen: () => void;
 }) {
+  const tr = useT();
   const fileName = basename(file.path);
   const dir = dirname(file.path);
   const iconUrl = fileIconUrl(fileName);
@@ -1125,7 +1118,7 @@ const FileRow = memo(function FileRow({
       </div>
       <div className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums">
         {file.isBinary ? (
-          <span className="text-muted-foreground/70">binary</span>
+          <span className="text-muted-foreground/70">{tr("binary")}</span>
         ) : (
           <>
             {file.added > 0 ? (

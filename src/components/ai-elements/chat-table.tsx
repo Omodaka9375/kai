@@ -26,6 +26,7 @@ import {
   StreamdownContext,
 } from "streamdown";
 
+import { useT } from "@/modules/theme/locales";
 // ── Column-aligned plain-text table formatter ───────────────────────────
 
 type TableData = { headers: string[]; rows: string[][] };
@@ -93,6 +94,7 @@ function TableCopyDropdown({
   className?: string;
   timeout?: number;
 }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const btnRef = useRef<HTMLDivElement>(null);
@@ -155,7 +157,7 @@ function TableCopyDropdown({
         type="button"
         className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
         onClick={() => setOpen(!open)}
-        title="Copy table"
+        title={tr("Copy table")}
       >
         <HugeiconsIcon icon={Icon} size={14} />
       </button>
@@ -186,6 +188,7 @@ function TableCopyDropdown({
 // ── Download dropdown ──────────────────────────────────────────────────
 
 function TableDownloadDropdown({ className }: { className?: string }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLDivElement>(null);
 
@@ -218,7 +221,7 @@ function TableDownloadDropdown({ className }: { className?: string }) {
         type="button"
         className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
         onClick={() => setOpen(!open)}
-        title="Download table"
+        title={tr("Download table")}
       >
         <HugeiconsIcon icon={DownloadIcon} size={14} />
       </button>
@@ -229,15 +232,13 @@ function TableDownloadDropdown({ className }: { className?: string }) {
             className="w-full px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
             onClick={() => download("csv")}
           >
-            CSV
-          </button>
+            {tr("CSV")}{" "}</button>
           <button
             type="button"
             className="w-full px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
             onClick={() => download("markdown")}
           >
-            Markdown
-          </button>
+            {tr("Markdown")}{" "}</button>
         </div>
       ) : null}
     </div>
@@ -253,6 +254,7 @@ function TableFullscreenButton({
   children: ReactNode;
   className?: string;
 }) {
+  const tr = useT();
   const [fs, setFs] = useState(false);
 
   useEffect(() => {
@@ -281,14 +283,14 @@ function TableFullscreenButton({
           className,
         )}
         onClick={() => setFs(true)}
-        title="View fullscreen"
+        title={tr("View fullscreen")}
       >
         <HugeiconsIcon icon={Maximize01Icon} size={14} />
       </button>
       {fs
         ? createPortal(
             <div
-              aria-label="View fullscreen"
+              aria-label={tr("View fullscreen")}
               aria-modal="true"
               className="fixed inset-0 z-50 flex flex-col bg-background"
               data-streamdown="table-fullscreen"
@@ -311,7 +313,7 @@ function TableFullscreenButton({
                     type="button"
                     className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     onClick={() => setFs(false)}
-                    title="Exit fullscreen"
+                    title={tr("Exit fullscreen")}
                   >
                     <HugeiconsIcon icon={Cancel01Icon} size={20} />
                   </button>

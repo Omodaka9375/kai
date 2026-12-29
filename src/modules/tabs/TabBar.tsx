@@ -33,6 +33,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorTab, Tab } from "./lib/useTabs";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   tabs: Tab[];
   activeId: number;
@@ -74,6 +75,7 @@ export function TabBar({
   onSplitPane,
   compact,
 }: Props) {
+  const tr = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
 
@@ -407,7 +409,7 @@ export function TabBar({
                         </span>
                         {t.kind === "editor" && t.dirty ? (
                           <span
-                            aria-label="Unsaved changes"
+                            aria-label={tr("Unsaved changes")}
                             className="size-1.5 shrink-0 rounded-full bg-foreground/70"
                           />
                         ) : null}
@@ -416,7 +418,7 @@ export function TabBar({
                           over the zero-tab state, so the X is always shown. */}
                       <span
                         role="button"
-                        aria-label="Close tab"
+                        aria-label={tr("Close tab")}
                         onClick={(e) => {
                           e.stopPropagation();
                           onClose(t.id);
@@ -446,15 +448,13 @@ export function TabBar({
                           onSelect={() => { onSelect(t.id); onSplitPane("row"); }}
                         >
                           <HugeiconsIcon icon={TableColumnsSplitIcon} size={13} strokeWidth={1.75} />
-                          Split pane right
-                        </ContextMenuItem>
+                          {tr("Split pane right")}{" "}</ContextMenuItem>
                         <ContextMenuItem
                           className="gap-2 text-[12px]"
                           onSelect={() => { onSelect(t.id); onSplitPane("col"); }}
                         >
                           <HugeiconsIcon icon={TableRowsSplitIcon} size={13} strokeWidth={1.75} />
-                          Split pane down
-                        </ContextMenuItem>
+                          {tr("Split pane down")}{" "}</ContextMenuItem>
                       </>
                     )}
                     <ContextMenuSeparator />
@@ -464,8 +464,7 @@ export function TabBar({
                         onSelect={() => onCloseOthers(t.id)}
                       >
                         <HugeiconsIcon icon={Delete02Icon} size={13} strokeWidth={1.75} />
-                        Close others
-                      </ContextMenuItem>
+                        {tr("Close others")}{" "}</ContextMenuItem>
                     )}
                     <ContextMenuItem
                       className="gap-2 text-[12px]"
@@ -473,8 +472,7 @@ export function TabBar({
                       onSelect={() => onClose(t.id)}
                     >
                       <HugeiconsIcon icon={Cancel01Icon} size={13} strokeWidth={1.75} />
-                      Close tab
-                    </ContextMenuItem>
+                      {tr("Close tab")}{" "}</ContextMenuItem>
                   </ContextMenuContent>
                 </ContextMenu>
               );
@@ -487,7 +485,7 @@ export function TabBar({
               variant="ghost"
               size="icon"
               className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              title="New tab"
+              title={tr("New tab")}
             >
               <HugeiconsIcon icon={PlusSignIcon} size={14} strokeWidth={2} />
             </Button>
@@ -499,7 +497,7 @@ export function TabBar({
                 size={14}
                 strokeWidth={1.75}
               />
-              <span className="flex-1">Terminal</span>
+              <span className="flex-1">{tr("Terminal")}</span>
               <span className="text-xs text-muted-foreground">
                 {fmtShortcut(MOD_KEY, "T")}
               </span>
@@ -510,18 +508,18 @@ export function TabBar({
                 size={14}
                 strokeWidth={1.75}
               />
-              <span className="flex-1">Editor</span>
+              <span className="flex-1">{tr("Editor")}</span>
               <span className="text-xs text-muted-foreground">
                 {fmtShortcut(MOD_KEY, "E")}
               </span>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onNewPrivate()}>
               <HugeiconsIcon icon={IncognitoIcon} size={14} strokeWidth={1.75} />
-              <span className="flex-1">Private Terminal</span>
+              <span className="flex-1">{tr("Private Terminal")}</span>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onNewApiTester()}>
               <HugeiconsIcon icon={ApiIcon} size={14} strokeWidth={1.75} />
-              <span className="flex-1">API Tester</span>
+              <span className="flex-1">{tr("API Tester")}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

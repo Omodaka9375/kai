@@ -31,6 +31,7 @@ import { MarkdownCode } from "./markdown-code";
 // don't import app code, and the link's open-file routing is app business.
 import { ChatFileLink } from "@/modules/ai/components/ChatFileLink";
 
+import { useT } from "@/modules/theme/locales";
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
 };
@@ -265,11 +266,12 @@ export const MessageBranchPrevious = ({
   children,
   ...props
 }: MessageBranchPreviousProps) => {
+  const tr = useT();
   const { goToPrevious, totalBranches } = useMessageBranch();
 
   return (
     <Button
-      aria-label="Previous branch"
+      aria-label={tr("Previous branch")}
       disabled={totalBranches <= 1}
       onClick={goToPrevious}
       size="icon-sm"
@@ -288,11 +290,12 @@ export const MessageBranchNext = ({
   children,
   ...props
 }: MessageBranchNextProps) => {
+  const tr = useT();
   const { goToNext, totalBranches } = useMessageBranch();
 
   return (
     <Button
-      aria-label="Next branch"
+      aria-label={tr("Next branch")}
       disabled={totalBranches <= 1}
       onClick={goToNext}
       size="icon-sm"
@@ -311,6 +314,7 @@ export const MessageBranchPage = ({
   className,
   ...props
 }: MessageBranchPageProps) => {
+  const tr = useT();
   const { currentBranch, totalBranches } = useMessageBranch();
 
   return (
@@ -321,7 +325,7 @@ export const MessageBranchPage = ({
       )}
       {...props}
     >
-      {currentBranch + 1} of {totalBranches}
+      {currentBranch + 1} {tr("of")}{" "}{totalBranches}
     </ButtonGroupText>
   );
 };

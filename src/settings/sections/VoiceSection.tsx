@@ -48,6 +48,7 @@ const STT_API_MODELS = [
 import { ASSEMBLY_VOICES } from "@/modules/ai/lib/assemblyai";
 import { getKey } from "@/modules/ai/lib/keyring";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
+import { useT } from "@/modules/theme/locales";
 /** OpenAI TTS models + voices. */
 const TTS_API_MODELS = [
   { id: "gpt-4o-mini-tts", label: "gpt-4o-mini-tts" },
@@ -149,6 +150,7 @@ function formatBytes(n: number): string {
 }
 
 export function VoiceSection() {
+  const tr = useT();
   const prefs = usePreferencesStore();
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [busy, setBusy] = useState<"" | "stt" | "tts" | "remove">("");
@@ -249,7 +251,7 @@ export function VoiceSection() {
 
   const missingKeyWarning = (label: string) => (
     <div className="flex items-center gap-2 text-[11.5px] text-amber-500">
-      <span>No {label} API key set - add it in Settings › Models.</span>
+      <span>{tr("No")}{" "}{label} {tr("API key set - add it in Settings › Models.")}</span>
       <Button
         type="button"
         size="sm"
@@ -257,8 +259,7 @@ export function VoiceSection() {
         className="h-6 px-2 text-[11px] text-amber-500 hover:text-amber-600"
         onClick={() => void openSettingsWindow("models")}
       >
-        Open Models
-      </Button>
+        {tr("Open Models")}{" "}</Button>
     </div>
   );
 
@@ -308,29 +309,29 @@ export function VoiceSection() {
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
-        title="Voice"
-        description="Speech-to-text for the composer mic, and text-to-speech for agent replies. Local engines run fully offline on your machine."
+        title={tr("Voice")}
+        description={tr("Speech-to-text for the composer mic, and text-to-speech for agent replies. Local engines run fully offline on your machine.")}
       />
 
       {/* ── Speech-to-text ── */}
       <div className="flex flex-col gap-2">
-        <span className="text-[12.5px] font-semibold">Speech to text (mic input)</span>
+        <span className="text-[12.5px] font-semibold">{tr("Speech to text (mic input)")}</span>
         <div className="flex flex-col gap-1.5">
           <ModeCard
             active={sttMode === "api"}
-            title="API (OpenAI)"
-            description="Transcribes via your OpenAI key. Works everywhere, sends audio to OpenAI."
+            title={tr("API (OpenAI)")}
+            description={tr("Transcribes via your OpenAI key. Works everywhere, sends audio to OpenAI.")}
             onClick={() => setSttMode("api")}
           />
           <ModeCard
             active={sttMode === "assemblyai"}
-            title="API (AssemblyAI)"
-            description="Universal-3.5 Pro - state-of-the-art accuracy on names, numbers, and code. Sends audio to AssemblyAI."
+            title={tr("API (AssemblyAI)")}
+            description={tr("Universal-3.5 Pro - state-of-the-art accuracy on names, numbers, and code. Sends audio to AssemblyAI.")}
             onClick={() => setSttMode("assemblyai")}
           />
           <ModeCard
             active={sttMode === "local"}
-            title="Local (whisper.cpp)"
+            title={tr("Local (whisper.cpp)")}
             description={
               IS_MAC
                 ? "Runs whisper.cpp in-process with Metal on macOS. Fully offline. Click install below — model only."
@@ -340,15 +341,15 @@ export function VoiceSection() {
           />
           <ModeCard
             active={sttMode === "browser"}
-            title="Browser (WebView)"
-            description="The WebView's built-in speech recognition. No key, no download — simplest."
+            title={tr("Browser (WebView)")}
+            description={tr("The WebView's built-in speech recognition. No key, no download — simplest.")}
             onClick={() => setSttMode("browser")}
           />
         </div>
 
         {sttMode === "api" ? (
-          <VoiceEnginePanel label="API (OpenAI) setup">
-            <VoicePanelRow label="STT model" last>
+          <VoiceEnginePanel label={tr("API (OpenAI) setup")}>
+            <VoicePanelRow label={tr("STT model")} last>
               <Select
                 ariaLabel="API STT model"
                 value={prefs.voiceSttApiModel}
@@ -362,15 +363,15 @@ export function VoiceSection() {
         ) : null}
 
         {sttMode === "assemblyai" ? (
-          <VoiceEnginePanel label="API (AssemblyAI) setup">
+          <VoiceEnginePanel label={tr("API (AssemblyAI) setup")}>
             {hasAssemblyKey === false ? missingKeyWarning("AssemblyAI") : null}
             {micTestRow}
           </VoiceEnginePanel>
         ) : null}
 
         {sttMode === "local" ? (
-          <VoiceEnginePanel label="Local (whisper.cpp) setup">
-            <VoicePanelRow label="Model" last>
+          <VoiceEnginePanel label={tr("Local (whisper.cpp) setup")}>
+            <VoicePanelRow label={tr("Model")} last>
               <Select
                 ariaLabel="Local STT model"
                 value={prefs.voiceSttModel}
@@ -393,12 +394,11 @@ export function VoiceSection() {
             </VoicePanelRow>
             {status?.sttInstalled ? (
               <span className="text-[11.5px] text-emerald-500">
-                Engine installed{status.sttModel ? ` — model: ${status.sttModel}` : " — no model yet"}
+                {tr("Engine installed")}{status.sttModel ? ` — model: ${status.sttModel}` : " — no model yet"}
               </span>
             ) : (
               <span className="text-[11.5px] text-muted-foreground/70">
-                Engine not installed — mic input falls back to Browser mode until installed.
-              </span>
+                {tr("Engine not installed — mic input falls back to Browser mode until installed.")}{" "}</span>
             )}
             {busy === "stt" && progress ? <Progress ev={progress} /> : null}
             {micTestRow}
@@ -406,7 +406,7 @@ export function VoiceSection() {
         ) : null}
 
         {sttMode === "browser" ? (
-          <VoiceEnginePanel label="Browser (WebView) setup">
+          <VoiceEnginePanel label={tr("Browser (WebView) setup")}>
             {micTestRow}
           </VoiceEnginePanel>
         ) : null}
@@ -414,53 +414,52 @@ export function VoiceSection() {
 
       {/* ── Recording end mode ── */}
       <div className="flex flex-col gap-2">
-        <span className="text-[12.5px] font-semibold">How recording ends</span>
+        <span className="text-[12.5px] font-semibold">{tr("How recording ends")}</span>
         <div className="flex flex-col gap-1.5">
           <ModeCard
             active={prefs.voiceSttEndMode !== "auto"}
-            title="Turn-based"
-            description="Click the mic to start, click again to stop. You control exactly when the recording ends."
+            title={tr("Turn-based")}
+            description={tr("Click the mic to start, click again to stop. You control exactly when the recording ends.")}
             onClick={() => void setVoiceSttEndMode("manual")}
           />
           <ModeCard
             active={prefs.voiceSttEndMode === "auto"}
-            title="Auto (silence detection)"
-            description="One click — the recording ends by itself after you stop speaking (~1.6s of silence). Needs a local or API STT engine; the Browser engine has no audio access, so it stays turn-based."
+            title={tr("Auto (silence detection)")}
+            description={tr("One click — the recording ends by itself after you stop speaking (~1.6s of silence). Needs a local or API STT engine; the Browser engine has no audio access, so it stays turn-based.")}
             onClick={() => void setVoiceSttEndMode("auto")}
           />
         </div>
         {sttMode === "browser" && prefs.voiceSttEndMode === "auto" ? (
           <span className="text-[11.5px] text-amber-500">
-            Auto end needs audio levels — switch STT to Local or API, or use Turn-based.
-          </span>
+            {tr("Auto end needs audio levels — switch STT to Local or API, or use Turn-based.")}{" "}</span>
         ) : null}
       </div>
 
       {/* ── Text-to-speech ── */}
       <div className="flex flex-col gap-2">
-        <span className="text-[12.5px] font-semibold">Text to speech (agent replies)</span>
+        <span className="text-[12.5px] font-semibold">{tr("Text to speech (agent replies)")}</span>
         <div className="flex flex-col gap-1.5">
           <ModeCard
             active={ttsMode === "off"}
-            title="Off"
-            description="No spoken output."
+            title={tr("Off")}
+            description={tr("No spoken output.")}
             onClick={() => setTtsMode("off")}
           />
           <ModeCard
             active={ttsMode === "api"}
-            title="API (OpenAI TTS)"
-            description="Natural voices via your OpenAI key. Sends text to OpenAI."
+            title={tr("API (OpenAI TTS)")}
+            description={tr("Natural voices via your OpenAI key. Sends text to OpenAI.")}
             onClick={() => setTtsMode("api")}
           />
           <ModeCard
             active={ttsMode === "assemblyai"}
-            title="API (AssemblyAI TTS)"
-            description="AssemblyAI-TTS-1 voices via your AssemblyAI key. Sends text to AssemblyAI."
+            title={tr("API (AssemblyAI TTS)")}
+            description={tr("AssemblyAI-TTS-1 voices via your AssemblyAI key. Sends text to AssemblyAI.")}
             onClick={() => setTtsMode("assemblyai")}
           />
           <ModeCard
             active={ttsMode === "local"}
-            title="Local (Piper)"
+            title={tr("Local (Piper)")}
             description={
               IS_MAC
                 ? "Piper neural TTS runs in-process with ONNX Runtime on macOS. Fully offline. Voice only (~60 MB)."
@@ -471,8 +470,8 @@ export function VoiceSection() {
         </div>
 
         {ttsMode === "api" ? (
-          <VoiceEnginePanel label="API (OpenAI) setup">
-            <VoicePanelRow label="TTS model / voice" last>
+          <VoiceEnginePanel label={tr("API (OpenAI) setup")}>
+            <VoicePanelRow label={tr("TTS model / voice")} last>
               <Select
                 ariaLabel="API TTS model"
                 value={prefs.voiceTtsApiModel}
@@ -492,8 +491,8 @@ export function VoiceSection() {
         ) : null}
 
         {ttsMode === "assemblyai" ? (
-          <VoiceEnginePanel label="API (AssemblyAI) setup">
-            <VoicePanelRow label="Voice" last>
+          <VoiceEnginePanel label={tr("API (AssemblyAI) setup")}>
+            <VoicePanelRow label={tr("Voice")} last>
               <Select
                 ariaLabel="AssemblyAI TTS voice"
                 value={prefs.voiceTtsAssemblyVoice || "aai-jane"}
@@ -510,8 +509,8 @@ export function VoiceSection() {
         ) : null}
 
         {ttsMode === "local" ? (
-          <VoiceEnginePanel label="Local (Piper) setup">
-            <VoicePanelRow label="Voice" last>
+          <VoiceEnginePanel label={tr("Local (Piper) setup")}>
+            <VoicePanelRow label={tr("Voice")} last>
               <Select
                 ariaLabel="Local TTS voice"
                 value={prefs.voiceTtsLocalVoice}
@@ -534,12 +533,11 @@ export function VoiceSection() {
             </VoicePanelRow>
             {status?.ttsInstalled ? (
               <span className="text-[11.5px] text-emerald-500">
-                Piper installed{installedVoicesSummary}
+                {tr("Piper installed")}{installedVoicesSummary}
               </span>
             ) : (
               <span className="text-[11.5px] text-muted-foreground/70">
-                Piper not installed — TTS stays off until installed.
-              </span>
+                {tr("Piper not installed — TTS stays off until installed.")}{" "}</span>
             )}
             {busy === "tts" && progress ? <Progress ev={progress} /> : null}
             {testVoiceRow}
@@ -550,17 +548,14 @@ export function VoiceSection() {
       {ttsMode !== "off" ? (
         <div className="flex items-center justify-between text-[12px]">
           <span className="text-muted-foreground/80">
-            Agent replies are spoken automatically when they finish. Set TTS
-            mode to Off to silence.
-          </span>
+            {tr("Agent replies are spoken automatically when they finish. Set TTS mode to Off to silence.")}{" "}</span>
         </div>
       ) : null}
 
       {(status?.sttInstalled || status?.ttsInstalled) ? (
         <div className="flex items-center justify-between text-[12px]">
           <span className="text-muted-foreground">
-            Remove local engines and models (~80–260 MB)
-          </span>
+            {tr("Remove local engines and models (~80–260 MB)")}{" "}</span>
           <Button
             type="button"
             size="sm"

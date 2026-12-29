@@ -6,6 +6,7 @@ import Image02Icon from "@hugeicons/core-free-icons/Image02Icon";
 import Download04Icon from "@hugeicons/core-free-icons/Download04Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
 
+import { useT } from "@/modules/theme/locales";
 type ImageEntry = {
   base64?: string;
   url?: string;
@@ -141,14 +142,14 @@ function SavedPathVideo({
   entry: VideoEntry;
   fallback: string | null;
 }) {
+  const tr = useT();
   const own = useSavedPathSrc(entry.savedPath, Boolean(entry.base64Removed), entry.mimeType);
   const direct = entrySrc(entry);
   const src = direct !== "" ? direct : fallback ?? own;
   if (!src) {
     return (
       <div className="flex h-40 items-center justify-center rounded-md bg-muted/40 px-2 text-center text-[10.5px] text-muted-foreground">
-        Video saved to {entry.savedPath ?? "disk"} — bytes not in history
-      </div>
+        {tr("Video saved to")}{" "}{entry.savedPath ?? "disk"} {tr("— bytes not in history")}{" "}</div>
     );
   }
   return (
@@ -173,6 +174,7 @@ function entrySrc(entry: { base64?: string; mimeType: string; url?: string }): s
 }
 
 export const MediaMessage = memo(function MediaMessage({ output }: Props) {
+  const tr = useT();
   const [lightbox, setLightbox] = useState(false);
   // Which image the lightbox opened (multi-image cards). -1 = closed.
   const [lightboxIndex, setLightboxIndex] = useState(-1);
@@ -312,19 +314,17 @@ export const MediaMessage = memo(function MediaMessage({ output }: Props) {
             type="button"
             onClick={() => void download()}
             className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-muted/60 hover:text-foreground group-hover/media:opacity-100"
-            title="Download"
+            title={tr("Download")}
           >
             <HugeiconsIcon icon={Download04Icon} size={10} strokeWidth={2} />
-            Save
-          </button>
+            {tr("Save")}{" "}</button>
           {output.type === "image" && (
             <button
               type="button"
               onClick={() => setLightbox(true)}
               className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground opacity-0 transition-opacity hover:bg-muted/60 hover:text-foreground group-hover/media:opacity-100"
             >
-              Enlarge
-            </button>
+              {tr("Enlarge")}{" "}</button>
           )}
         </div>
       </div>

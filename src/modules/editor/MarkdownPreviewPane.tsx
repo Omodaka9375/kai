@@ -5,6 +5,7 @@ import { native } from "@/modules/ai/lib/native";
 import { useEffect, useMemo, useState } from "react";
 import { Streamdown, type Components } from "streamdown";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   path: string;
   visible: boolean;
@@ -114,6 +115,7 @@ async function resolveLocalImages(
 }
 
 export function MarkdownPreviewPane({ path, visible }: Props) {
+  const tr = useT();
   const [content, setContent] = useState<string | null>(null);
   const [images, setImages] = useState<Map<string, string>>(new Map());
   const [error, setError] = useState<string | null>(null);
@@ -180,8 +182,7 @@ export function MarkdownPreviewPane({ path, visible }: Props) {
   if (content === null) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-        Loading…
-      </div>
+        {tr("Loading…")}{" "}</div>
     );
   }
 

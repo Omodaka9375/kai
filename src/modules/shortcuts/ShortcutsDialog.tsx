@@ -18,12 +18,14 @@ import {
   SHORTCUT_GROUPS,
 } from "./shortcuts";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 };
 
 export function ShortcutsDialog({ open, onOpenChange }: Props) {
+  const tr = useT();
   const userShortcuts = usePreferencesStore((s) => s.shortcuts);
 
   const onOpenSettings = () => {
@@ -36,10 +38,9 @@ export function ShortcutsDialog({ open, onOpenChange }: Props) {
       <DialogContent className="sm:max-w-lg">
         <DialogHeader className="flex-row items-start justify-between pr-10">
           <div className="flex flex-col gap-1.5">
-            <DialogTitle>Keyboard shortcuts</DialogTitle>
+            <DialogTitle>{tr("Keyboard shortcuts")}</DialogTitle>
             <DialogDescription>
-              Quick reference for Kai controls.
-            </DialogDescription>
+              {tr("Quick reference for Kai controls.")}{" "}</DialogDescription>
           </div>
           <Button
             variant="outline"
@@ -48,7 +49,7 @@ export function ShortcutsDialog({ open, onOpenChange }: Props) {
             onClick={onOpenSettings}
           >
             <HugeiconsIcon icon={Settings01Icon} size={12} strokeWidth={2} />
-            <span>Customize</span>
+            <span>{tr("Customize")}</span>
           </Button>
         </DialogHeader>
 
@@ -60,7 +61,7 @@ export function ShortcutsDialog({ open, onOpenChange }: Props) {
               return (
                 <section key={group} className="flex flex-col gap-2">
                   <h3 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-                    {group}
+                    {tr(group)}
                   </h3>
                   <ul className="flex flex-col divide-y divide-border/60">
                     {items.map((s) => {
@@ -73,7 +74,7 @@ export function ShortcutsDialog({ open, onOpenChange }: Props) {
                           className="flex items-center justify-between py-2"
                         >
                           <span className="text-sm text-foreground/90">
-                            {s.label}
+                            {tr(s.label)}
                           </span>
                           {tokens.length > 0 ? (
                             <KbdGroup>
@@ -90,8 +91,7 @@ export function ShortcutsDialog({ open, onOpenChange }: Props) {
                             </KbdGroup>
                           ) : (
                             <span className="text-xs text-muted-foreground italic">
-                              Unassigned
-                            </span>
+                              {tr("Unassigned")}{" "}</span>
                           )}
                         </li>
                       );

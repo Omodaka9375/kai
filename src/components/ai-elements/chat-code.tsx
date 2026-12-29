@@ -14,6 +14,7 @@ import { MermaidBlock } from "./chat-mermaid";
 import { Shimmer } from "./shimmer";
 import { highlight, isHighlightable, type HighlightedNode } from "./chat-code-lezer";
 
+import { useT } from "@/modules/theme/locales";
 // True while the parent message is still streaming from the model. We hide
 // fenced-code contents during this phase: parsing partial code is wasted
 // work and a flashing skeleton is calmer UI than text that grows char-by-char.
@@ -213,6 +214,7 @@ function CommandCard({ code, lang }: { code: string; lang: string }) {
 }
 
 function RunInTerminalButton({ command }: { command: string }) {
+  const tr = useT();
   const [sent, setSent] = useState(false);
   const tRef = useRef<number>(0);
   useEffect(() => () => window.clearTimeout(tRef.current), []);
@@ -229,8 +231,8 @@ function RunInTerminalButton({ command }: { command: string }) {
       variant="ghost"
       onClick={onRun}
       className="h-5 gap-1 px-1.5 text-[10px] font-medium text-muted-foreground hover:text-foreground"
-      aria-label="Run in active terminal"
-      title="Run in active terminal"
+      aria-label={tr("Run in active terminal")}
+      title={tr("Run in active terminal")}
     >
       <HugeiconsIcon
         icon={sent ? TerminalIcon : ArrowRight01Icon}
@@ -243,6 +245,7 @@ function RunInTerminalButton({ command }: { command: string }) {
 }
 
 function CopyButton({ text }: { text: string }) {
+  const tr = useT();
   const [copied, setCopied] = useState(false);
   const tRef = useRef<number>(0);
 
@@ -266,7 +269,7 @@ function CopyButton({ text }: { text: string }) {
       variant="ghost"
       onClick={onCopy}
       className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
-      aria-label="Copy code"
+      aria-label={tr("Copy code")}
     >
       <HugeiconsIcon
         icon={copied ? CheckmarkCircle01Icon : CopyIcon}

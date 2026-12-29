@@ -70,6 +70,7 @@ import GitPullRequestIcon from "@hugeicons/core-free-icons/GitPullRequestIcon";
 import { IssuePanel } from "@/modules/issues/IssuePanel";
 import { PullRequestPanel } from "@/modules/pull-requests/PullRequestPanel";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   open: boolean;
   sourceControl: SourceControlSummary;
@@ -178,6 +179,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
   onOpenDiff,
   onRequestRefresh,
 }: Props) {
+  const tr = useT();
   const scm = useSourceControlPanel(open, sourceControl, onOpenDiff);
   useLocaleVersion(); // re-render on language switch (T3 parity seam)
   const refreshAnimationRef = useRef<number | null>(null);
@@ -676,12 +678,11 @@ export const SourceControlPanel = memo(function SourceControlPanel({
             ) : null}
             {scm.status?.isDetached ? (
               <span className="rounded bg-muted/55 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                detached
-              </span>
+                {tr("detached")}{" "}</span>
             ) : null}
             {isSyncing ? (
               <span
-                title="Syncing with remote — showing the last known status"
+                title={tr("Syncing with remote — showing the last known status")}
                 className="inline-flex shrink-0 items-center"
               >
                 <Spinner className="size-2.5" />
@@ -734,7 +735,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
               )}
             </IconActionButton>
             <IconActionButton
-              label="Refresh source control"
+              label={tr("Refresh source control")}
               disabled={isRefreshing || !!scm.actionBusy}
               onClick={handleRefresh}
               side="bottom"
@@ -765,24 +766,23 @@ export const SourceControlPanel = memo(function SourceControlPanel({
         ) : null}
 
         {scm.panelState === "loading" ? (
-          <PanelCenter title="Loading repository" />
+          <PanelCenter title={tr("Loading repository")} />
         ) : null}
 
         {scm.panelState === "no-repo" ? (
           <PanelCenter
-            title="No repository"
+            title={tr("No repository")}
             body="The active workspace is not inside a Git repository."
           />
         ) : null}
 
         {scm.panelState === "error" ? (
           <PanelCenter
-            title="Source control error"
+            title={tr("Source control error")}
             body={scm.statusError ?? "Unknown source control error"}
             action={
               <Button size="sm" onClick={() => void scm.refresh()}>
-                Retry
-              </Button>
+                {tr("Retry")}{" "}</Button>
             }
           />
         ) : null}
@@ -803,7 +803,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
                   value={scm.commitMessage}
                   onChange={(event) => scm.setCommitMessage(event.target.value)}
                   onKeyDown={handleCommitShortcut}
-                  placeholder="Commit message"
+                  placeholder={tr("Commit message")}
                   rows={3}
                   // Click-to-refresh exemption (2026-11-02): the panel treats
                   // any pointerdown inside it as "user is looking at git" and
@@ -819,11 +819,10 @@ export const SourceControlPanel = memo(function SourceControlPanel({
                 />
                 <div className="pointer-events-none absolute inset-x-3 bottom-1.5 flex items-center justify-between p-1 gap-2 text-[10px] tabular-nums text-muted-foreground/55">
                   {scm.commitMessage.length > 0 ? (
-                    <span>Ch: {scm.commitMessage.length}</span>
+                    <span>{tr("Ch:")}{" "}{scm.commitMessage.length}</span>
                   ) : (
                     <span className="flex gap-2 items-center">
-                      {commitShortcut} to commit
-                    </span>
+                      {commitShortcut} {tr("to commit")}{" "}</span>
                   )}
                 </div>
                 <div className="absolute right-1 top-1">
@@ -947,8 +946,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
                       disabled={!scm.canOpenPr || !!scm.actionBusy}
                       onClick={() => void scm.openPr()}
                     >
-                      Open pull request…
-                    </Button>
+                      {tr("Open pull request…")}{" "}</Button>
                   </TooltipTrigger>
                   <TooltipContent
                     side="bottom"
@@ -957,8 +955,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
                       "max-w-64 text-[10.5px]",
                     )}
                   >
-                    Push the branch first — opens the repo host's create-PR page (GitHub, GitLab, Bitbucket).
-                  </TooltipContent>
+                    {tr("Push the branch first — opens the repo host's create-PR page (GitHub, GitLab, Bitbucket).")}{" "}</TooltipContent>
                 </Tooltip>
               </div>
 
@@ -971,7 +968,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
               ref={containerRef}
               tabIndex={0}
               role="listbox"
-              aria-label="Changed files"
+              aria-label={tr("Changed files")}
               aria-activedescendant={
                 focusedRowKey ? `scm-row-${focusedRowKey}` : undefined
               }
@@ -1050,7 +1047,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard changes?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("Discard changes?")}</AlertDialogTitle>
             <AlertDialogDescription>
               {scm.pendingDiscard?.scope === "all"
                 ? `This will discard ${scm.pendingDiscard.label} and cannot be undone.`
@@ -1061,11 +1058,9 @@ export const SourceControlPanel = memo(function SourceControlPanel({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => scm.cancelPendingDiscard()}>
-              Cancel
-            </AlertDialogCancel>
+              {tr("Cancel")}{" "}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void scm.confirmPendingDiscard()}>
-              Discard
-            </AlertDialogAction>
+              {tr("Discard")}{" "}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1078,25 +1073,20 @@ export const SourceControlPanel = memo(function SourceControlPanel({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Sign this commit?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("Sign this commit?")}</AlertDialogTitle>
             <AlertDialogDescription>
-              GPG signing is set to "approval needed". Sign with your selected key
-              (shows a Verified badge on GitHub), or commit without signing.
-            </AlertDialogDescription>
+              {tr("GPG signing is set to \"approval needed\". Sign with your selected key (shows a Verified badge on GitHub), or commit without signing.")}{" "}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => scm.cancelSignCommit()}>
-              Cancel
-            </AlertDialogCancel>
+              {tr("Cancel")}{" "}</AlertDialogCancel>
             <Button
               variant="secondary"
               onClick={() => void scm.confirmSignCommit(false)}
             >
-              Commit unsigned
-            </Button>
+              {tr("Commit unsigned")}{" "}</Button>
             <AlertDialogAction onClick={() => void scm.confirmSignCommit(true)}>
-              Sign & commit
-            </AlertDialogAction>
+              {tr("Sign & commit")}{" "}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1109,7 +1099,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Drop stash?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("Drop stash?")}</AlertDialogTitle>
             <AlertDialogDescription>
               {scm.pendingDropStash
                 ? `Drop ${scm.pendingDropStash.refName} ("${scm.pendingDropStash.subject}")? This cannot be undone.`
@@ -1118,11 +1108,9 @@ export const SourceControlPanel = memo(function SourceControlPanel({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={() => scm.cancelDropStash()}>
-              Cancel
-            </AlertDialogCancel>
+              {tr("Cancel")}{" "}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void scm.confirmDropStash()}>
-              Drop
-            </AlertDialogAction>
+              {tr("Drop")}{" "}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1153,6 +1141,7 @@ function PanelCenter({
 }
 
 function CleanTreeHint({ repoLabel }: { repoLabel: string }) {
+  const tr = useT();
   return (
     <div className="flex shrink-0 flex-col items-center gap-1.5 px-4 py-4 text-center">
       <div className="flex size-8 items-center justify-center rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
@@ -1162,9 +1151,9 @@ function CleanTreeHint({ repoLabel }: { repoLabel: string }) {
           strokeWidth={1.75}
         />
       </div>
-      <div className="text-[11.5px] font-medium">Working tree clean</div>
+      <div className="text-[11.5px] font-medium">{tr("Working tree clean")}</div>
       <div className="text-[10.5px] leading-snug text-muted-foreground">
-        on <span className="font-mono text-foreground/80">{repoLabel}</span>
+        {tr("on")}{" "}<span className="font-mono text-foreground/80">{repoLabel}</span>
       </div>
     </div>
   );
@@ -1234,6 +1223,7 @@ function ConflictsBanner({
   conflictCount: number;
   onAskKaiResolve: () => void;
 }) {
+  const tr = useT();
   const fileCount = conflictFiles.length;
   return (
     <Popover>
@@ -1307,9 +1297,7 @@ function ConflictsBanner({
         ) : null}
 
         <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
-          Ask KAI to read the conflict markers and resolve them so the working
-          tree can be committed.
-        </p>
+          {tr("Ask KAI to read the conflict markers and resolve them so the working tree can be committed.")}{" "}</p>
 
         <Button
           size="xs"
@@ -1322,8 +1310,7 @@ function ConflictsBanner({
             strokeWidth={1.9}
             className="shrink-0"
           />
-          Ask KAI to resolve
-        </Button>
+          {tr("Ask KAI to resolve")}{" "}</Button>
       </PopoverContent>
     </Popover>
   );
@@ -1346,6 +1333,7 @@ function GroupHeader({
 }: RowRendererProps & {
   row: Extract<RowDescriptor, { kind: "group-header" }>;
 }) {
+  const tr = useT();
   const isOpen =
     row.group === "staged"
       ? stagedOpen
@@ -1388,7 +1376,7 @@ function GroupHeader({
       <div className="flex shrink-0 items-center gap-0.5">
         {row.group === "unstaged" ? (
           <IconActionButton
-            label="Stash all changes"
+            label={tr("Stash all changes")}
             disabled={actionBusy !== null || stashBusy !== null || row.count === 0}
             onClick={() => void onStashAll()}
           >
@@ -1405,7 +1393,7 @@ function GroupHeader({
         ) : null}
         {row.group === "unstaged" ? (
           <IconActionButton
-            label="Discard all changes"
+            label={tr("Discard all changes")}
             disabled={actionBusy !== null || row.count === 0}
             onClick={() => onDiscardAll()}
           >
@@ -1422,7 +1410,7 @@ function GroupHeader({
         ) : null}
         {row.group === "unstaged" ? (
           <IconActionButton
-            label="Stage all"
+            label={tr("Stage all")}
             disabled={actionBusy !== null || row.count === 0}
             onClick={() => void onStageAll()}
           >
@@ -1435,7 +1423,7 @@ function GroupHeader({
         ) : null}
         {row.group === "staged" ? (
           <IconActionButton
-            label="Unstage all"
+            label={tr("Unstage all")}
             disabled={actionBusy !== null || row.count === 0}
             onClick={() => void onUnstageAll()}
           >

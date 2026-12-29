@@ -6,10 +6,12 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import MoreHorizontalCircle01Icon from "@hugeicons/core-free-icons/MoreHorizontalCircle01Icon";
 
+import { useT } from "@/modules/theme/locales";
 function Breadcrumb({ className, ...props }: React.ComponentProps<"nav">) {
+  const tr = useT();
   return (
     <nav
-      aria-label="breadcrumb"
+      aria-label={tr("breadcrumb")}
       data-slot="breadcrumb"
       className={cn(className)}
       {...props}
@@ -95,6 +97,7 @@ function BreadcrumbEllipsis({
   className,
   ...props
 }: React.ComponentProps<"span">) {
+  const tr = useT();
   return (
     <span
       data-slot="breadcrumb-ellipsis"
@@ -107,7 +110,7 @@ function BreadcrumbEllipsis({
       {...props}
     >
       <HugeiconsIcon icon={MoreHorizontalCircle01Icon} strokeWidth={2} />
-      <span className="sr-only">More</span>
+      <span className="sr-only">{tr("More")}</span>
     </span>
   )
 }

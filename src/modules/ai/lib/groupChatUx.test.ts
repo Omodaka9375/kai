@@ -57,13 +57,13 @@ describe("persona approval ids route by the SDK approvalId", () => {
 
 describe("panel ✕ is minimize; the pill ✕ ends and deletes", () => {
   it("the panel header button minimizes ( _ icon, no close semantics)", () => {
-    expect(panel).toContain('aria-label="Minimize group chat"');
+    expect(panel).toMatch(/aria-label=(?:"Minimize group chat"|\{tr\("Minimize group chat"\)\})/);
     expect(panel).toContain("MinusSignIcon");
     expect(panel).toContain("the group keeps running in its pill");
   });
 
   it("the collapsed tray pill carries a small ✕ that ends AND deletes", () => {
-    expect(panel).toContain('aria-label="End and close group chat"');
+    expect(panel).toMatch(/aria-label=(?:"End and close group chat"|\{tr\("End and close group chat"\)\})/);
     expect(panel).toMatch(
       /onEnd=\{\(id\) => \{\s*\n\s*\/\/ End \(soft-stop participants\) THEN delete/,
     );
@@ -109,7 +109,7 @@ describe("group input is the MAIN AI input bar (2026-11-26 unification)", () => 
     // The attach button, chips row, and auto-approve toggle are the
     // single-session affordances; group mode swaps the toggle for a send
     // button.
-    expect(bar).toMatch(/\{c\.groupMode \? \(\s*<Button[\s\S]{0,200}aria-label="Send to group"/);
+    expect(bar).toMatch(/\{c\.groupMode \? \(\s*<Button[\s\S]{0,500}aria-label=(?:"Send to group"|\{tr\("Send to group"\)\})/);
     expect(bar).toContain("<AutoApproveToggle />");
   });
 
@@ -331,7 +331,7 @@ describe("single membership: conflicted rows disable at the picker (2026-11-01 M
     expect(picker).toMatch(/disabled=\{!!ownerName\}/);
     // Conflicted rows are still readable, never invisible: the badge names
     // the owning group, the row keeps the project name visible at 50%.
-    expect(picker).toMatch(/in \{ownerName\}/);
+    expect(picker).toMatch(/\{tr\("in"\)\}\{" "\}\{ownerName\}/);
     expect(picker).toMatch(
       /"cursor-not-allowed opacity-50 hover:bg-transparent"/,
     );
@@ -422,8 +422,8 @@ describe("2026-11-02 user asks: compact InvitePicker dropdowns + custom-instruct
   it("selection chips cap at 4 with a +N overflow chip", () => {
     expect(picker).toMatch(/invitees\.slice\(0, 4\)\.map/);
     // JSX text: `+{invitees.length - 4} more` (no space before the brace).
-    expect(picker).toMatch(/\+\{invitees\.length - 4\} more/);
-    expect(picker).toMatch(/\+\{pickedPersonas\.length - 4\} more/);
+    expect(picker).toMatch(/\+\{invitees\.length - 4\} \{tr\("more"\)\}/);
+    expect(picker).toMatch(/\+\{pickedPersonas\.length - 4\} \{tr\("more"\)\}/);
   });
 
   it("the settings section explains where custom instructions apply", () => {

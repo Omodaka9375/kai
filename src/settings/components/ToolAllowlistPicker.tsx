@@ -23,6 +23,7 @@ import {
   type ToolTier,
 } from "@/modules/assistant/toolCatalog";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   allowedTools: string[];
   mcpAllowedServers: string[];
@@ -50,6 +51,7 @@ export function ToolAllowlistPicker({
   onChange,
   disabled,
 }: Props) {
+  const tr = useT();
   const [servers, setServers] = useState<McpServerConfig[]>([]);
   const [open, setOpen] = useState(false);
 
@@ -95,14 +97,13 @@ export function ToolAllowlistPicker({
           className="h-7 gap-1.5 px-2.5 text-xs font-normal"
         >
           {enabledCount === 0 ? (
-            <span className="text-muted-foreground">No tools</span>
+            <span className="text-muted-foreground">{tr("No tools")}</span>
           ) : (
             <span>
-              {enabledCount} of {totalCount}
+              {enabledCount} {tr("of")}{" "}{totalCount}
               <span className="text-muted-foreground">
                 {" "}
-                · {mcpAllowedServers.length} MCP
-              </span>
+                · {mcpAllowedServers.length} {tr("MCP")}{" "}</span>
             </span>
           )}
           <HugeiconsIcon
@@ -120,12 +121,9 @@ export function ToolAllowlistPicker({
         style={{ maxHeight: "70vh", overflowY: "auto" }}
       >
         <div className="px-3 pb-1.5 pt-2.5">
-          <div className="text-xs font-medium">Tools the assistant may call</div>
+          <div className="text-xs font-medium">{tr("Tools the assistant may call")}</div>
           <div className="text-[10.5px] leading-relaxed text-muted-foreground">
-            Applied on the next message — no restart. Tools that only make
-            sense in the desktop app (terminal, screen, radio…) are never
-            offered here.
-          </div>
+            {tr("Applied on the next message — no restart. Tools that only make sense in the desktop app (terminal, screen, radio…) are never offered here.")}{" "}</div>
         </div>
 
         {TIER_ORDER.map((tier) => {
@@ -179,15 +177,12 @@ export function ToolAllowlistPicker({
         })}
 
         <div className="border-t border-border/60 px-3 py-2">
-          <div className="text-[11.5px] font-medium">MCP servers</div>
+          <div className="text-[11.5px] font-medium">{tr("MCP servers")}</div>
           <div className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
-            Grant whole servers (all their current tools). Manage servers in
-            Settings → MCP.
-          </div>
+            {tr("Grant whole servers (all their current tools). Manage servers in Settings → MCP.")}{" "}</div>
           {servers.length === 0 ? (
             <div className="mt-1.5 pl-0.5 text-[10.5px] italic text-muted-foreground">
-              No MCP servers installed.
-            </div>
+              {tr("No MCP servers installed.")}{" "}</div>
           ) : (
             <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1">
               {servers.map((s) => (

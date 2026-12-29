@@ -36,6 +36,7 @@ import {
   untrustWorkspace,
 } from "./workspaceTrust";
 
+import { useT } from "@/modules/theme/locales";
 export type ProjectSwitcherItem = {
   id: string;
   root: string;
@@ -107,13 +108,13 @@ function TileStatusDot({
 /** Tooltip companion to the dot: appends the running-command count.
  *  Emerald to match the pulsing terminal dot (color sync 2026-10-31). */
 function TerminalRunningText({ projectId }: { projectId: string }) {
+  const tr = useT();
   const running = useProjectRunningTerminals(projectId);
   if (running === 0) return null;
   return (
     <span className="text-emerald-400">
       {" · "}
-      {running} terminal {running === 1 ? "command" : "commands"} running
-    </span>
+      {running} {tr("terminal")}{" "}{running === 1 ? "command" : "commands"} {tr("running")}{" "}</span>
   );
 }
 
@@ -159,6 +160,7 @@ export function ProjectRail({
   onNewProject: () => void | Promise<void>;
   onClose: (id: string) => void;
 }) {
+  const tr = useT();
   const fileMenuTrigger = useFileMenuTrigger();
   // WORKSPACE TRUST (2026-11-25): trust/untrust from the rail tile menu.
   // Subscribing here re-renders the rail on trust flips, which is fine -
@@ -187,7 +189,7 @@ export function ProjectRail({
       skipDelayDuration={100}
     >
       <aside
-        aria-label="Open projects"
+        aria-label={tr("Open projects")}
         className="flex w-12 shrink-0 flex-col border-r border-border/60 bg-card"
       >
         <div className="flex h-10 shrink-0 items-center justify-center border-b border-border/60">
@@ -238,7 +240,7 @@ export function ProjectRail({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-label={`Switch to ${project.name}`}
+                    aria-label={tr("Switch to {name}", { name: project.name })}
                     aria-current={project.active ? "page" : undefined}
                     onClick={() => onSwitch(project.id)}
                     className={cn(
@@ -268,7 +270,7 @@ export function ProjectRail({
                       {"· "}
                       {STATUS_LABEL[project.status]}
                       {project.hasNews ? (
-                        <span className="text-amber-400">{" · new"}</span>
+                        <span className="text-amber-400">{tr(" · new")}</span>
                       ) : null}
                       <TerminalRunningText projectId={project.id} />
                     </span>
@@ -281,8 +283,8 @@ export function ProjectRail({
               {projects.length > 1 ? (
                 <button
                   type="button"
-                  aria-label={`Close ${project.name}`}
-                  title={`Close ${project.name}`}
+                  aria-label={tr("Close {name}", { name: project.name })}
+                  title={tr("Close {name}", { name: project.name })}
                   onClick={() => onClose(project.id)}
                   className="absolute -left-0.5 -top-0.5 hidden size-3.5 items-center justify-center rounded-full border border-border/70 bg-card text-muted-foreground hover:text-destructive group-hover:flex group-focus-within:flex"
                 >
@@ -294,24 +296,20 @@ export function ProjectRail({
               <ContextMenuContent className="w-48 text-xs">
                 <ContextMenuItem onSelect={() => setIconPickerFor(project.id)}>
                   <HugeiconsIcon icon={PencilEdit01Icon} size={14} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-                  Change icon...
-                </ContextMenuItem>
+                  {tr("Change icon...")}{" "}</ContextMenuItem>
                 {project.icon || project.color ? (
                   <ContextMenuItem onSelect={() => menu?.changeProjectIcon(project.id, null, null)}>
                     <HugeiconsIcon icon={RefreshIcon} size={14} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-                    Reset to default
-                  </ContextMenuItem>
+                    {tr("Reset to default")}{" "}</ContextMenuItem>
                 ) : null}
                 {isWorkspaceTrusted(project.id) ? (
                   <ContextMenuItem onSelect={() => untrustWorkspace(project.id)}>
                     <HugeiconsIcon icon={AlertCircleIcon} size={14} strokeWidth={1.75} className="shrink-0 text-amber-500" />
-                    Untrust project
-                  </ContextMenuItem>
+                    {tr("Untrust project")}{" "}</ContextMenuItem>
                 ) : (
                   <ContextMenuItem onSelect={() => trustWorkspace(project.id)}>
                     <HugeiconsIcon icon={Shield01Icon} size={14} strokeWidth={1.75} className="shrink-0 text-emerald-500" />
-                    Trust project
-                  </ContextMenuItem>
+                    {tr("Trust project")}{" "}</ContextMenuItem>
                 )}
               </ContextMenuContent>
             </ContextMenu>
@@ -332,7 +330,7 @@ export function ProjectRail({
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    aria-label="Add project"
+                    aria-label={tr("Add project")}
                     aria-haspopup="menu"
                     aria-expanded={addMenuOpen}
                     onClick={() => setAddMenuOpen(true)}
@@ -342,7 +340,7 @@ export function ProjectRail({
                   </button>
                 </PopoverTrigger>
               </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={8}>Add project</TooltipContent>
+              <TooltipContent side="right" sideOffset={8}>{tr("Add project")}</TooltipContent>
             </Tooltip>
             <PopoverContent
               side="top"
@@ -362,7 +360,7 @@ export function ProjectRail({
                 className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent hover:text-foreground"
               >
                 <HugeiconsIcon icon={FolderAddIcon} size={14} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-                <span>New Project</span>
+                <span>{tr("New Project")}</span>
               </button>
               <button
                 type="button"
@@ -373,7 +371,7 @@ export function ProjectRail({
                 className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent hover:text-foreground"
               >
                 <HugeiconsIcon icon={Upload04Icon} size={14} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-                <span>Open Project</span>
+                <span>{tr("Open Project")}</span>
               </button>
             </PopoverContent>
           </Popover>

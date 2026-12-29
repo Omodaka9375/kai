@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { VaultEntryInfo } from "@/modules/ai/lib/native";
 import { SectionHeader } from "../components/SectionHeader";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Vault — the credential vault panel (2026-11-23 split from Security).
  *
@@ -39,6 +40,7 @@ function formatTime(ts: number): string {
 const VAULT_NAME_RE = /^[A-Za-z0-9_-]+$/;
 
 export function VaultSection() {
+  const tr = useT();
   const [entries, setEntries] = useState<VaultEntryInfo[] | null>(null);
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
@@ -115,8 +117,8 @@ export function VaultSection() {
   return (
     <div className="flex flex-col gap-4">
       <SectionHeader
-        title="Credential vault"
-        description="Secrets stored in the OS keyring. The agent can use them in commands but never sees the values - only you can add or change them, here."
+        title={tr("Credential vault")}
+        description={tr("Secrets stored in the OS keyring. The agent can use them in commands but never sees the values - only you can add or change them, here.")}
       />
 
       {error ? (
@@ -127,8 +129,7 @@ export function VaultSection() {
 
       {entries === null ? (
         <div className="py-3 text-center text-[11px] text-muted-foreground">
-          Loading…
-        </div>
+          {tr("Loading…")}{" "}</div>
       ) : entries.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border/70 bg-card/30 px-4 py-8 text-center">
           <HugeiconsIcon
@@ -138,18 +139,14 @@ export function VaultSection() {
             className="text-muted-foreground/60"
           />
           <div className="text-[12px] font-medium text-muted-foreground">
-            No vault entries yet
-          </div>
+            {tr("No vault entries yet")}{" "}</div>
           <div className="max-w-64 text-[10.5px] leading-relaxed text-muted-foreground/70">
-            Add a secret below (e.g. an API token). The agent references it as
-            <span className="font-mono"> vault:NAME</span> in commands and the
-            value is resolved invisibly.
-          </div>
+            {tr("Add a secret below (e.g. an API token). The agent references it as")}{" "}<span className="font-mono"> {tr("vault:NAME")}</span> {tr("in commands and the value is resolved invisibly.")}{" "}</div>
         </div>
       ) : (
         <div className="flex flex-col gap-1.5 rounded-2xl border border-border bg-card/50 p-3">
           <div className="px-1 pb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">
-            {entries.length} entr{entries.length === 1 ? "y" : "ies"}
+            {entries.length} {tr("entr")}{entries.length === 1 ? "y" : "ies"}
           </div>
           {entries.map((e) => (
             <div
@@ -166,12 +163,12 @@ export function VaultSection() {
                 {e.name}
               </span>
               <span className="shrink-0 text-[10px] text-muted-foreground/70">
-                updated {formatTime(e.updated_at)}
+                {tr("updated")}{" "}{formatTime(e.updated_at)}
               </span>
               <button
                 type="button"
-                aria-label={`Delete ${e.name}`}
-                title="Delete entry"
+                aria-label={tr("Delete {name}", { name: e.name })}
+                title={tr("Delete entry")}
                 disabled={busy}
                 onClick={() => void onDelete(e.name)}
                 className="text-muted-foreground/70 transition-colors hover:text-destructive disabled:opacity-50"
@@ -194,7 +191,7 @@ export function VaultSection() {
           <Input
             value={name}
             onChange={(ev) => setName(ev.target.value)}
-            placeholder="NAME (letters, digits, _ or -)"
+            placeholder={tr("NAME (letters, digits, _ or -)")}
             className="h-8 w-44 font-mono text-[11.5px] placeholder:text-[10px]"
             spellCheck={false}
             autoComplete="off"
@@ -203,7 +200,7 @@ export function VaultSection() {
             type="password"
             value={value}
             onChange={(ev) => setValue(ev.target.value)}
-            placeholder="Value — never shown after save"
+            placeholder={tr("Value — never shown after save")}
             className="h-8 flex-1 text-[11.5px] placeholder:text-[10px]"
             autoComplete="off"
           />
@@ -218,17 +215,13 @@ export function VaultSection() {
         </div>
         {nameInvalid ? (
           <div className="px-1 text-[10.5px] text-destructive">
-            Use only letters, digits, underscores, or hyphens.
-          </div>
+            {tr("Use only letters, digits, underscores, or hyphens.")}{" "}</div>
         ) : willOverwrite ? (
           <div className="px-1 text-[10.5px] text-amber-600 dark:text-amber-400">
-            An entry named <span className="font-mono">{trimmedName}</span> already exists and will be overwritten.
-          </div>
+            {tr("An entry named")}{" "}<span className="font-mono">{trimmedName}</span> {tr("already exists and will be overwritten.")}{" "}</div>
         ) : null}
         <div className="px-1 text-[10.5px] leading-relaxed text-muted-foreground/70">
-          The value is written to the OS keyring only. KAI never shows it back
-          — not here, not in chat, not in tool output.
-        </div>
+          {tr("The value is written to the OS keyring only. KAI never shows it back — not here, not in chat, not in tool output.")}{" "}</div>
       </form>
     </div>
   );

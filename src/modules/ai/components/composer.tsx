@@ -41,6 +41,8 @@ import {
   stopSession,
   setSessionSteeringMessage,
   getSessionSteeringMessage,
+  getSessionAgentMeta,
+  hasPendingApprovals,
   useChatStore,
 } from "../store/chatStore";
 import { skillsForProject, useSkillsStore } from "../store/skillsStore";
@@ -166,10 +168,13 @@ export function AiComposerProvider({ children }: ProviderProps) {
   const runtime = useProjectRuntime();
   const sessionId = useChatStore((s) => s.activeSessionId);
   const status = useChatStore((s) => s.agentMeta.status);
+  useChatStore(() => (sessionId ? getSessionAgentMeta(sessionId).status : undefined));
+  const statusForSession = sessionId ? getSessionAgentMeta(sessionId).status : status;
   const isBusy =
-    status === "thinking" ||
-    status === "streaming" ||
-    status === "awaiting-approval";
+    statusForSession === "thinking" ||
+    statusForSession === "streaming" ||
+    statusForSession === "awaiting-approval" ||
+    (sessionId ? hasPendingApprovals(getOrCreateChat(sessionId)) : false);
 
   // GROUP MODE (2026-11-26 group-input unification): while a group owns the
   // right-gutter slot, the MAIN input bar becomes the group composer - its

@@ -136,6 +136,7 @@ import {
   AI_EXPANDED_WINDOW_GEOMETRY_WITH_PILL,
 } from "./AiWindowBackdrop";
 
+import { useT } from "@/modules/theme/locales";
 export function AiMiniWindow() {
   const sessionId = useChatStore((s) => s.activeSessionId);
   // Expanded state lives in the store (not local useState) so App can
@@ -387,6 +388,7 @@ function Body({
 }
 
 function PlanModeStrip() {
+  const tr = useT();
   const active = usePlanStore((s) => s.active);
   const queueLen = usePlanStore((s) => s.queue.length);
   const disable = usePlanStore((s) => s.disable);
@@ -394,7 +396,7 @@ function PlanModeStrip() {
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-border/40 bg-muted/40 px-3 py-1.5">
       <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
-      <span className="text-[11px] font-medium text-foreground">Plan mode</span>
+      <span className="text-[11px] font-medium text-foreground">{tr("Plan mode")}</span>
       <span className="text-[11px] text-muted-foreground">
         {queueLen > 0 ? `· ${queueLen} queued` : "· no edits queued"}
       </span>
@@ -404,13 +406,13 @@ function PlanModeStrip() {
         onClick={() => disable()}
         className="rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
-        Exit
-      </button>
+        {tr("Exit")}{" "}</button>
     </div>
   );
 }
 
 function CodeModeStrip({ sessionId }: { sessionId: string }) {
+  const tr = useT();
   const active = useSyncExternalStore(
     subscribeSessionPreferences,
     () => getSessionPreferences(sessionId).codeMode === true,
@@ -419,18 +421,16 @@ function CodeModeStrip({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-border/40 bg-muted/40 px-3 py-1.5">
       <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
-      <span className="text-[11px] font-medium text-foreground">Code mode</span>
+      <span className="text-[11px] font-medium text-foreground">{tr("Code mode")}</span>
       <span className="text-[11px] text-muted-foreground">
-        · coding tools only
-      </span>
+        {tr("· coding tools only")}{" "}</span>
       <span className="flex-1" />
       <button
         type="button"
         onClick={() => setSessionPreferences(sessionId, { codeMode: undefined })}
         className="rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
-        Exit
-      </button>
+        {tr("Exit")}{" "}</button>
     </div>
   );
 }
@@ -444,6 +444,7 @@ function EmptyShell({
   onMinimize: () => void;
   expanded: boolean;
 }) {
+  const tr = useT();
   return (
     <>
       <Header
@@ -454,8 +455,7 @@ function EmptyShell({
         expanded={expanded}
       />
       <div className="flex flex-1 items-center justify-center text-[11px] text-muted-foreground">
-        Loading sessions…
-      </div>
+        {tr("Loading sessions…")}{" "}</div>
     </>
   );
 }
@@ -471,6 +471,7 @@ function Header({
   step?: string | null;
   isBusy?: boolean;
 }) {
+  const tr = useT();
   const expandLabel = expanded ? "Collapse to mini window" : "Expand to panel";
 
   // PROJECT TINT (2026-11-24 ask): same family as the Workspaces card top
@@ -526,8 +527,8 @@ function Header({
             variant="ghost"
             onClick={onMinimize}
             className="size-5"
-            aria-label="Minimize to pill"
-            title="Minimize — the agent keeps running, the pill re-opens this window"
+            aria-label={tr("Minimize to pill")}
+            title={tr("Minimize — the agent keeps running, the pill re-opens this window")}
           >
             <HugeiconsIcon icon={MinusSignIcon} size={11} strokeWidth={1.75} />
           </Button>
@@ -539,6 +540,7 @@ function Header({
 
 // The provider receives a short media summary, not the raw display payload.
 function SessionPicker({ expanded }: { expanded?: boolean }) {
+  const tr = useT();
   const sessions = useChatStore((s) => s.sessions);
   const activeId = useChatStore((s) => s.activeSessionId);
   const switchSession = useChatStore((s) => s.switchSession);
@@ -594,7 +596,7 @@ function SessionPicker({ expanded }: { expanded?: boolean }) {
             "text-[11px] text-muted-foreground transition-colors",
             "hover:text-foreground",
           )}
-          title="Switch session"
+          title={tr("Switch session")}
         >
           <span className="truncate">{active.title || "New chat"}</span>
           <HugeiconsIcon
@@ -627,8 +629,7 @@ function SessionPicker({ expanded }: { expanded?: boolean }) {
           className="gap-2 text-xs"
         >
           <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={1.75} />
-          New session
-        </DropdownMenuItem>
+          {tr("New session")}{" "}</DropdownMenuItem>
         <ShadowSessionMenuItem close={() => setMenuOpen(false)} />
         <TelegramMonitorMenuItem />
         {sorted.length > 0 ? <DropdownMenuSeparator /> : null}
@@ -663,6 +664,7 @@ function SessionRow({
   onDelete: () => void;
   onTogglePin: () => void;
 }) {
+  const tr = useT();
   const renameSession = useChatStore((s) => s.renameSession);
   const mergeSession = useChatStore((s) => s.mergeSession);
   const [editing, setEditing] = useState(false);
@@ -791,7 +793,7 @@ function SessionRow({
           {session.title || "New chat"}
           {session.pinned ? (
             <span
-              title="Pinned - stacks at the top of the list"
+              title={tr("Pinned - stacks at the top of the list")}
               className={cn(
                 "ml-1 inline-flex items-center align-middle text-primary",
                 // Hide while the action cluster is visible: the hover pin
@@ -856,7 +858,7 @@ function SessionRow({
                   type="button"
                   data-session-merge
                   onClick={(e) => e.stopPropagation()}
-                  title="Merge into another session"
+                  title={tr("Merge into another session")}
                   className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   <HugeiconsIcon icon={GitMergeIcon} size={11} strokeWidth={1.75} />
@@ -868,8 +870,7 @@ function SessionRow({
                 className="z-[60] w-60 gap-0 rounded-xl p-1.5 text-sm"
               >
                 <div className="px-1.5 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                  Merge into…
-                </div>
+                  {tr("Merge into…")}{" "}</div>
                 {otherSessions.map((o) => (
                   <button
                     key={o.id}
@@ -901,7 +902,7 @@ function SessionRow({
               e.stopPropagation();
               setEditing(true);
             }}
-            title="Rename session"
+            title={tr("Rename session")}
             className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <HugeiconsIcon icon={PencilEdit01Icon} size={11} strokeWidth={1.75} />
@@ -913,7 +914,7 @@ function SessionRow({
               e.stopPropagation();
               onDelete();
             }}
-            title="Delete session"
+            title={tr("Delete session")}
             className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           >
             <HugeiconsIcon icon={Delete02Icon} size={11} strokeWidth={1.75} />
@@ -925,16 +926,15 @@ function SessionRow({
 }
 
 function EmptyState({ onPick }: { onPick: (text: string) => void }) {
+  const tr = useT();
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 px-8 py-10 text-center">
-      <img src="/logo.png" alt="Kai" className="size-14 opacity-90" />
+      <img src="/logo.png" alt={tr("Kai")} className="size-14 opacity-90" />
       <div className="space-y-1.5">
         <p className="text-[14px] font-semibold tracking-tight">
-          Ask Kai anything
-        </p>
+          {tr("Ask Kai anything")}{" "}</p>
         <p className="max-w-[18rem] text-[11.5px] leading-relaxed text-muted-foreground">
-          Kai sees the active terminal — cwd, recent commands, and output.
-        </p>
+          {tr("Kai sees the active terminal — cwd, recent commands, and output.")}{" "}</p>
       </div>
       <div className="flex w-full flex-col gap-2.5">
         {SUGGESTIONS.map((s) => (

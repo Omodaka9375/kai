@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Local Reflexes — the on-device `kai-reflex-1.7b` classifier that answers
  * short desktop-control prompts without a cloud round-trip. Downloaded on
@@ -164,6 +165,7 @@ const HOW_IT_WORKS = [
 ];
 
 export function ReflexSection() {
+  const tr = useT();
   const [status, setStatus] = useState<ReflexStatus | null>(null);
   const [busy, setBusy] = useState<"" | "setup" | "remove">("");
   const [progress, setProgress] = useState<ReflexSetupEvent | null>(null);
@@ -222,8 +224,8 @@ export function ReflexSection() {
   return (
     <div className="flex flex-col gap-5">
       <SectionHeader
-        title="Local Reflexes"
-        description="A small model that lives on this machine and answers short, obvious desktop commands — themes, radio, reminders, voice — before anything reaches the cloud. No tokens, no latency, works offline. Everything else is handled by your selected model, exactly as usual."
+        title={tr("Local Reflexes")}
+        description={tr("A small model that lives on this machine and answers short, obvious desktop commands — themes, radio, reminders, voice — before anything reaches the cloud. No tokens, no latency, works offline. Everything else is handled by your selected model, exactly as usual.")}
       />
 
       {error ? (
@@ -233,7 +235,7 @@ export function ReflexSection() {
       ) : null}
 
       <SettingRow
-        title="Enable Local Reflexes"
+        title={tr("Enable Local Reflexes")}
         description={
           installed
             ? "On: short commands are tried locally first. Off: every prompt goes straight to your selected model."
@@ -302,8 +304,7 @@ export function ReflexSection() {
       {installed && status?.updateAvailable && status.latestVersion ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[12px]">
           <span>
-            A newer model version ({status.latestVersion}) is available.
-          </span>
+            {tr("A newer model version (")}{status.latestVersion}{tr(") is available.")}{" "}</span>
           <Button size="sm" disabled={busy !== ""} onClick={onSetup}>
             {busy === "setup" ? "Updating…" : "Update"}
           </Button>
@@ -312,8 +313,7 @@ export function ReflexSection() {
 
       <div className="flex flex-col gap-2">
         <h2 className="text-[13px] font-semibold tracking-tight">
-          How it works
-        </h2>
+          {tr("How it works")}{" "}</h2>
         <ol className="flex flex-col gap-2">
           {HOW_IT_WORKS.map((s) => (
             <li
@@ -336,13 +336,9 @@ export function ReflexSection() {
 
       <div className="flex flex-col gap-2">
         <h2 className="text-[13px] font-semibold tracking-tight">
-          What it can do
-        </h2>
+          {tr("What it can do")}{" "}</h2>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Only these 28 actions. Each one is reversible, needs no approval
-          card, and never touches files, shells, git, or the network beyond
-          localhost previews and the radio stream.
-        </p>
+          {tr("Only these 28 actions. Each one is reversible, needs no approval card, and never touches files, shells, git, or the network beyond localhost previews and the radio stream.")}{" "}</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {CAPABILITY_GROUPS.map((group) => (
             <section
@@ -375,33 +371,23 @@ export function ReflexSection() {
 
       <div className="flex flex-col gap-2">
         <h2 className="text-[13px] font-semibold tracking-tight">
-          What it never does
-        </h2>
+          {tr("What it never does")}{" "}</h2>
         <ul className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-card/50 p-3 text-[11px] leading-relaxed text-muted-foreground">
           <li>
-            <span className="text-foreground">No files or commands.</span>{" "}
-            Editing, building, running scripts, and git stay with your
-            selected model.
-          </li>
+            <span className="text-foreground">{tr("No files or commands.")}</span>{" "}
+            {tr("Editing, building, running scripts, and git stay with your selected model.")}{" "}</li>
           <li>
-            <span className="text-foreground">No guessing.</span> Values are
-            copied from your message; if a theme, station, or date cannot be
-            resolved confidently, the prompt falls through to the cloud
-            model instead of acting on a guess.
-          </li>
+            <span className="text-foreground">{tr("No guessing.")}</span> {tr("Values are copied from your message; if a theme, station, or date cannot be resolved confidently, the prompt falls through to the cloud model instead of acting on a guess.")}{" "}</li>
           <li>
-            <span className="text-foreground">No network.</span> The model,
-            the engine, and your command text stay on this machine. Turning
-            it off restores the previous behaviour completely.
-          </li>
+            <span className="text-foreground">{tr("No network.")}</span> {tr("The model, the engine, and your command text stay on this machine. Turning it off restores the previous behaviour completely.")}{" "}</li>
         </ul>
       </div>
 
       <SettingRow
-        title="Privacy"
-        description="The classifier runs entirely on this machine. Only your command text is processed locally; nothing is sent anywhere."
+        title={tr("Privacy")}
+        description={tr("The classifier runs entirely on this machine. Only your command text is processed locally; nothing is sent anywhere.")}
       >
-        <span className="text-[11px] text-muted-foreground">on-device only</span>
+        <span className="text-[11px] text-muted-foreground">{tr("on-device only")}</span>
       </SettingRow>
     </div>
   );

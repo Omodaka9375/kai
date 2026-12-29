@@ -11,6 +11,7 @@ import { native, type SpreadsheetData } from "@/modules/ai/lib/native";
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 const SHEET_CELL_CAP = 500; // rows rendered per sheet before truncation notice
 
 function colLabel(i: number): string {
@@ -25,6 +26,7 @@ function colLabel(i: number): string {
 }
 
 export function SpreadsheetView({ path }: { path: string }) {
+  const tr = useT();
   const [data, setData] = useState<SpreadsheetData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
@@ -59,15 +61,13 @@ export function SpreadsheetView({ path }: { path: string }) {
   if (!data) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-        Loading spreadsheet…
-      </div>
+        {tr("Loading spreadsheet…")}{" "}</div>
     );
   }
   if (data.sheets.length === 0) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-        No sheets found.
-      </div>
+        {tr("No sheets found.")}{" "}</div>
     );
   }
 
@@ -143,9 +143,7 @@ export function SpreadsheetView({ path }: { path: string }) {
         </table>
         {truncated && (
           <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
-            Showing first {SHEET_CELL_CAP} of {sheet.rows.length} rows. Ask the
-            agent to read the rest.
-          </div>
+            {tr("Showing first")}{" "}{SHEET_CELL_CAP} {tr("of")}{" "}{sheet.rows.length} {tr("rows. Ask the agent to read the rest.")}{" "}</div>
         )}
       </div>
     </div>

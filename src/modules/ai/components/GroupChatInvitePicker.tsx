@@ -45,6 +45,7 @@ import { getSessionPreferences } from "../store/sessionPreferences";
 import { getProjectPersona } from "../store/projectRegistry";
 import { ParticipantDot } from "./GroupChatPanelView";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Display name for a participant: PROJECT-PERSONA pairs read as
  * "Persona (Project)" — e.g. "Assistant (Work)" — so the user can tell WHICH
@@ -102,6 +103,7 @@ export function InvitePicker({
   ) => void | Promise<void>;
   onOpenGroup: (groupId: string) => void;
 }) {
+  const tr = useT();
   const [picked, setPicked] = useState<string[]>([]);
   const [pickedPersonas, setPickedPersonas] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -195,17 +197,15 @@ export function InvitePicker({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-md gap-4 rounded-2xl p-5">
         <DialogHeader className="pr-8">
-          <DialogTitle>Start group chat</DialogTitle>
+          <DialogTitle>{tr("Start group chat")}</DialogTitle>
           <DialogDescription>
-            Select projects to invite. {inviterName} will coordinate the group.
-          </DialogDescription>
+            {tr("Select projects to invite.")}{" "}{inviterName} {tr("will coordinate the group.")}{" "}</DialogDescription>
         </DialogHeader>
 
         {existing.length > 0 ? (
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-medium text-muted-foreground">
-              Your groups
-            </span>
+              {tr("Your groups")}{" "}</span>
             <Popover
               open={groupsOpen}
               onOpenChange={(v) => {
@@ -220,7 +220,7 @@ export function InvitePicker({
                   size="sm"
                   className="w-full justify-between text-[12px]"
                 >
-                  <span className="truncate">Open an existing group…</span>
+                  <span className="truncate">{tr("Open an existing group…")}</span>
                   <HugeiconsIcon
                     icon={ArrowDown01Icon}
                     size={12}
@@ -267,15 +267,13 @@ export function InvitePicker({
                           <span className="min-w-0 flex-1 truncate text-[12px]">
                             {g.swarm ? (
                               <span className="mr-1 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[9.5px] font-medium text-primary">
-                                Swarm
-                              </span>
+                                {tr("Swarm")}{" "}</span>
                             ) : null}
                             {g.name}
                           </span>
                           {g.endedAt !== null ? (
                             <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                              ended
-                            </span>
+                              {tr("ended")}{" "}</span>
                           ) : null}
                         </button>
                         {confirming ? (
@@ -287,8 +285,7 @@ export function InvitePicker({
                               className="h-6 px-1.5 text-[10.5px]"
                               onClick={() => setConfirmDelete(null)}
                             >
-                              Keep
-                            </Button>
+                              {tr("Keep")}{" "}</Button>
                             <Button
                               type="button"
                               size="sm"
@@ -305,14 +302,13 @@ export function InvitePicker({
                                 setConfirmDelete(null);
                               }}
                             >
-                              Delete
-                            </Button>
+                              {tr("Delete")}{" "}</Button>
                           </div>
                         ) : (
                           <button
                             type="button"
                             aria-label={`Delete group ${g.name}`}
-                            title="Delete this group (removes its transcript)"
+                            title={tr("Delete this group (removes its transcript)")}
                             onClick={() => setConfirmDelete(g.id)}
                             className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-destructive"
                           >
@@ -334,8 +330,7 @@ export function InvitePicker({
 
         <div className="flex flex-col gap-1.5">
           <span className="text-[11px] font-medium text-muted-foreground">
-            Invite projects
-          </span>
+            {tr("Invite projects")}{" "}</span>
           <div className="flex flex-wrap items-center gap-1.5">
             <Popover open={projectsOpen} onOpenChange={setProjectsOpen}>
               <PopoverTrigger asChild>
@@ -345,7 +340,7 @@ export function InvitePicker({
                   size="sm"
                   className="justify-between gap-2 text-[12px]"
                 >
-                  <span className="truncate">Select projects…</span>
+                  <span className="truncate">{tr("Select projects…")}</span>
                   {invitees.length > 0 ? (
                     <span className="rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
                       {invitees.length}
@@ -370,8 +365,8 @@ export function InvitePicker({
                       <Input
                         value={projectQuery}
                         onChange={(e) => setProjectQuery(e.target.value)}
-                        placeholder="Filter projects…"
-                        aria-label="Filter projects"
+                        placeholder={tr("Filter projects…")}
+                        aria-label={tr("Filter projects")}
                         className="h-7 rounded-md px-2 text-[12px]"
                       />
                     </div>
@@ -422,7 +417,7 @@ export function InvitePicker({
                               className="max-w-28 shrink-0 truncate rounded bg-muted/70 px-1.5 py-px text-[9.5px] text-muted-foreground"
                               title={`In "${ownerName}"`}
                             >
-                              in {ownerName}
+                              {tr("in")}{" "}{ownerName}
                             </span>
                           ) : (
                             <span
@@ -447,9 +442,7 @@ export function InvitePicker({
                     })
                   ) : (
                     <div className="px-3 py-6 text-center text-[12px] text-muted-foreground">
-                      No other projects open — invite an agent persona below
-                      instead.
-                    </div>
+                      {tr("No other projects open — invite an agent persona below instead.")}{" "}</div>
                   )}
                   <div className="px-2 pb-0.5 pt-1 text-[10.5px] text-muted-foreground/70">
                     {projectList.length === candidates.length
@@ -480,16 +473,14 @@ export function InvitePicker({
             ))}
             {invitees.length > 4 ? (
               <span className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                +{invitees.length - 4} more
-              </span>
+                +{invitees.length - 4} {tr("more")}{" "}</span>
             ) : null}
           </div>
         </div>
 
         <div className="flex flex-col gap-1.5">
           <span className="text-[11px] font-medium text-muted-foreground">
-            Agent personas
-          </span>
+            {tr("Agent personas")}{" "}</span>
           <div className="flex flex-wrap items-center gap-1.5">
             <Popover
               open={personasOpen}
@@ -507,7 +498,7 @@ export function InvitePicker({
                   size="sm"
                   className="justify-between gap-2 text-[12px]"
                 >
-                  <span className="truncate">Add personas…</span>
+                  <span className="truncate">{tr("Add personas…")}</span>
                   {pickedPersonas.length > 0 ? (
                     <span className="rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
                       {pickedPersonas.length}
@@ -531,8 +522,8 @@ export function InvitePicker({
                     <Input
                       value={personaQuery}
                       onChange={(e) => setPersonaQuery(e.target.value)}
-                      placeholder="Filter personas…"
-                      aria-label="Filter personas"
+                      placeholder={tr("Filter personas…")}
+                      aria-label={tr("Filter personas")}
                       className="h-7 rounded-md px-2 text-[12px]"
                     />
                   </div>
@@ -540,11 +531,10 @@ export function InvitePicker({
                 <div className="flex max-h-56 flex-col gap-1 overflow-y-auto">
                   {personas.length === 0 ? (
                     <div className="px-3 py-4 text-center text-[12px] text-muted-foreground">
-                      No personas defined.
-                    </div>
+                      {tr("No personas defined.")}{" "}</div>
                   ) : personaList.length === 0 ? (
                     <div className="px-3 py-4 text-center text-[12px] text-muted-foreground">
-                      No personas match “{personaQuery}”.
+                      {tr("No personas match “")}{personaQuery}”.
                     </div>
                   ) : (
                     personaList.map((persona) => {
@@ -636,14 +626,11 @@ export function InvitePicker({
               ))}
             {pickedPersonas.length > 4 ? (
               <span className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                +{pickedPersonas.length - 4} more
-              </span>
+                +{pickedPersonas.length - 4} {tr("more")}{" "}</span>
             ) : null}
           </div>
           <p className="text-[10.5px] leading-relaxed text-muted-foreground/80">
-            Personas join without a project — they reply from their own persona
-            instructions, using the app's selected model.
-          </p>
+            {tr("Personas join without a project — they reply from their own persona instructions, using the app's selected model.")}{" "}</p>
         </div>
 
         <DialogFooter>
@@ -652,8 +639,7 @@ export function InvitePicker({
             variant="outline"
             onClick={() => handleOpenChange(false)}
           >
-            Cancel
-          </Button>
+            {tr("Cancel")}{" "}</Button>
           <Button
             type="button"
             disabled={invitees.length === 0 && pickedPersonas.length === 0}
@@ -666,8 +652,7 @@ export function InvitePicker({
               void onCreate(inv, per);
             }}
           >
-            Create group
-            {invitees.length + pickedPersonas.length > 0
+            {tr("Create group")}{" "}{invitees.length + pickedPersonas.length > 0
               ? ` (${invitees.length + pickedPersonas.length})`
               : ""}
           </Button>
@@ -697,6 +682,7 @@ export function ParticipantsMenu({
    *  to the original icon button when omitted. */
   trigger?: (open: boolean) => ReactNode;
 }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const live = getGroup(group.id) ?? group;
   const memberIds = new Set(live.participants.map((p) => p.projectId));
@@ -745,8 +731,8 @@ export function ParticipantsMenu({
             size="icon"
             variant="ghost"
             className="size-6 shrink-0 rounded-full border border-border/60 text-muted-foreground"
-            title="Group participants"
-            aria-label="Group participants"
+            title={tr("Group participants")}
+            aria-label={tr("Group participants")}
           >
             <HugeiconsIcon
               icon={UserMultiple02Icon}
@@ -761,8 +747,7 @@ export function ParticipantsMenu({
         className="w-60 max-h-96 gap-0 overflow-y-auto p-1 text-xs"
       >
         <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-          Participants
-        </div>
+          {tr("Participants")}{" "}</div>
         {live.participants.map((p) => (
           <div
             key={p.projectId}
@@ -811,8 +796,7 @@ export function ParticipantsMenu({
         {invitablePersonas.length > 0 ? (
           <>
             <div className="mt-1 px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-              Invite personas
-            </div>
+              {tr("Invite personas")}{" "}</div>
             {invitablePersonas.map((a) => (
               <button
                 key={a.id}
@@ -829,8 +813,7 @@ export function ParticipantsMenu({
                 <HugeiconsIcon icon={Add01Icon} size={10} strokeWidth={1.75} />
                 <span className="min-w-0 flex-1 truncate">{a.name}</span>
                 <span className="shrink-0 text-[9.5px] text-muted-foreground/70">
-                  persona
-                </span>
+                  {tr("persona")}{" "}</span>
               </button>
             ))}
           </>
@@ -838,8 +821,7 @@ export function ParticipantsMenu({
         {invitable.length > 0 ? (
           <>
             <div className="mt-1 px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-              Invite projects
-            </div>
+              {tr("Invite projects")}{" "}</div>
             {invitable.map((c) => (
               <button
                 key={c.id}
@@ -864,8 +846,7 @@ export function ParticipantsMenu({
         {foreignMembers.length > 0 ? (
           <>
             <div className="mt-1 px-2 pb-1 pt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-              In another group
-            </div>
+              {tr("In another group")}{" "}</div>
             {foreignMembers.map((c) => (
               <div
                 key={c.id}
@@ -875,7 +856,7 @@ export function ParticipantsMenu({
                 <HugeiconsIcon icon={Folder01Icon} size={10} strokeWidth={1.75} />
                 <span className="min-w-0 flex-1 truncate">{c.name}</span>
                 <span className="max-w-24 shrink-0 truncate text-[9.5px] text-muted-foreground/70">
-                  in {c.ownerName}
+                  {tr("in")}{" "}{c.ownerName}
                 </span>
               </div>
             ))}

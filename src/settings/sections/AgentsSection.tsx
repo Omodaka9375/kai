@@ -40,6 +40,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReplyStyle } from "@/modules/ai/lib/replyStyle";
 import { SectionHeader } from "../components/SectionHeader";
 
+import { useT } from "@/modules/theme/locales";
 const ICON_OPTIONS: AgentIconId[] = [
   "coder",
   "architect",
@@ -50,6 +51,7 @@ const ICON_OPTIONS: AgentIconId[] = [
 ];
 
 export function AgentsSection() {
+  const tr = useT();
   const customInstructions = usePreferencesStore((s) => s.customInstructions);
   const subagentMaxSteps = usePreferencesStore((s) => s.subagentMaxSteps);
   const mainMaxSteps = usePreferencesStore((s) => s.mainMaxSteps);
@@ -79,8 +81,8 @@ export function AgentsSection() {
   return (
     <div className="flex flex-col gap-7">
       <SectionHeader
-        title="Agents"
-        description="Personas the AI uses. Switch agents from the input bar."
+        title={tr("Agents")}
+        description={tr("Personas the AI uses. Switch agents from the input bar.")}
       />
 
       <CustomInstructionsBlock value={customInstructions} />
@@ -95,8 +97,8 @@ export function AgentsSection() {
           when they never picked one of their own. Seeded to Assistant; a
           per-project pick always wins and never changes this default. */}
       <SettingRow
-        title="Default persona"
-        description="Applies to projects that never picked a persona of their own. Per-project picks always win."
+        title={tr("Default persona")}
+        description={tr("Applies to projects that never picked a persona of their own. Per-project picks always win.")}
       >
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -127,7 +129,7 @@ export function AgentsSection() {
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <Label>Agents</Label>
+          <Label>{tr("Agents")}</Label>
           <Button
             size="sm"
             variant="outline"
@@ -144,8 +146,7 @@ export function AgentsSection() {
             }
           >
             <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={1.75} />
-            New agent
-          </Button>
+            {tr("New agent")}{" "}</Button>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {allAgents.map((a) => {
@@ -193,6 +194,7 @@ function AgentCard({
   onDelete: (() => void) | null;
   isReset?: boolean;
 }) {
+  const tr = useT();
   const Icon = AGENT_ICONS[agent.icon] ?? SparklesIcon;
   return (
     <div
@@ -245,8 +247,7 @@ function AgentCard({
                 size={10}
                 strokeWidth={2}
               />
-              Active
-            </>
+              {tr("Active")}{" "}</>
           ) : (
             "Use agent"
           )}
@@ -262,7 +263,7 @@ function AgentCard({
               variant="ghost"
               className="size-6"
               onClick={onEdit}
-              title="Edit"
+              title={tr("Edit")}
             >
               <HugeiconsIcon icon={Edit02Icon} size={11} strokeWidth={1.75} />
             </Button>
@@ -295,6 +296,7 @@ function AgentEditorDialog({
   onClose: () => void;
   onSave: (a: Agent) => void;
 }) {
+  const tr = useT();
   const [draft, setDraft] = useState<Agent | null>(agent);
   useEffect(() => setDraft(agent), [agent]);
   if (!draft) return null;
@@ -314,7 +316,7 @@ function AgentEditorDialog({
         <div className="flex flex-col gap-3 max-h-[60vh] overflow-y-auto pr-1 scrollbar-thin">
           <div className="flex gap-2">
             <div className="flex flex-col gap-1">
-              <Label>Icon</Label>
+              <Label>{tr("Icon")}</Label>
               <div className="flex flex-wrap gap-1">
                 {ICON_OPTIONS.map((id) => {
                   const Icon = AGENT_ICONS[id] ?? SparklesIcon;
@@ -338,28 +340,28 @@ function AgentEditorDialog({
               </div>
             </div>
             <div className="flex flex-1 flex-col gap-1">
-              <Label>Name</Label>
+              <Label>{tr("Name")}</Label>
               <Input
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 className="h-8 text-[12px]"
-                placeholder="e.g. Test Engineer"
+                placeholder={tr("e.g. Test Engineer")}
               />
             </div>
           </div>
           <div className="flex flex-col gap-1">
-            <Label>Description</Label>
+            <Label>{tr("Description")}</Label>
             <Input
               value={draft.description}
               onChange={(e) =>
                 setDraft({ ...draft, description: e.target.value })
               }
-              placeholder="One line — shown in the agent picker"
+              placeholder={tr("One line — shown in the agent picker")}
               className="h-8 text-[12px]"
             />
           </div>
           <div className="flex flex-col gap-1">
-            <Label>Route to model</Label>
+            <Label>{tr("Route to model")}</Label>
             {/* Route-to-model (2026-11-16): "Follow app default" rides
                 whatever the status-bar picker has selected (pre-existing
                 behavior); picking a model pins THIS persona's group-chat
@@ -373,33 +375,29 @@ function AgentEditorDialog({
               }
             />
             <span className="text-[10px] leading-relaxed text-muted-foreground">
-              Used when this persona runs as an agent (group chats). Follow
-              app default keeps the model the status-bar picker selects.
-            </span>
+              {tr("Used when this persona runs as an agent (group chats). Follow app default keeps the model the status-bar picker selects.")}{" "}</span>
           </div>
           <div className="flex flex-col gap-1">
-            <Label>Instructions</Label>
+            <Label>{tr("Instructions")}</Label>
             <Textarea
               value={draft.instructions}
               onChange={(e) =>
                 setDraft({ ...draft, instructions: e.target.value })
               }
-              placeholder="Persona & rules. Appended to Kai's core system prompt."
+              placeholder={tr("Persona & rules. Appended to Kai's core system prompt.")}
               className="min-h-40 resize-y text-[12px] leading-relaxed"
             />
           </div>
         </div>
         <DialogFooter>
           <Button variant="ghost" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
+            {tr("Cancel")}{" "}</Button>
           <Button
             size="sm"
             disabled={!canSave}
             onClick={() => onSave({ ...draft, builtIn: false })}
           >
-            Save
-          </Button>
+            {tr("Save")}{" "}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -407,6 +405,7 @@ function AgentEditorDialog({
 }
 
 function CustomInstructionsBlock({ value }: { value: string }) {
+  const tr = useT();
   const hydrated = usePreferencesStore((s) => s.hydrated);
   const [draft, setDraft] = useState(value);
   const [savedTick, setSavedTick] = useState(0);
@@ -454,11 +453,9 @@ function CustomInstructionsBlock({ value }: { value: string }) {
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">
-          <Label>Custom instructions</Label>
+          <Label>{tr("Custom instructions")}</Label>
           <p className="text-[10.5px] text-muted-foreground">
-            Appended to the system prompt of every agent run — followed
-            unless it conflicts with safety rules.
-          </p>
+            {tr("Appended to the system prompt of every agent run — followed unless it conflicts with safety rules.")}{" "}</p>
         </div>
         <div className="flex items-center gap-1.5">
           {errorTick > 0 ? (
@@ -466,22 +463,19 @@ function CustomInstructionsBlock({ value }: { value: string }) {
               key={`err-${errorTick}`}
               className="animate-in fade-in text-[10px] text-destructive"
             >
-              Save failed — try again
-            </span>
+              {tr("Save failed — try again")}{" "}</span>
           ) : savedTick > 0 ? (
             <span
               key={savedTick}
               className="animate-in fade-in text-[10px] text-emerald-600 dark:text-emerald-400"
             >
-              Saved
-            </span>
+              {tr("Saved")}{" "}</span>
           ) : null}
           {/* isDirty alone (not isDirty && draft): emptying the field is a
               real edit — clearing instructions must be saveable. */}
           {isDirty ? (
             <Button size="xs" onClick={handleSave}>
-              Save
-            </Button>
+              {tr("Save")}{" "}</Button>
           ) : null}
         </div>
       </div>
@@ -502,8 +496,7 @@ function CustomInstructionsBlock({ value }: { value: string }) {
         className="min-h-[120px] h-[200px] max-h-[400px] resize-y overflow-y-auto bg-card/60 font-sans text-[12px] leading-relaxed border border-border [field-sizing:content]"
       />
       <span className="self-end text-[10px] tabular-nums text-muted-foreground/60">
-        {chars.toLocaleString()} characters
-      </span>
+        {chars.toLocaleString()} {tr("characters")}{" "}</span>
     </div>
   );
 }
@@ -513,22 +506,21 @@ function CustomInstructionsBlock({ value }: { value: string }) {
  *  immediately via writePref, same as the theme/vim toggles) and render
  *  deterministically into the USER REPLY STYLE prompt block. */
 function ReplyStyleBlock({ value }: { value: ReplyStyle }) {
+  const tr = useT();
   const patch = (p: Partial<ReplyStyle>) =>
     void setReplyStyle({ ...value, ...p });
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-0.5">
-        <Label>Reply style</Label>
+        <Label>{tr("Reply style")}</Label>
         <span className="text-[10.5px] text-muted-foreground/70">
-          How agents write to you. Preferences only - they shape replies,
-          never permissions or approval gates.
-        </span>
+          {tr("How agents write to you. Preferences only - they shape replies, never permissions or approval gates.")}{" "}</span>
       </div>
       <div className="flex flex-col gap-1 rounded-lg border border-border/60 bg-card/40 px-3 py-2">
         <SettingRow
-          title="Lead with a TL;DR"
-          description="Every reply opens with a one-line summary of the outcome."
+          title={tr("Lead with a TL;DR")}
+          description={tr("Every reply opens with a one-line summary of the outcome.")}
         >
           <Switch
             checked={value.leadWithTldr}
@@ -537,10 +529,9 @@ function ReplyStyleBlock({ value }: { value: ReplyStyle }) {
         </SettingRow>
         <div className="flex items-center justify-between gap-3 py-1">
           <div className="flex flex-col gap-0.5">
-            <span className="text-[12px]">Word cap</span>
+            <span className="text-[12px]">{tr("Word cap")}</span>
             <span className="text-[10.5px] text-muted-foreground/70">
-              Keep the whole reply under this many words. 0 = no cap.
-            </span>
+              {tr("Keep the whole reply under this many words. 0 = no cap.")}{" "}</span>
           </div>
           <input
             type="number"
@@ -560,8 +551,8 @@ function ReplyStyleBlock({ value }: { value: ReplyStyle }) {
           />
         </div>
         <SettingRow
-          title="Batch questions at the end"
-          description="Never stop mid-task to ask. Questions wait for the end, each with a recommended pick so a plain yes approves it. Reversible choices are made and reported."
+          title={tr("Batch questions at the end")}
+          description={tr("Never stop mid-task to ask. Questions wait for the end, each with a recommended pick so a plain yes approves it. Reversible choices are made and reported.")}
         >
           <Switch
             checked={value.questionStyle === "end_of_task"}
@@ -571,8 +562,8 @@ function ReplyStyleBlock({ value }: { value: ReplyStyle }) {
           />
         </SettingRow>
         <SettingRow
-          title="Interrupt only when blocked"
-          description="Reach me mid-task only when work cannot continue. Everything else waits."
+          title={tr("Interrupt only when blocked")}
+          description={tr("Reach me mid-task only when work cannot continue. Everything else waits.")}
         >
           <Switch
             checked={value.interruptOnlyWhenBlocked}
@@ -585,6 +576,7 @@ function ReplyStyleBlock({ value }: { value: ReplyStyle }) {
 }
 
 function MainStepsBlock({ value }: { value: number }) {
+  const tr = useT();
   const [draft, setDraft] = useState(String(value));
 
   useEffect(() => {
@@ -601,12 +593,9 @@ function MainStepsBlock({ value }: { value: number }) {
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">
-          <Label>Max steps per reply</Label>
+          <Label>{tr("Max steps per reply")}</Label>
           <span className="text-[10.5px] text-muted-foreground/70">
-            How many tool-call steps a single reply may take before it stops
-            with the Continue row. Raise it for long coding runs; 100 is the
-            default.
-          </span>
+            {tr("How many tool-call steps a single reply may take before it stops with the Continue row. Raise it for long coding runs; 100 is the default.")}{" "}</span>
         </div>
         <input
           type="number"
@@ -624,6 +613,7 @@ function MainStepsBlock({ value }: { value: number }) {
 }
 
 function SubagentStepsBlock({ value }: { value: number }) {
+  const tr = useT();
   const [draft, setDraft] = useState(String(value));
 
   useEffect(() => {
@@ -640,11 +630,9 @@ function SubagentStepsBlock({ value }: { value: number }) {
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-0.5">
-          <Label>Subagent step limit</Label>
+          <Label>{tr("Subagent step limit")}</Label>
           <span className="text-[10.5px] text-muted-foreground/70">
-            Max tool calls a subagent may make per run. Increase if subagents
-            hit the step cap on large codebases.
-          </span>
+            {tr("Max tool calls a subagent may make per run. Increase if subagents hit the step cap on large codebases.")}{" "}</span>
         </div>
         <input
           type="number"

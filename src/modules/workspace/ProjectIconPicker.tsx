@@ -26,6 +26,7 @@ import {
   useProjectIcon,
 } from "./projectIcons";
 
+import { useT } from "@/modules/theme/locales";
 /** How many search hits to render before cutting off (the pack has ~5,100
  * glyphs; a flat grid of all of them would jank the dialog on every key). */
 const SEARCH_RESULT_CAP = 240;
@@ -50,6 +51,7 @@ export function ProjectIconPicker({
   onOpenChange: (open: boolean) => void;
   onChange: (icon: string | null, color: string | null) => void;
 }) {
+  const tr = useT();
   const open = project !== null;
   const [query, setQuery] = useState("");
   const [pendingColor, setPendingColor] = useState<string | null>(null);
@@ -114,11 +116,9 @@ export function ProjectIconPicker({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[80vh] flex-col gap-3">
         <DialogHeader>
-          <DialogTitle>Icon for {project.name}</DialogTitle>
+          <DialogTitle>{tr("Icon for")}{" "}{project.name}</DialogTitle>
           <DialogDescription>
-            Pick a glyph and a color. The tile falls back to the folder icon
-            and its automatic hue when nothing is set.
-          </DialogDescription>
+            {tr("Pick a glyph and a color. The tile falls back to the folder icon and its automatic hue when nothing is set.")}{" "}</DialogDescription>
         </DialogHeader>
 
         {/* Live preview: shows both the icon badge and the active header/card
@@ -151,8 +151,8 @@ export function ProjectIconPicker({
         <div className="grid grid-cols-10 justify-items-center gap-1.5">
           <button
             type="button"
-            aria-label="Automatic color"
-            title="Automatic color"
+            aria-label={tr("Automatic color")}
+            title={tr("Automatic color")}
             onClick={() => applyColor("auto")}
             className={cn(
               "flex size-6 items-center justify-center rounded-full border text-[9px] font-medium transition-transform hover:scale-110",
@@ -165,8 +165,7 @@ export function ProjectIconPicker({
               background: "color-mix(in srgb, currentColor 25%, transparent)",
             }}
           >
-            A
-          </button>
+            {tr("A")}{" "}</button>
           {PROJECT_ICON_COLORS.map((preset) => (
             <button
               key={preset.key}
@@ -220,7 +219,7 @@ export function ProjectIconPicker({
             ))
           ) : results.length === 0 ? (
             <div className="py-6 text-center text-xs text-muted-foreground">
-              No icons match "{query}".
+              {tr("No icons match \"")}{query}".
             </div>
           ) : (
             <div className="grid grid-cols-8 gap-1">
@@ -244,8 +243,7 @@ export function ProjectIconPicker({
         <div className="flex justify-end">
           <DialogClose asChild>
             <Button variant="outline" size="sm">
-              Done
-            </Button>
+              {tr("Done")}{" "}</Button>
           </DialogClose>
         </div>
       </DialogContent>

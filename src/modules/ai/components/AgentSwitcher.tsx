@@ -24,6 +24,7 @@ import { useAgentsStore } from "../store/agentsStore";
 import { useChatStore } from "../store/chatStore";
 import { getSessionPreferences } from "../store/sessionPreferences";
 
+import { useT } from "@/modules/theme/locales";
 const ICONS: Record<AgentIconId, typeof CodeIcon> = {
   coder: CodeIcon,
   architect: AbsoluteIcon,
@@ -34,6 +35,7 @@ const ICONS: Record<AgentIconId, typeof CodeIcon> = {
 };
 
 export function AgentSwitcher({ isMiniWindow, expanded }: { isMiniWindow?: boolean; expanded?: boolean }) {
+  const tr = useT();
   // Subscribe to customAgents + activeId so the trigger updates live.
   const customAgents = useAgentsStore((s) => s.customAgents);
   const projectActiveId = useAgentsStore((s) => s.activeId);
@@ -76,8 +78,7 @@ export function AgentSwitcher({ isMiniWindow, expanded }: { isMiniWindow?: boole
         >
           {noneSelected ? (
             <span className={cn("truncate text-muted-foreground/70", expanded ? "w-full" : "max-w-[7rem]")}>
-              No persona
-            </span>
+              {tr("No persona")}{" "}</span>
           ) : (
             <>
               <HugeiconsIcon icon={ActiveIcon} size={11} strokeWidth={1.75} />
@@ -111,10 +112,9 @@ export function AgentSwitcher({ isMiniWindow, expanded }: { isMiniWindow?: boole
             —
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span>None</span>
+            <span>{tr("None")}</span>
             <span className="line-clamp-1 text-[9.5px] text-muted-foreground">
-              No persona — use the base system prompt only
-            </span>
+              {tr("No persona — use the base system prompt only")}{" "}</span>
           </span>
           {noneSelected ? (
             <HugeiconsIcon
@@ -127,8 +127,7 @@ export function AgentSwitcher({ isMiniWindow, expanded }: { isMiniWindow?: boole
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <div className="px-2 pt-1 pb-0.5 text-[9px] font-medium tracking-wide text-muted-foreground uppercase">
-          Built-in
-        </div>
+          {tr("Built-in")}{" "}</div>
         {builtIn.map((a) => {
           const Icon = ICONS[a.icon] ?? SparklesIcon;
           return (
@@ -172,8 +171,7 @@ export function AgentSwitcher({ isMiniWindow, expanded }: { isMiniWindow?: boole
           <>
             <DropdownMenuSeparator />
             <div className="px-2 pt-1 pb-0.5 text-[9px] font-medium tracking-wide text-muted-foreground uppercase">
-              Custom
-            </div>
+              {tr("Custom")}{" "}</div>
             {custom.map((a) => {
               const Icon = ICONS[a.icon] ?? SparklesIcon;
               return (
@@ -218,8 +216,7 @@ export function AgentSwitcher({ isMiniWindow, expanded }: { isMiniWindow?: boole
           className="gap-1.5 px-2 py-1 text-[11px] text-muted-foreground"
         >
           <HugeiconsIcon icon={Settings01Icon} size={12} strokeWidth={1.75} />
-          Manage agents…
-        </DropdownMenuItem>
+          {tr("Manage agents…")}{" "}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -43,6 +43,7 @@ import { hydrateProjectLayouts } from "@/modules/workspace/projectLayout";
 import { LazyStore } from "@tauri-apps/plugin-store";
 import { Spinner } from "@/components/ui/spinner";
 
+import { useT } from "@/modules/theme/locales";
 const openProjectsStore = new LazyStore("kai-open-projects.json", { defaults: {}, autoSave: 200 });
 
 /** Canonical key for project icon overrides: forward slashes, no trailing
@@ -88,6 +89,7 @@ async function bootAwait<T>(
  * visibility changes, NOT destructive `resetWorkspace` calls: terminals,
  * editors, previews, and agents keep running in the owning workspace. */
 export default function App() {
+  const tr = useT();
   const [projects, setProjects] = useState<ProjectRuntime[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   // Project icon/color customizations (2026-11-11), keyed by canonical root
@@ -449,7 +451,7 @@ export default function App() {
       <div className="flex h-screen w-full items-center justify-center">
         <div className="flex flex-col items-center gap-2 text-muted-foreground">
           <Spinner className="size-5" />
-          <span className="text-sm">Starting KAI ({bootStep})…</span>
+          <span className="text-sm">{tr("Starting KAI (")}{bootStep})…</span>
         </div>
       </div>
     );
@@ -513,8 +515,7 @@ export default function App() {
           ))}
           {activeId === null ? (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              No projects open.
-              <button type="button" className="ml-2 underline" onClick={() => void addProject()}>Open project</button>
+              {tr("No projects open.")}{" "}<button type="button" className="ml-2 underline" onClick={() => void addProject()}>{tr("Open project")}</button>
             </div>
           ) : null}
           <AlertDialog
@@ -525,7 +526,7 @@ export default function App() {
           >
             <AlertDialogContent size="sm">
               <AlertDialogHeader>
-                <AlertDialogTitle>Close {closeConfirm?.name}?</AlertDialogTitle>
+                <AlertDialogTitle>{tr("Close")}{" "}{closeConfirm?.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
                   {closeConfirm?.running
                     ? "Its running agents and terminals will be stopped."
@@ -533,10 +534,9 @@ export default function App() {
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogCancel>{tr("Cancel")}</AlertDialogCancel>
                 <AlertDialogAction variant="destructive" onClick={performClose}>
-                  Close project
-                </AlertDialogAction>
+                  {tr("Close project")}{" "}</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>

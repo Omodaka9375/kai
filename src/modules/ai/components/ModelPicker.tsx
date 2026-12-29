@@ -58,6 +58,7 @@ import {
   setOpenaiCompatibleThinkingMode,
 } from "@/modules/settings/store";
 import { ensureCliInstallProbed } from "../lib/cliInstall";
+import { useT } from "@/modules/theme/locales";
 const PROVIDER_ICON = {
   openai: ChatGptIcon,
   anthropic: ClaudeIcon,
@@ -155,6 +156,7 @@ function ThinkingToggle({
 }
 
 function ModelDropdown() {
+  const tr = useT();
   const sessionId = useChatStore((s) => s.activeSessionId);
   const projectSelected = useChatStore((s) => s.selectedModelId);
   const selected = (sessionId ? getSessionPreferences(sessionId).modelId : undefined) ?? projectSelected;
@@ -372,9 +374,9 @@ function ModelDropdown() {
       >
         <div
           role="separator"
-          aria-label="Resize model picker"
+          aria-label={tr("Resize model picker")}
           aria-orientation="vertical"
-          title="Drag to resize · double-click to reset"
+          title={tr("Drag to resize · double-click to reset")}
           className="absolute inset-y-0 left-0 z-20 w-2 cursor-ew-resize touch-none hover:bg-accent/60"
           onPointerDown={startResize}
           onPointerMove={moveResize}
@@ -400,25 +402,25 @@ function ModelDropdown() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
-            placeholder="Search models…"
+            placeholder={tr("Search models…")}
             className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground/60"
           />
           <div className="flex shrink-0 items-center gap-0.5 rounded-md bg-muted/40 p-0.5">
             <TabButton
-              label="All"
+              label={tr("All")}
               icon={AiBookIcon}
               active={tab === "all"}
               onClick={() => setTab("all")}
             />
             <TabButton
-              label="Fav"
+              label={tr("Fav")}
               icon={FavouriteIcon}
               active={tab === "favorites"}
               onClick={() => setTab("favorites")}
               count={favoriteIds.length || undefined}
             />
             <TabButton
-              label="Recent"
+              label={tr("Recent")}
               icon={Clock01Icon}
               active={tab === "recent"}
               onClick={() => setTab("recent")}
@@ -429,7 +431,7 @@ function ModelDropdown() {
         {/* Compact horizontal provider chips — no vertical rail forcing height */}
         <div className="flex flex-wrap items-center gap-1 border-b border-border/60 bg-muted/15 px-2.5 py-1.5">
           <ProviderChip
-            label="All"
+            label={tr("All")}
             active={activeProvider === null}
             onClick={() => setActiveProvider(null)}
           />
@@ -602,6 +604,7 @@ function ProviderChip({
 }
 
 function ProviderConfigureCTA({ providerId }: { providerId: ProviderId }) {
+  const tr = useT();
   const p = PROVIDERS.find((x) => x.id === providerId);
   if (!p) return null;
   return (
@@ -617,8 +620,7 @@ function ProviderConfigureCTA({ providerId }: { providerId: ProviderId }) {
           : `Configure ${p.label} to use these models.`}
       </span>
       <span className="shrink-0 text-[10px] underline-offset-2 group-hover:underline">
-        Open
-      </span>
+        {tr("Open")}{" "}</span>
     </button>
   );
 }
@@ -650,6 +652,7 @@ function ModelRow({
   onToggleFavorite: () => void;
   onToggleThinking: (modelId: string) => void;
 }) {
+  const tr = useT();
   // Runtime enables thinking for reasoning-tagged models AND custom
   // endpoints. OpenAI-compatible has a dedicated preference, not the
   // per-model override map (mirrors chatRuntime.ts).
@@ -722,8 +725,7 @@ function ModelRow({
         </span>
         {model.tags?.includes("free") ? (
           <span className="shrink-0 rounded-sm border border-emerald-500/30 bg-emerald-500/10 px-1 text-[9px] font-semibold uppercase leading-none text-emerald-600 dark:text-emerald-400">
-            Free
-          </span>
+            {tr("Free")}{" "}</span>
         ) : null}
         {showDescription ? (
           <span className="truncate text-[10.5px] leading-none text-muted-foreground">
@@ -758,14 +760,15 @@ function ModelRow({
 }
 
 function CapabilityBars({ caps }: { caps: ModelCapabilities }) {
+  const tr = useT();
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1.5">
-      <CapBar icon={BrainIcon} value={caps.intelligence} label="Intelligence" />
-      <CapBar icon={FlashIcon} value={caps.speed} label="Speed" />
+      <CapBar icon={BrainIcon} value={caps.intelligence} label={tr("Intelligence")} />
+      <CapBar icon={FlashIcon} value={caps.speed} label={tr("Speed")} />
       <CapBar
         icon={CoinsDollarIcon}
         value={caps.cost}
-        label="Affordability"
+        label={tr("Affordability")}
       />
     </div>
   );

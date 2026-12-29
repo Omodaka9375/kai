@@ -22,6 +22,7 @@ import {
 } from "react";
 import { findPreviewServerHandle } from "./serverProcess";
 
+import { useT } from "@/modules/theme/locales";
 type PortPreset = {
   port: number;
   label: string;
@@ -61,6 +62,7 @@ type Props = {
 
 export const PreviewAddressBar = forwardRef<PreviewAddressBarHandle, Props>(
   function PreviewAddressBar({ url, onSubmit, onReload, onClose }, ref) {
+  const tr = useT();
     const [draft, setDraft] = useState(url);
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -160,7 +162,7 @@ export const PreviewAddressBar = forwardRef<PreviewAddressBarHandle, Props>(
           variant="ghost"
           size="icon"
           onClick={onReload}
-          title="Reload"
+          title={tr("Reload")}
           className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           <HugeiconsIcon
@@ -175,7 +177,7 @@ export const PreviewAddressBar = forwardRef<PreviewAddressBarHandle, Props>(
               type="button"
               variant="ghost"
               size="sm"
-              title="Common dev-server ports"
+              title={tr("Common dev-server ports")}
               className="h-7 shrink-0 gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <HugeiconsIcon
@@ -183,7 +185,7 @@ export const PreviewAddressBar = forwardRef<PreviewAddressBarHandle, Props>(
                 size={13}
                 strokeWidth={1.75}
               />
-              <span className="hidden sm:inline">Ports</span>
+              <span className="hidden sm:inline">{tr("Ports")}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -233,7 +235,7 @@ export const PreviewAddressBar = forwardRef<PreviewAddressBarHandle, Props>(
             variant="ghost"
             size="icon"
             onClick={() => void killServer()}
-            title="Stop server"
+            title={tr("Stop server")}
             className="size-7 shrink-0 rounded-md text-red-500 hover:bg-red-500/10 hover:text-red-600"
           >
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
@@ -248,7 +250,7 @@ export const PreviewAddressBar = forwardRef<PreviewAddressBarHandle, Props>(
           onClick={() => {
             if (url) void openUrl(url).catch(console.error);
           }}
-          title="Open in system browser"
+          title={tr("Open in system browser")}
           className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           disabled={!url}
         >
@@ -267,8 +269,7 @@ export const PreviewAddressBar = forwardRef<PreviewAddressBarHandle, Props>(
             onClick={() => setNotice(null)}
             className="ml-auto rounded px-1 text-[10px] opacity-80 hover:bg-accent hover:opacity-100"
           >
-            Dismiss
-          </button>
+            {tr("Dismiss")}{" "}</button>
         </div>
       ) : null}
       </div>

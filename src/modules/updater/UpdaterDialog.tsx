@@ -14,6 +14,7 @@ import { useUpdater } from "./useUpdater";
 import { invoke } from "@tauri-apps/api/core";
 import { parseChangelogSection, parseReleaseNotes } from "./parseChangelog";
 
+import { useT } from "@/modules/theme/locales";
 type DistroKey = "arch" | "debian" | "fedora";
 
 function distroCommand(key: DistroKey, version: string): string {
@@ -40,6 +41,7 @@ function formatBytes(n: number): string {
 }
 
 export function UpdaterDialog() {
+  const tr = useT();
   const { status, install, dismiss } = useUpdater();
   const [copied, setCopied] = useState(false);
   const [distro, setDistro] = useState<DistroKey>("arch");
@@ -237,24 +239,20 @@ export function UpdaterDialog() {
           {status.kind === "available" && (
             <>
               <Button variant="ghost" size="sm" onClick={dismiss}>
-                Later
-              </Button>
+                {tr("Later")}{" "}</Button>
               <Button size="sm" onClick={() => void install()}>
-                Install &amp; restart
-              </Button>
+                {tr("Install &amp; restart")}{" "}</Button>
             </>
           )}
           {manual && (
             <>
               <Button variant="ghost" size="sm" onClick={dismiss}>
-                Later
-              </Button>
+                {tr("Later")}{" "}</Button>
               <Button
                 size="sm"
                 onClick={() => void openUrl(manual.releaseUrl)}
               >
-                Download package
-              </Button>
+                {tr("Download package")}{" "}</Button>
             </>
           )}
         </DialogFooter>

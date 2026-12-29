@@ -15,6 +15,7 @@ import LeftToRightBlockQuoteIcon from "@hugeicons/core-free-icons/LeftToRightBlo
 import MagicWand01Icon from "@hugeicons/core-free-icons/MagicWand01Icon";
 import UserWarning01Icon from "@hugeicons/core-free-icons/UserWarning01Icon";
 
+import { useT } from "@/modules/theme/locales";
 export type CustomContextMenuProps = {
   x: number;
   y: number;
@@ -60,6 +61,7 @@ export function CustomContextMenu({
   onAskKai,
   onDismiss,
 }: CustomContextMenuProps) {
+  const tr = useT();
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -139,7 +141,7 @@ export function CustomContextMenu({
             strokeWidth={1.8}
             className="text-muted-foreground"
           />
-          <span className="flex-1 text-left">Format Selection</span>
+          <span className="flex-1 text-left">{tr("Format Selection")}</span>
         </button>
       )}
     </>
@@ -168,7 +170,7 @@ export function CustomContextMenu({
           >
             <span className="flex items-center gap-2">
               <HugeiconsIcon icon={AiContentGenerator02Icon} size={12} strokeWidth={1.8} className="text-primary" />
-              <span>Ask Kai</span>
+              <span>{tr("Ask Kai")}</span>
             </span>
             <KbdGroup>
               <Kbd className="h-4 min-w-4 px-1 text-[9px]">{fmtShortcut(MOD_KEY, "L")}</Kbd>
@@ -185,7 +187,7 @@ export function CustomContextMenu({
               className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-[11.5px] hover:bg-accent text-foreground font-medium"
             >
               <HugeiconsIcon icon={LeftToRightBlockQuoteIcon} size={12} strokeWidth={1.8} className="text-primary" />
-              <span>Quote</span>
+              <span>{tr("Quote")}</span>
             </button>
           )}
           {error && (
@@ -211,7 +213,7 @@ export function CustomContextMenu({
           >
             <span className="flex items-center gap-2">
               <HugeiconsIcon icon={Copy01Icon} size={12} strokeWidth={1.8} className="text-muted-foreground" />
-              <span>Copy</span>
+              <span>{tr("Copy")}</span>
             </span>
             <KbdGroup>
               <Kbd className="h-4 min-w-4 px-1 text-[9px]">{IS_MAC ? "⌘C" : "Ctrl+C"}</Kbd>
@@ -232,7 +234,7 @@ export function CustomContextMenu({
           >
             <span className="flex items-center gap-2">
               <HugeiconsIcon icon={ClipboardIcon} size={12} strokeWidth={1.8} className="text-muted-foreground" />
-              <span>Paste</span>
+              <span>{tr("Paste")}</span>
             </span>
             <KbdGroup>
               <Kbd className="h-4 min-w-4 px-1 text-[9px]">{IS_MAC ? "⌘V" : "Ctrl+V"}</Kbd>
@@ -250,7 +252,7 @@ export function CustomContextMenu({
           >
             <span className="flex items-center gap-2">
               <HugeiconsIcon icon={GridIcon} size={12} strokeWidth={1.8} className="text-muted-foreground" />
-              <span>Select All</span>
+              <span>{tr("Select All")}</span>
             </span>
             <KbdGroup>
               <Kbd className="h-4 min-w-4 px-1 text-[9px]">{IS_MAC ? "⌘A" : "Ctrl+A"}</Kbd>
@@ -274,7 +276,7 @@ export function CustomContextMenu({
               >
                 <span className="flex items-center gap-2">
                   <HugeiconsIcon icon={Delete02Icon} size={12} strokeWidth={1.8} className="text-muted-foreground" />
-                  <span>Clear Terminal</span>
+                  <span>{tr("Clear Terminal")}</span>
                 </span>
               </button>
 
@@ -289,7 +291,7 @@ export function CustomContextMenu({
               >
                 <span className="flex items-center gap-2">
                   <HugeiconsIcon icon={ArrowRight01Icon} size={12} strokeWidth={1.8} className="text-muted-foreground" />
-                  <span>Split Right</span>
+                  <span>{tr("Split Right")}</span>
                 </span>
               </button>
 
@@ -304,7 +306,7 @@ export function CustomContextMenu({
               >
                 <span className="flex items-center gap-2">
                   <HugeiconsIcon icon={ArrowDown01Icon} size={12} strokeWidth={1.8} className="text-muted-foreground" />
-                  <span>Split Down</span>
+                  <span>{tr("Split Down")}</span>
                 </span>
               </button>
             </>

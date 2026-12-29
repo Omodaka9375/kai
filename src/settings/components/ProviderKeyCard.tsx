@@ -14,6 +14,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
 import { ProviderIcon } from "./ProviderIcon";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   provider: ProviderInfo;
   currentKey: string | null;
@@ -32,6 +33,7 @@ export function ProviderKeyCard({
   onSave,
   onClear,
 }: Props) {
+  const tr = useT();
   const [editing, setEditing] = useState(!currentKey);
   const [value, setValue] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -80,16 +82,14 @@ export function ProviderKeyCard({
               size={9}
               strokeWidth={2}
             />
-            Configured
-          </Badge>
+            {tr("Configured")}{" "}</Badge>
         ) : null}
         <button
           type="button"
           onClick={() => void openUrl(provider.consoleUrl)}
           className="ml-auto text-[10.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
         >
-          Get key ↗
-        </button>
+          {tr("Get key ↗")}{" "}</button>
       </div>
 
       {editing ? (
@@ -145,8 +145,7 @@ export function ProviderKeyCard({
               className="h-8 gap-1 px-3 text-[11px]"
             >
               {saving ? <Spinner className="size-3" /> : null}
-              Save
-            </Button>
+              {tr("Save")}{" "}</Button>
           </div>
           {error ? (
             <p className="text-[10.5px] text-destructive">{error}</p>
@@ -165,7 +164,7 @@ export function ProviderKeyCard({
             size="icon"
             variant="ghost"
             onClick={() => setEditing(true)}
-            title="Replace"
+            title={tr("Replace")}
             className="size-7"
           >
             <HugeiconsIcon icon={Edit02Icon} size={12} strokeWidth={1.75} />
@@ -174,7 +173,7 @@ export function ProviderKeyCard({
             size="icon"
             variant="ghost"
             onClick={() => void onClear()}
-            title="Remove"
+            title={tr("Remove")}
             className="size-7 text-muted-foreground hover:text-destructive"
           >
             <HugeiconsIcon icon={Cancel01Icon} size={12} strokeWidth={1.75} />

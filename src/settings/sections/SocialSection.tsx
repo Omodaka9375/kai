@@ -11,6 +11,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Social panel — read-only account integrations the agent can use:
  * Gmail (IMAP search via app password) and X/Twitter (developer Bearer
@@ -21,11 +22,12 @@ import { SectionHeader } from "../components/SectionHeader";
  */
 
 export function SocialSection() {
+  const tr = useT();
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
-        title="Social"
-        description="Read-only Gmail and X access for the agent."
+        title={tr("Social")}
+        description={tr("Read-only Gmail and X access for the agent.")}
       />
       <GmailCard />
       <SocialCard />
@@ -43,6 +45,7 @@ export function SocialSection() {
  * UID FETCH, LOGOUT — there is no code path that can write or send.
  */
 function GmailCard() {
+  const tr = useT();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [configuredEmail, setConfiguredEmail] = useState<string | null>(null);
@@ -86,23 +89,21 @@ function GmailCard() {
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card/50 p-4">
       <div className="flex items-baseline justify-between gap-2">
-        <div className="text-sm font-medium">Gmail (read-only)</div>
+        <div className="text-sm font-medium">{tr("Gmail (read-only)")}</div>
         {configuredEmail ? (
           <div className="truncate text-[10.5px] text-muted-foreground">{configuredEmail}</div>
         ) : null}
       </div>
       <div className="text-[10.5px] text-muted-foreground">
-        Agent cannot send or modify mail. Needs a{" "}
+        {tr("Agent cannot send or modify mail. Needs a")}{" "}
         <button
           type="button"
-          title="Opens Google's app-password page (2-Step Verification required)"
+          title={tr("Opens Google's app-password page (2-Step Verification required)")}
           onClick={() => void openUrl("https://myaccount.google.com/apppasswords")}
           className="text-foreground/90 underline-offset-2 hover:underline"
         >
-          Google app password
-        </button>
-        . Requires 2-Step Verification. Stored in your OS keychain.
-      </div>
+          {tr("Google app password")}{" "}</button>
+        {tr(". Requires 2-Step Verification. Stored in your OS keychain.")}{" "}</div>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           type="email"
@@ -114,7 +115,7 @@ function GmailCard() {
         <Input
           type="password"
           value={password}
-          placeholder="app password"
+          placeholder={tr("app password")}
           onChange={(e) => setPassword(e.target.value)}
           className="h-8 min-w-[8rem] flex-[2]"
         />
@@ -124,12 +125,10 @@ function GmailCard() {
           disabled={busy || !email.trim() || !password.trim()}
           onClick={() => void onSave()}
         >
-          Save
-        </Button>
+          {tr("Save")}{" "}</Button>
         {configuredEmail ? (
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => void onRemove()}>
-            Remove
-          </Button>
+            {tr("Remove")}{" "}</Button>
         ) : null}
       </div>
       {status ? (
@@ -155,6 +154,7 @@ function GmailCard() {
  * implemented — no code path can post, like, or follow.
  */
 function SocialCard() {
+  const tr = useT();
   const [xToken, setXToken] = useState("");
   const [xConfigured, setXConfigured] = useState(false);
   const [status, setStatus] = useState("");
@@ -196,28 +196,26 @@ function SocialCard() {
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card/50 p-4">
       <div className="flex items-baseline justify-between gap-2">
-        <div className="text-sm font-medium">X / Twitter (read-only)</div>
+        <div className="text-sm font-medium">{tr("X / Twitter (read-only)")}</div>
         {xConfigured ? (
-          <div className="text-[10.5px] text-muted-foreground">configured</div>
+          <div className="text-[10.5px] text-muted-foreground">{tr("configured")}</div>
         ) : null}
       </div>
       <div className="text-[10.5px] text-muted-foreground">
-        Agent cannot post, like, or follow. Needs your developer{" "}
+        {tr("Agent cannot post, like, or follow. Needs your developer")}{" "}
         <button
           type="button"
-          title="Opens the X developer portal (create a project to get a Bearer token)"
+          title={tr("Opens the X developer portal (create a project to get a Bearer token)")}
           onClick={() => void openUrl("https://developer.x.com/en/portal/dashboard")}
           className="text-foreground/90 underline-offset-2 hover:underline"
         >
-          Bearer token
-        </button>
-        . Stored in your OS keychain.
-      </div>
+          {tr("Bearer token")}{" "}</button>
+        {tr(". Stored in your OS keychain.")}{" "}</div>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           type="password"
           value={xToken}
-          placeholder="Bearer token"
+          placeholder={tr("Bearer token")}
           onChange={(e) => setXToken(e.target.value)}
           className="h-8 min-w-[8rem] flex-[3]"
         />
@@ -227,12 +225,10 @@ function SocialCard() {
           disabled={busy || !xToken.trim()}
           onClick={() => void onSaveX()}
         >
-          Save
-        </Button>
+          {tr("Save")}{" "}</Button>
         {xConfigured ? (
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => void onRemoveX()}>
-            Remove
-          </Button>
+            {tr("Remove")}{" "}</Button>
         ) : null}
       </div>
       {status ? (

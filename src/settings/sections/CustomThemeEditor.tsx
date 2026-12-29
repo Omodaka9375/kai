@@ -19,6 +19,7 @@ import type { CustomUiTheme } from "@/modules/theme/customThemes";
 import { makeCustomTheme, sanitizeCustomCss } from "@/modules/theme/customThemes";
 import { useEffect, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 /** Palette slots exposed in the editor. CSS variable → human label. */
 const COLOR_FIELDS: ReadonlyArray<{ key: string; label: string }> = [
   { key: "--background", label: "Background" },
@@ -41,6 +42,7 @@ type Props = {
 };
 
 export function CustomThemeEditor({ open, existing, edit, onClose, onSave }: Props) {
+  const tr = useT();
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<"dark" | "light">("dark");
   const [css, setCss] = useState("");
@@ -94,11 +96,10 @@ export function CustomThemeEditor({ open, existing, edit, onClose, onSave }: Pro
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-xs">
-            Name
-            <input
+            {tr("Name")}{" "}<input
               value={label}
               onChange={(event) => setLabel(event.target.value)}
-              placeholder="Nightfall"
+              placeholder={tr("Nightfall")}
               className="rounded-md border bg-background px-2 py-1.5 text-sm"
             />
           </label>
@@ -128,7 +129,7 @@ export function CustomThemeEditor({ open, existing, edit, onClose, onSave }: Pro
                   <input
                     value={colors[field.key] ?? ""}
                     onChange={(event) => setField(field.key, event.target.value)}
-                    placeholder="#1a1b26"
+                    placeholder={tr("#1a1b26")}
                     className="w-full rounded-md border bg-background px-1.5 py-1 font-mono text-[11px]"
                   />
                 </span>
@@ -136,15 +137,14 @@ export function CustomThemeEditor({ open, existing, edit, onClose, onSave }: Pro
             ))}
           </div>
           <label className="flex flex-col gap-1 text-xs">
-            Custom CSS (optional — @import and external url() are blocked)
-            <textarea
+            {tr("Custom CSS (optional — @import and external url() are blocked)")}{" "}<textarea
               value={css}
               onChange={(event) => {
                 setCss(event.target.value);
                 setCssError(null);
               }}
               rows={5}
-              placeholder={":root:not(.light) { --radius: 0.4rem; }"}
+              placeholder={tr(":root:not(.light) { --radius: 0.4rem; }")}
               className="rounded-md border bg-background p-2 font-mono text-[11px]"
             />
           </label>
@@ -152,8 +152,7 @@ export function CustomThemeEditor({ open, existing, edit, onClose, onSave }: Pro
         </div>
         <DialogFooter>
           <Button variant="outline" className="h-8" onClick={onClose}>
-            Cancel
-          </Button>
+            {tr("Cancel")}{" "}</Button>
           <Button className="h-8" disabled={!label.trim()} onClick={save}>
             {edit ? "Save" : "Create"}
           </Button>

@@ -44,14 +44,14 @@ describe("fork discoverability", () => {
     // opacity-70 pin addressed is now covered by the session-menu entry and
     // tooltip. Scoped to ForkButton's own class string, not the whole file.
     const fork = chat.slice(
-      chat.indexOf('title="Fork: branch the conversation'),
+      chat.search(/title=(?:"Fork: branch the conversation|\{tr\("Fork: branch the conversation)/),
       chat.indexOf("function CommandSnippet"),
     );
     expect(fork).toContain("opacity-0 group-hover/msg:opacity-100");
   });
 
   it("the fork tooltip names the feature and cross-references Shadow", () => {
-    expect(chat).toContain('title="Fork: branch the conversation');
+    expect(chat).toMatch(/title=(?:"Fork: branch the conversation|\{tr\("Fork: branch the conversation)/);
     expect(chat).toContain("To isolate FILES, use Shadow mode");
   });
 
@@ -88,8 +88,9 @@ describe("shadow mode discoverability", () => {
     // The strip's buttons (copy-back / delete-copy) must never be renamed
     // "Merge" - that word belongs to the session menu's chat-merge action.
     const stripButtons = strip.slice(strip.indexOf("export function ShadowStrip"));
-    expect(stripButtons).toMatch(/>\n\s*Apply\n\s*<\/Button>/);
-    expect(stripButtons).toMatch(/>\n\s*Discard\n\s*<\/Button>/);
+    expect(stripButtons).toMatch(/\{tr\("Apply"\)\}/);
+    expect(stripButtons).toMatch(/\{tr\("Discard"\)\}/);
+    expect(stripButtons).not.toMatch(/\{tr\("Merge"\)\}/);
     expect(stripButtons).not.toMatch(/>\n\s*Merge\n\s*<\/Button>/);
   });
 });

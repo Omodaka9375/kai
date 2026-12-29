@@ -23,6 +23,7 @@ import { currentWorkspaceEnv } from "@/modules/workspace";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { segmentsFromCwd } from "./lib/pathUtils";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   cwd: string | null;
   filePath?: string | null;
@@ -42,6 +43,7 @@ function basename(path: string): string {
 }
 
 export function CwdBreadcrumb({ cwd, filePath, home, onCd }: Props) {
+  const tr = useT();
   // File mode: dir segments navigate; filename is the terminal leaf.
   if (filePath) {
     const dir = dirname(filePath);
@@ -84,7 +86,7 @@ export function CwdBreadcrumb({ cwd, filePath, home, onCd }: Props) {
 
   if (!cwd) {
     return (
-      <span className="text-xs text-muted-foreground/70">no directory</span>
+      <span className="text-xs text-muted-foreground/70">{tr("no directory")}</span>
     );
   }
 
@@ -171,6 +173,7 @@ function CurrentSegmentDropdown({
   path: string;
   onCd: (p: string) => void;
 }) {
+  const tr = useT();
   const showHidden = usePreferencesStore((s) => s.showHidden);
   const [open, setOpen] = useState(false);
   const [children, setChildren] = useState<string[] | null>(null);
@@ -206,8 +209,7 @@ function CurrentSegmentDropdown({
                 className="size-3"
                 strokeWidth={1.75}
               />
-              Home
-            </>
+              {tr("Home")}{" "}</>
           ) : (
             label
           )}
@@ -221,8 +223,7 @@ function CurrentSegmentDropdown({
       <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
         {children === null ? (
           <div className="px-2 py-1.5 text-xs text-muted-foreground">
-            Loading…
-          </div>
+            {tr("Loading…")}{" "}</div>
         ) : children.length === 0 ? (
           <div className="px-2 py-1.5 text-xs text-muted-foreground">
             {error ?? "No subfolders"}
@@ -256,6 +257,7 @@ function CollapsedSegments({
   segments: { fullPath: string; label: string; isHome: boolean }[];
   onCd: (p: string) => void;
 }) {
+  const tr = useT();
   return (
     <span className="contents md:hidden">
       <BreadcrumbItem>
@@ -263,7 +265,7 @@ function CollapsedSegments({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              title="Show hidden folders"
+              title={tr("Show hidden folders")}
               className="flex items-center rounded-sm px-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <HugeiconsIcon

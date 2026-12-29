@@ -2,9 +2,11 @@
 import { native } from "@/modules/ai/lib/native";
 import { useEffect, useState } from "react";
 import { DocxEditor } from "@betteroffice/docx-react";
+import { useT } from "@/modules/theme/locales";
 import "@betteroffice/docx-react/styles.css";
 
 export function DocxPreview({ path }: { path: string }) {
+  const tr = useT();
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,7 +28,7 @@ export function DocxPreview({ path }: { path: string }) {
     return <div role="alert" className="p-6 text-sm text-destructive">{error}</div>;
   }
   if (!bytes) {
-    return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Opening document…</div>;
+    return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">{tr("Opening document…")}</div>;
   }
   return (
     <div className="h-full min-h-0">

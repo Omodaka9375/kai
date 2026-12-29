@@ -12,6 +12,7 @@ import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleI
 import TerminalIcon from "@hugeicons/core-free-icons/TerminalIcon";
 import { useCallback, useMemo } from "react";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   /** Spawn a terminal tab (uses the current workspace cwd). */
   onNewTerminal: () => void;
@@ -46,6 +47,7 @@ export function StartPage({
   onNewPrivateTerminal,
   onNewApiTester,
 }: Props) {
+  const tr = useT();
   const openPanel = useChatStore((s) => s.openPanel);
   const panelOpen = useChatStore((s) => s.panelOpen);
   const focusInput = useChatStore((s) => s.focusInput);
@@ -150,9 +152,7 @@ export function StartPage({
             className="shrink-0"
           />
           <span>
-            Terminals spawn on demand — {IS_MAC ? "⌘T" : "Ctrl+T"} opens one
-            anytime.
-          </span>
+            {tr("Terminals spawn on demand —")}{" "}{IS_MAC ? "⌘T" : "Ctrl+T"} {tr("opens one anytime.")}{" "}</span>
         </div>
       </div>
     </div>

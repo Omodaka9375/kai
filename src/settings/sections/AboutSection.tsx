@@ -22,6 +22,7 @@ import {
   type HealthCounts,
 } from "../lib/diagnostics";
 
+import { useT } from "@/modules/theme/locales";
 const REPO_URL = "https://github.com/Omodaka9375/kai";
 const AUTHOR_URL = "https://github.com/Omodaka9375";
 const WEBSITE = "https://kaiide.com";
@@ -36,6 +37,7 @@ const PLATFORM_LABEL: Record<string, string> = {
 };
 
 export function AboutSection() {
+  const tr = useT();
   const [version, setVersion] = useState("");
   const [name, setName] = useState("Kai");
   const [build, setBuild] = useState("");
@@ -117,7 +119,7 @@ export function AboutSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      <SectionHeader title="About" description="" />
+      <SectionHeader title={tr("About")} description="" />
 
       <div className="flex items-center gap-4 rounded-xl border border-border/60 bg-card/60 p-5">
         <img src="/logo.png" alt="" className="size-12" draggable={false} />
@@ -126,24 +128,23 @@ export function AboutSection() {
             {name}
           </span>
           <span className="text-[11px] text-muted-foreground">
-            Open-source AI-native terminal emulator
-          </span>
+            {tr("Open-source AI-native terminal emulator")}{" "}</span>
           <span className="mt-1 font-mono text-[11px] text-muted-foreground">
-            v{version || "—"}
+            {tr("v")}{version || "—"}
           </span>
         </div>
       </div>
 
       <dl className="grid grid-cols-[110px_1fr] gap-y-2.5 text-[12px]">
-        <dt className="text-muted-foreground">Build</dt>
+        <dt className="text-muted-foreground">{tr("Build")}</dt>
         <dd className="font-mono text-[11.5px]">
           {build ? `${build} · v${version}` : `v${version}`}
         </dd>
 
-        <dt className="text-muted-foreground">License</dt>
-        <dd>Apache 2.0</dd>
+        <dt className="text-muted-foreground">{tr("License")}</dt>
+        <dd>{tr("Apache 2.0")}</dd>
 
-        <dt className="text-muted-foreground">Website</dt>
+        <dt className="text-muted-foreground">{tr("Website")}</dt>
         <dd>
           <button
             type="button"
@@ -151,11 +152,10 @@ export function AboutSection() {
             className="inline-flex items-center gap-1.5 rounded-md text-[12px] underline-offset-2 hover:text-foreground hover:underline"
           >
             <HugeiconsIcon icon={Globe02Icon} size={12} strokeWidth={1.75} />
-            kaiide.com
-          </button>
+            {tr("kaiide.com")}{" "}</button>
         </dd>
 
-        <dt className="text-muted-foreground">Author</dt>
+        <dt className="text-muted-foreground">{tr("Author")}</dt>
         <dd>
           <button
             type="button"
@@ -163,17 +163,15 @@ export function AboutSection() {
             className="inline-flex items-center gap-1.5 rounded-md text-[12px] underline-offset-2 hover:text-foreground hover:underline"
           >
             <HugeiconsIcon icon={GithubIcon} size={12} strokeWidth={1.75} />
-            Omodaka9375
-          </button>
+            {tr("Omodaka9375")}{" "}</button>
         </dd>
       </dl>
 
       {hc && (
         <dl className="grid grid-cols-[110px_1fr] gap-y-2.5 text-[12px]">
-          <dt className="text-muted-foreground">Uptime</dt>
+          <dt className="text-muted-foreground">{tr("Uptime")}</dt>
           <dd className="font-mono text-[11.5px]">
-            {Math.floor(hc.uptimeSecs / 3600)}h {Math.floor((hc.uptimeSecs % 3600) / 60)}m
-          </dd>
+            {Math.floor(hc.uptimeSecs / 3600)}{tr("h")}{" "}{Math.floor((hc.uptimeSecs % 3600) / 60)}{tr("m")}{" "}</dd>
         </dl>
       )}
 
@@ -186,7 +184,7 @@ export function AboutSection() {
               onClick={() => void updater.install()}
               className="gap-1.5"
             >
-              Install update ({updater.status.update.version})
+              {tr("Install update (")}{updater.status.update.version})
             </Button>
           ) : updater.status.kind === "manual-available" ? (
             <Button
@@ -195,19 +193,18 @@ export function AboutSection() {
               onClick={() => void openUrl(updater.status.kind === "manual-available" ? updater.status.info.releaseUrl : REPO_URL)}
               className="gap-1.5"
             >
-              Download v{updater.status.info.version}
+              {tr("Download v")}{updater.status.info.version}
             </Button>
           ) : updater.status.kind === "downloading" ? (
             <Button variant="outline" size="sm" disabled className="gap-1.5">
               <HugeiconsIcon icon={RefreshIcon} size={12} strokeWidth={1.75} className="animate-spin" />
-              Downloading{updater.status.contentLength
+              {tr("Downloading")}{updater.status.contentLength
                 ? ` ${Math.round((updater.status.downloaded / updater.status.contentLength) * 100)}%`
                 : "…"}
             </Button>
           ) : updater.status.kind === "ready" ? (
             <Button variant="outline" size="sm" disabled className="gap-1.5">
-              Restarting…
-            </Button>
+              {tr("Restarting…")}{" "}</Button>
           ) : (
             <Button
               variant="outline"
@@ -228,8 +225,7 @@ export function AboutSection() {
           )}
           {(updater.status.kind === "available" || updater.status.kind === "manual-available") && (
             <Button variant="ghost" size="sm" onClick={updater.dismiss}>
-              Dismiss
-            </Button>
+              {tr("Dismiss")}{" "}</Button>
           )}
           <Button
             variant="outline"
@@ -238,19 +234,17 @@ export function AboutSection() {
             className="gap-1.5"
           >
             <HugeiconsIcon icon={Clock01Icon} size={12} strokeWidth={1.75} />
-            Changelog
-          </Button>
+            {tr("Changelog")}{" "}</Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => void reportIssue()}
             disabled={reporting}
-            title="Open a new GitHub issue with logs pre-attached"
+            title={tr("Open a new GitHub issue with logs pre-attached")}
             className="gap-1.5"
           >
             <HugeiconsIcon icon={Alert02Icon} size={12} strokeWidth={1.75} />
-            Report an issue
-          </Button>
+            {tr("Report an issue")}{" "}</Button>
           <Button
             variant="outline"
             size="sm"
@@ -258,8 +252,7 @@ export function AboutSection() {
             className="gap-1.5"
           >
             <HugeiconsIcon icon={GithubIcon} size={12} strokeWidth={1.75} />
-            View on GitHub
-          </Button>
+            {tr("View on GitHub")}{" "}</Button>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -267,10 +260,9 @@ export function AboutSection() {
             size="sm"
             onClick={() => void copyDiagnostics()}
             disabled={reporting}
-            title="Copy a redacted diagnostic bundle to the clipboard"
+            title={tr("Copy a redacted diagnostic bundle to the clipboard")}
           >
-            Copy diagnostics
-          </Button>
+            {tr("Copy diagnostics")}{" "}</Button>
         </div>
         {updater.status.kind === "error" && (
           <p className="text-[11px] text-destructive">{updater.status.message}</p>

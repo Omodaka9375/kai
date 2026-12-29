@@ -4,6 +4,7 @@ import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import { useMcpStore } from "@/modules/ai/store/mcpStore";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Statusbar warning pill for MCP servers that are DOWN: enabled in config
  * but in `error` state (failed connect, connect timeout, or a stdio process
@@ -12,6 +13,7 @@ import { useMcpStore } from "@/modules/ai/store/mcpStore";
  * Click deep-links to Settings → MCP where reconnect lives.
  */
 export function McpStatusPill() {
+  const tr = useT();
   const servers = useMcpStore((s) => s.servers);
   const statuses = useMcpStore((s) => s.statuses);
 
@@ -31,8 +33,7 @@ export function McpStatusPill() {
         >
           <HugeiconsIcon icon={Alert02Icon} size={11} strokeWidth={2} />
           <span>
-            MCP: {down.length} down
-          </span>
+            {tr("MCP:")}{" "}{down.length} {tr("down")}{" "}</span>
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-72 text-[11px] leading-relaxed">

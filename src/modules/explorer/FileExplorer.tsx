@@ -39,6 +39,7 @@ import { useGlobalShortcuts } from "@/modules/shortcuts";
 import { useProjectRuntime } from "@/modules/workspace";
 import { cn } from "@/lib/utils";
 
+import { useT } from "@/modules/theme/locales";
 export type FileExplorerHandle = {
   focus: () => void;
   isFocused: () => boolean;
@@ -162,6 +163,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
     },
     ref,
   ) {
+  const tr = useT();
     const tree = useFileTree(rootPath, { onPathRenamed, onPathDeleted });
     const runtime = useProjectRuntime();
     const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -464,8 +466,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
             className="text-muted-foreground"
           />
           <div className="text-xs text-muted-foreground">
-            No current directory
-          </div>
+            {tr("No current directory")}{" "}</div>
         </div>
       );
     }
@@ -605,8 +606,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
             size="icon"
             className="size-6 text-muted-foreground hover:text-foreground"
             onClick={() => setIsSearchOpen((v) => !v)}
-            title="Search files"
-            aria-label="Search files"
+            title={tr("Search files")}
+            aria-label={tr("Search files")}
           >
             <HugeiconsIcon icon={Search01Icon} size={13} strokeWidth={2} />
           </Button>
@@ -616,7 +617,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
             size="icon"
             className="size-6 text-muted-foreground hover:text-foreground"
             onClick={() => tree.beginCreate(rootPath, "file")}
-            title="New file"
+            title={tr("New file")}
           >
             <HugeiconsIcon icon={FileAddIcon} size={13} strokeWidth={2} />
           </Button>
@@ -625,7 +626,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
             size="icon"
             className="size-6 text-muted-foreground hover:text-foreground"
             onClick={() => tree.beginCreate(rootPath, "dir")}
-            title="New folder"
+            title={tr("New folder")}
           >
             <HugeiconsIcon icon={FolderAddIcon} size={13} strokeWidth={2} />
           </Button>
@@ -634,7 +635,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
             size="icon"
             className="size-6 text-muted-foreground hover:text-foreground"
             onClick={() => tree.refreshAll()}
-            title="Refresh"
+            title={tr("Refresh")}
           >
             <HugeiconsIcon icon={Refresh01Icon} size={12} strokeWidth={2} />
           </Button>
@@ -687,8 +688,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
                 ) : null}
                 {root?.status === "loading" && (
                   <div className="px-3 py-2 text-[11px] text-muted-foreground">
-                    Loading…
-                  </div>
+                    {tr("Loading…")}{" "}</div>
                 )}
                 {root?.status === "error" && (
                   <div className="px-3 py-2 text-[11px] text-destructive">
@@ -738,41 +738,35 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(
                   className={COMPACT_ITEM}
                   onSelect={() => onRevealInTerminal(rootPath)}
                 >
-                  Open in Terminal
-                </ContextMenuItem>
+                  {tr("Open in Terminal")}{" "}</ContextMenuItem>
               )}
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => void revealInFinder(rootPath)}
               >
-                Reveal in Finder
-              </ContextMenuItem>
+                {tr("Reveal in Finder")}{" "}</ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => tree.beginCreate(rootPath, "file")}
               >
-                New File
-              </ContextMenuItem>
+                {tr("New File")}{" "}</ContextMenuItem>
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => tree.beginCreate(rootPath, "dir")}
               >
-                New Folder
-              </ContextMenuItem>
+                {tr("New Folder")}{" "}</ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => void copyToClipboard(rootPath)}
               >
-                Copy Path
-              </ContextMenuItem>
+                {tr("Copy Path")}{" "}</ContextMenuItem>
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => tree.refreshAll()}
               >
-                Refresh
-              </ContextMenuItem>
+                {tr("Refresh")}{" "}</ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu>
         ) : null}

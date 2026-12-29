@@ -13,6 +13,7 @@ import {
 } from "@/modules/workspace/workspaceTrust";
 import { sandboxRunnerAvailable, subscribeSandboxChanged } from "../lib/sandbox";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Untrusted-project banner (2026-11-25 per-project trust toggle): the AI
  * window of a project the user has not yet trusted shows this strip above
@@ -63,6 +64,7 @@ function useSandboxRunnerAvailable(projectId: string | null): boolean | null {
 }
 
 export function TrustStrip() {
+  const tr = useT();
   const items = useProjectRailItems();
   const activeItem = items.find((i) => i.active) ?? null;
   useSyncExternalStore(subscribeWorkspaceTrust, getWorkspaceTrustVersion);
@@ -81,8 +83,7 @@ export function TrustStrip() {
         className="shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-        Untrusted project
-      </span>
+        {tr("Untrusted project")}{" "}</span>
       <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
         {noSandbox
           ? IS_LINUX
@@ -96,16 +97,14 @@ export function TrustStrip() {
           onClick={() => void openSettingsWindow("sandbox")}
           className="shrink-0 rounded border border-border bg-background px-2 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:bg-accent"
         >
-          Install sandbox
-        </button>
+          {tr("Install sandbox")}{" "}</button>
       )}
       <button
         type="button"
         onClick={() => trustWorkspace(activeItem.id)}
         className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
       >
-        Trust this project
-      </button>
+        {tr("Trust this project")}{" "}</button>
     </div>
   );
 }
@@ -119,6 +118,7 @@ export function TrustStrip() {
  * projects show nothing.
  */
 export function CardTrustStrip({ projectId }: { projectId: string }) {
+  const tr = useT();
   useSyncExternalStore(subscribeWorkspaceTrust, getWorkspaceTrustVersion);
   const noSandbox = useSandboxRunnerAvailable(projectId) === false;
   const hydrated = isWorkspaceTrustHydrated();
@@ -133,8 +133,7 @@ export function CardTrustStrip({ projectId }: { projectId: string }) {
         className="shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span className="shrink-0 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300">
-        Untrusted
-      </span>
+        {tr("Untrusted")}{" "}</span>
       <span className="min-w-0 flex-1 truncate text-[9.5px] leading-none text-muted-foreground">
         {noSandbox
           ? IS_LINUX
@@ -147,8 +146,7 @@ export function CardTrustStrip({ projectId }: { projectId: string }) {
         onClick={() => trustWorkspace(projectId)}
         className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-px text-[10px] font-medium leading-tight text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
       >
-        Trust
-      </button>
+        {tr("Trust")}{" "}</button>
     </div>
   );
 }

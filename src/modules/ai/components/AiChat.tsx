@@ -61,6 +61,7 @@ import {
   type ContextChip,
 } from "../lib/chatText";
 
+import { useT } from "@/modules/theme/locales";
 /** Render an error display string with any http(s) URL rendered as a clickable
  *  link (opens in the system browser via the opener plugin). Long URL text
  *  otherwise stretches the message bubble; we wrap the link and break it. */
@@ -93,6 +94,7 @@ function renderErrorWithLinks(text: string): ReactNode {
 }
 
 function ForkButton({ messageIndex }: { messageIndex: number }) {
+  const tr = useT();
   const forkSession = useChatStore((s) => s.forkSession);
   const [forking, setForking] = useState(false);
   const onClick = () => {
@@ -105,7 +107,7 @@ function ForkButton({ messageIndex }: { messageIndex: number }) {
       type="button"
       onClick={onClick}
       disabled={forking}
-      title="Fork: branch the conversation from this message into a new chat — same project files. (To isolate FILES, use Shadow mode in the session menu.)"
+      title={tr("Fork: branch the conversation from this message into a new chat — same project files. (To isolate FILES, use Shadow mode in the session menu.)")}
       className="shrink-0 size-6 flex items-center justify-center rounded-md border border-border/40 bg-background/50 text-muted-foreground opacity-0 group-hover/msg:opacity-100 transition-[opacity,color,background-color] hover:bg-accent hover:text-foreground shadow-sm"
     >
       <HugeiconsIcon icon={GitForkIcon} size={13} strokeWidth={1.75} />
@@ -114,6 +116,7 @@ function ForkButton({ messageIndex }: { messageIndex: number }) {
 }
 
 function CopyButton({ getText }: { getText: () => string }) {
+  const tr = useT();
   const [copied, setCopied] = useState(false);
   const onClick = () => {
     // Compute the text lazily — stripping leaked tokens over every text part
@@ -130,7 +133,7 @@ function CopyButton({ getText }: { getText: () => string }) {
     <button
       type="button"
       onClick={onClick}
-      title="Copy message content"
+      title={tr("Copy message content")}
       className="shrink-0 size-6 flex items-center justify-center rounded-md border border-border/40 bg-background/50 text-muted-foreground opacity-0 group-hover/msg:opacity-100 transition-[opacity,color,background-color] hover:bg-accent hover:text-foreground shadow-sm"
     >
       {copied ? (
@@ -181,6 +184,7 @@ const ContextChips = memo(function ContextChips({
 }: {
   chips: ContextChip[];
 }) {
+  const tr = useT();
   return (
     <div className="mb-1 flex flex-wrap gap-1">
       {chips.map((c, i) => {
@@ -197,7 +201,7 @@ const ContextChips = memo(function ContextChips({
                 <span className="font-semibold text-primary/90">{c.author}</span>
                 <span className="ml-1.5 text-muted-foreground">{c.excerpt}</span>
               </span>
-              {c.lines > 1 ? <span className="shrink-0 opacity-70">{c.lines}L</span> : null}
+              {c.lines > 1 ? <span className="shrink-0 opacity-70">{c.lines}{tr("L")}</span> : null}
             </span>
           );
         }
@@ -209,7 +213,7 @@ const ContextChips = memo(function ContextChips({
             {chipIcon(c)}
             <span className="font-medium text-foreground">{chipLabel(c)}</span>
             {"lines" in c && c.lines > 0 ? (
-              <span className="opacity-70">· {c.lines}L</span>
+              <span className="opacity-70">· {c.lines}{tr("L")}</span>
             ) : null}
           </span>
         );
@@ -310,6 +314,7 @@ export function AiChatView({
   sessionId,
   hideThinking = false,
 }: Props) {
+  const tr = useT();
   const scrollCtx = useRef<StickToBottomContext | null>(null);
   const baseWindow = compact ? TRANSCRIPT_WINDOW_COMPACT : TRANSCRIPT_WINDOW_FULL;
   const [visibleLimit, setVisibleLimit] = useState(baseWindow);
@@ -578,8 +583,8 @@ export function AiChatView({
             // empty state keeps filling (and centering in) the transcript
             // area the way the old early-return did.
             className="flex-1"
-            title="Ask anything"
-            description="Explain command output, fix errors, generate snippets, or run a task."
+            title={tr("Ask anything")}
+            description={tr("Explain command output, fix errors, generate snippets, or run a task.")}
           />
         )}
         {windowStart > 0 && (
@@ -590,8 +595,7 @@ export function AiChatView({
             }
             className="mx-auto my-1 rounded-md border border-border/50 bg-muted/30 px-2.5 py-1 text-[10.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
-            Show earlier messages ({windowStart} hidden)
-          </button>
+            {tr("Show earlier messages (")}{windowStart} {tr("hidden)")}{" "}</button>
         )}
         {visibleMessages.map((m, relIdx) => {
           const idx = windowStart + relIdx;
@@ -673,7 +677,7 @@ export function AiChatView({
         {summarizing && (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Spinner />
-            <span>Compressing context…</span>
+            <span>{tr("Compressing context…")}</span>
           </div>
         )}
         {showSpinner && (
@@ -691,8 +695,7 @@ export function AiChatView({
                 onClick={onContinue}
                 className="ml-1 rounded-md border border-border/60 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
               >
-                Continue
-              </button>
+                {tr("Continue")}{" "}</button>
             )}
           </div>
         )}
@@ -701,7 +704,7 @@ export function AiChatView({
         )}
         {error && (
           <div className="max-w-full overflow-hidden rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            <div className="font-medium">Something went wrong.</div>
+            <div className="font-medium">{tr("Something went wrong.")}</div>
             <div className="mt-0.5 whitespace-pre-wrap break-words leading-relaxed opacity-90">
               {renderErrorWithLinks(errorDisplay)}
             </div>
@@ -714,15 +717,13 @@ export function AiChatView({
                 }}
                 className="rounded-md border border-destructive/50 px-2 py-0.5 font-medium transition-colors hover:bg-destructive/15"
               >
-                Retry
-              </button>
+                {tr("Retry")}{" "}</button>
               <button
                 type="button"
                 onClick={clearError}
                 className="underline opacity-80 hover:opacity-100"
               >
-                Dismiss
-              </button>
+                {tr("Dismiss")}{" "}</button>
             </div>
           </div>
         )}
@@ -753,6 +754,7 @@ const CompactionNotice = memo(function CompactionNotice({
   kind?: "elide" | "memo-fold";
   onDismiss: () => void;
 }) {
+  const tr = useT();
   return (
     <div className="flex items-center gap-2 rounded-md border border-border/40 bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-amber-500/80" />
@@ -766,8 +768,7 @@ const CompactionNotice = memo(function CompactionNotice({
         onClick={onDismiss}
         className="text-[10.5px] underline opacity-70 hover:opacity-100"
       >
-        Dismiss
-      </button>
+        {tr("Dismiss")}{" "}</button>
     </div>
   );
 });
@@ -885,6 +886,7 @@ const SummaryNotice = memo(function SummaryNotice({
   onDismiss: () => void;
   text?: string;
 }) {
+  const tr = useT();
   return (
     <div className="flex items-center gap-2 rounded-md border border-border/40 bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-blue-500/80" />
@@ -896,8 +898,7 @@ const SummaryNotice = memo(function SummaryNotice({
         onClick={onDismiss}
         className="text-[10.5px] underline opacity-70 hover:opacity-100"
       >
-        Dismiss
-      </button>
+        {tr("Dismiss")}{" "}</button>
     </div>
   );
 });
@@ -907,18 +908,17 @@ const ContinueRow = memo(function ContinueRow({
 }: {
   onContinue: () => void;
 }) {
+  const tr = useT();
   return (
     <div className="flex items-center gap-2 rounded-md border border-border/50 bg-card/60 px-2.5 py-1.5 text-[11px]">
       <span className="flex-1 text-muted-foreground">
-        Hit the step limit. Continue to keep going.
-      </span>
+        {tr("Hit the step limit. Continue to keep going.")}{" "}</span>
       <button
         type="button"
         onClick={onContinue}
         className="rounded-md border border-border/60 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
       >
-        Continue
-      </button>
+        {tr("Continue")}{" "}</button>
     </div>
   );
 });
@@ -1009,6 +1009,7 @@ function UserImageParts({
 }: {
   parts: { type: "file"; url: string; mediaType: string }[];
 }) {
+  const tr = useT();
   return (
     <div className="flex flex-col gap-1.5 mb-2 max-w-sm">
       {parts.map((p, idx) =>
@@ -1031,13 +1032,12 @@ function UserImageParts({
               size={14}
               strokeWidth={1.8}
             />
-            Image attachment (not stored across restarts)
-          </div>
+            {tr("Image attachment (not stored across restarts)")}{" "}</div>
         ) : (
           <img
             key={idx}
             src={p.url}
-            alt="User upload"
+            alt={tr("User upload")}
             className="rounded-lg max-h-48 object-contain"
             draggable={false}
           />
@@ -1432,11 +1432,12 @@ export function buildPartGroups(
  *  with visibility (the compositor pauses the animation for hidden windows;
  *  prefers-reduced-motion freezes it to a static row in globals.css). */
 export function ThinkingDots() {
+  const tr = useT();
   return (
     <span
       className="kai-typing-dots inline-flex items-center gap-1.5 text-muted-foreground/70 select-none"
       role="status"
-      aria-label="Assistant is thinking"
+      aria-label={tr("Assistant is thinking")}
     >
       <span />
       <span />
@@ -1471,6 +1472,7 @@ const ToolGroup = memo(function ToolGroup({
   toolName: string;
   parts: AnyPart[];
 }) {
+  const tr = useT();
   const { label, Icon } = useMemo(() => toolVisualMeta(toolName), [toolName]);
   return (
     <Collapsible className="group/call overflow-hidden rounded-md border border-border/50 bg-card/50">
@@ -1498,7 +1500,7 @@ const ToolGroup = memo(function ToolGroup({
         />
         <span className="shrink-0 font-medium text-foreground">{label}</span>
         <span className="shrink-0 text-[11px] text-muted-foreground">
-          {"\u00D7"}
+          {tr("×")}
           {parts.length}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1 group-data-[state=open]/call:invisible">
@@ -1548,6 +1550,7 @@ const ToolGroup = memo(function ToolGroup({
 });
 
 const ReadGroup = memo(function ReadGroup({ parts }: { parts: AnyPart[] }) {
+  const tr = useT();
   const paths = useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
@@ -1587,9 +1590,9 @@ const ReadGroup = memo(function ReadGroup({ parts }: { parts: AnyPart[] }) {
           strokeWidth={1.75}
           className="shrink-0 text-muted-foreground"
         />
-        <span className="shrink-0 font-medium text-foreground">Read</span>
+        <span className="shrink-0 font-medium text-foreground">{tr("Read")}</span>
         <span className="shrink-0 text-[11px] text-muted-foreground">
-          {count} file{count === 1 ? "" : "s"}
+          {count} {tr("file")}{count === 1 ? "" : "s"}
         </span>
         {paths.length > 0 ? (
           <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground/80 group-data-[state=open]/read:invisible">
@@ -1640,6 +1643,7 @@ const PartAppear = memo(function PartAppear({
 });
 
 const ReadRow = memo(function ReadRow({ part }: { part: AnyPart }) {
+  const tr = useT();
   const path = readPathFromPart(part);
   const state = (part as { state?: string }).state ?? "";
   const isError = state === "output-error";
@@ -1668,7 +1672,7 @@ const ReadRow = memo(function ReadRow({ part }: { part: AnyPart }) {
         strokeWidth={1.75}
         className="shrink-0 text-muted-foreground"
       />
-      <span className="shrink-0 font-medium text-foreground">Read</span>
+      <span className="shrink-0 font-medium text-foreground">{tr("Read")}</span>
       <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
         {path ?? ""}
       </span>
@@ -1876,6 +1880,7 @@ const RenderedTool = memo(function RenderedTool({
   /** Owning session: the approval card must read ITS Ask/Allow mode. */
   sessionId?: string;
 }) {
+  const tr = useT();
   const toolName =
     part.type === "dynamic-tool"
       ? part.toolName
@@ -1929,7 +1934,7 @@ const RenderedTool = memo(function RenderedTool({
   ) {
     return (
       <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-        {toolName === "generate_video" ? "Video" : "Image"} generation failed: {String((mediaOutput as { error: string }).error)}
+        {toolName === "generate_video" ? "Video" : "Image"} {tr("generation failed:")}{" "}{String((mediaOutput as { error: string }).error)}
       </div>
     );
   }
@@ -1944,7 +1949,7 @@ const RenderedTool = memo(function RenderedTool({
       <div className="flex items-center gap-2 rounded-lg border border-border/40 bg-card/60 px-3 py-2.5 text-xs text-muted-foreground">
         <Spinner />
         <span className="truncate">
-          Generating {g.kind} via {g.providerLabel ?? g.provider}…
+          {tr("Generating")}{" "}{g.kind} {tr("via")}{" "}{g.providerLabel ?? g.provider}…
         </span>
       </div>
     );
@@ -2023,6 +2028,7 @@ function ModelSwitchDivider({
   from: string;
   to: string;
 }) {
+  const tr = useT();
   const label = `${modelDisplayName(from)} → ${modelDisplayName(to)}`;
   return (
     <div
@@ -2032,7 +2038,7 @@ function ModelSwitchDivider({
       data-model-switch={to}
     >
       <span className="h-px flex-1 bg-border/60" />
-      <span>Model switched: {label}</span>
+      <span>{tr("Model switched:")}{" "}{label}</span>
       <span className="h-px flex-1 bg-border/60" />
     </div>
   );

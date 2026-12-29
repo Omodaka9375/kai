@@ -35,7 +35,7 @@ describe("Assistant panel ↔ picker wiring", () => {
   });
 
   it("renders the picker inside a SettingRow titled Model", () => {
-    expect(panel).toMatch(/title="Model"/);
+    expect(panel).toMatch(/title=(?:"Model"|\{tr\("Model"\)\})/);
   });
 });
 

@@ -19,6 +19,7 @@ import {
   useState,
 } from "react";
 
+import { useT } from "@/modules/theme/locales";
 const TERM_DECORATIONS = {
   matchBackground: "#515c6a",
   activeMatchBackground: "#d18616",
@@ -45,6 +46,7 @@ type Props = {
 
 export const SearchInline = forwardRef<SearchInlineHandle, Props>(
   function SearchInline({ target, compact }, ref) {
+  const tr = useT();
     const [q, setQ] = useState("");
     const [replaceText, setReplaceText] = useState("");
     const [showReplace, setShowReplace] = useState(false);
@@ -299,7 +301,7 @@ export const SearchInline = forwardRef<SearchInlineHandle, Props>(
                   {isEditor && q && matchCount !== null && (
                     <span
                       className="tabular-nums text-[10px] text-muted-foreground/70"
-                      title="Matches"
+                      title={tr("Matches")}
                     >
                       {matchCount >= 1000 ? "999+" : matchCount}
                     </span>
@@ -310,15 +312,14 @@ export const SearchInline = forwardRef<SearchInlineHandle, Props>(
                         type="button"
                         onClick={() => setCaseSensitive((v) => !v)}
                         className={`rounded p-0.5 text-[10px] font-bold transition-colors ${caseSensitive ? "bg-foreground/10 text-foreground" : "text-muted-foreground/60 hover:text-muted-foreground"}`}
-                        title="Case sensitive"
+                        title={tr("Case sensitive")}
                       >
-                        Aa
-                      </button>
+                        {tr("Aa")}{" "}</button>
                       <button
                         type="button"
                         onClick={() => setUseRegexp((v) => !v)}
                         className={`rounded p-0.5 text-[10px] font-bold transition-colors ${useRegexp ? "bg-foreground/10 text-foreground" : "text-muted-foreground/60 hover:text-muted-foreground"}`}
-                        title="Regex"
+                        title={tr("Regex")}
                       >
                         .*
                       </button>
@@ -326,7 +327,7 @@ export const SearchInline = forwardRef<SearchInlineHandle, Props>(
                         type="button"
                         onClick={() => setShowReplace((v) => !v)}
                         className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground"
-                        title="Toggle replace"
+                        title={tr("Toggle replace")}
                       >
                         <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2} className="rotate-45" />
                       </button>
@@ -341,7 +342,7 @@ export const SearchInline = forwardRef<SearchInlineHandle, Props>(
                         inputRef.current?.focus();
                       }}
                       className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      aria-label="Clear search"
+                      aria-label={tr("Clear search")}
                     >
                       <HugeiconsIcon icon={Cancel01Icon} size={11} strokeWidth={2} />
                     </button>
@@ -355,7 +356,7 @@ export const SearchInline = forwardRef<SearchInlineHandle, Props>(
                   <Input
                     ref={replaceInputRef}
                     value={replaceText}
-                    placeholder="Replace"
+                    placeholder={tr("Replace")}
                     className="h-7 w-full bg-muted/80 pr-20 pl-2 text-[13px]! placeholder:text-muted-foreground/70 focus-visible:ring-0"
                     onChange={(e) => {
                       setReplaceText(e.target.value);
@@ -377,18 +378,16 @@ export const SearchInline = forwardRef<SearchInlineHandle, Props>(
                       type="button"
                       onClick={handleReplaceNext}
                       className="rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                      title="Replace next"
+                      title={tr("Replace next")}
                     >
-                      Replace
-                    </button>
+                      {tr("Replace")}{" "}</button>
                     <button
                       type="button"
                       onClick={handleReplaceAll}
                       className="rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                      title="Replace all"
+                      title={tr("Replace all")}
                     >
-                      All
-                    </button>
+                      {tr("All")}{" "}</button>
                   </div>
                 </div>
               )}

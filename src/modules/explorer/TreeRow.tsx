@@ -22,6 +22,7 @@ import type { useFileTree } from "./lib/useFileTree";
 import { native } from "@/modules/ai/lib/native";
 import { IS_WINDOWS } from "@/lib/platform";
 
+import { useT } from "@/modules/theme/locales";
 type Tree = ReturnType<typeof useFileTree>;
 
 export type EntryRowProps = {
@@ -48,6 +49,7 @@ export type EntryRowProps = {
 };
 
 function EntryRowImpl(props: EntryRowProps) {
+  const tr = useT();
   const {
     path,
     name,
@@ -185,8 +187,7 @@ function EntryRowImpl(props: EntryRowProps) {
               className={COMPACT_ITEM}
               onSelect={() => void copyToClipboard(selectedPaths.join("\n"))}
             >
-              Copy Paths
-            </ContextMenuItem>
+              {tr("Copy Paths")}{" "}</ContextMenuItem>
             <ContextMenuItem
               className={COMPACT_ITEM}
               onSelect={() =>
@@ -195,8 +196,7 @@ function EntryRowImpl(props: EntryRowProps) {
                 )
               }
             >
-              Copy Relative Paths
-            </ContextMenuItem>
+              {tr("Copy Relative Paths")}{" "}</ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
               className={COMPACT_ITEM}
@@ -223,8 +223,7 @@ function EntryRowImpl(props: EntryRowProps) {
                 className={COMPACT_ITEM}
                 onSelect={() => onOpenFile(path, true)}
               >
-                Open
-              </ContextMenuItem>
+                {tr("Open")}{" "}</ContextMenuItem>
             )}
             {!isDir && /\.(html|htm)$/i.test(name) && onOpenPreview && (
               <ContextMenuItem
@@ -241,64 +240,55 @@ function EntryRowImpl(props: EntryRowProps) {
                   }
                 }}
               >
-                Open in Live Preview
-              </ContextMenuItem>
+                {tr("Open in Live Preview")}{" "}</ContextMenuItem>
             )}
             {!isDir && /\.(?:md|markdown|mmd|mermaid)$/i.test(name) && onPreviewMarkdown && (
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => onPreviewMarkdown(path)}
               >
-                Preview
-              </ContextMenuItem>
+                {tr("Preview")}{" "}</ContextMenuItem>
             )}
             {isDir && onRevealInTerminal && (
               <ContextMenuItem
                 className={COMPACT_ITEM}
                 onSelect={() => onRevealInTerminal(path)}
               >
-                Open in Terminal
-              </ContextMenuItem>
+                {tr("Open in Terminal")}{" "}</ContextMenuItem>
             )}
             <ContextMenuItem
               className={COMPACT_ITEM}
               onSelect={() => void revealInFinder(path)}
             >
-              Reveal in Finder
-            </ContextMenuItem>
+              {tr("Reveal in Finder")}{" "}</ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
               className={COMPACT_ITEM}
               onSelect={() => tree.beginCreate(createTarget, "file")}
             >
-              New File
-            </ContextMenuItem>
+              {tr("New File")}{" "}</ContextMenuItem>
             <ContextMenuItem
               className={COMPACT_ITEM}
               onSelect={() => tree.beginCreate(createTarget, "dir")}
             >
-              New Folder
-            </ContextMenuItem>
+              {tr("New Folder")}{" "}</ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
               className={COMPACT_ITEM}
               onSelect={() => void copyToClipboard(path)}
             >
-              Copy Path
-            </ContextMenuItem>
+              {tr("Copy Path")}{" "}</ContextMenuItem>
             <ContextMenuItem
               className={COMPACT_ITEM}
               onSelect={() => void copyToClipboard(relativePath(rootPath, path))}
             >
-              Copy Relative Path
-            </ContextMenuItem>
+              {tr("Copy Relative Path")}{" "}</ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
               className={COMPACT_ITEM}
               onSelect={() => onAttachToAgent?.(path)}
             >
-              Attach to Agent
-            </ContextMenuItem>
+              {tr("Attach to Agent")}{" "}</ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
               className={COMPACT_ITEM}

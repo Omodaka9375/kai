@@ -5,6 +5,7 @@ import { useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { saveMediaViaDialog } from "../lib/media/save";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   /** Base64 data URI or blob URL. */
   src: string;
@@ -15,6 +16,7 @@ type Props = {
 
 /** Fullscreen overlay for images and videos. */
 export function MediaLightbox({ src, alt, kind, onClose }: Props) {
+  const tr = useT();
   const onKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -77,7 +79,7 @@ export function MediaLightbox({ src, alt, kind, onClose }: Props) {
             type="button"
             onClick={() => void download()}
             className="flex size-8 items-center justify-center rounded-full bg-black/60 text-white/80 transition-colors hover:bg-black/80 hover:text-white"
-            title="Download"
+            title={tr("Download")}
           >
             <HugeiconsIcon icon={Download04Icon} size={16} strokeWidth={2} />
           </button>
@@ -85,7 +87,7 @@ export function MediaLightbox({ src, alt, kind, onClose }: Props) {
             type="button"
             onClick={onClose}
             className="flex size-8 items-center justify-center rounded-full bg-black/60 text-white/80 transition-colors hover:bg-black/80 hover:text-white"
-            title="Close"
+            title={tr("Close")}
           >
             <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={2} />
           </button>

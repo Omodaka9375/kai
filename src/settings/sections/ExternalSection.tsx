@@ -24,6 +24,7 @@ import { ToolAllowlistPicker } from "../components/ToolAllowlistPicker";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { cn } from "@/lib/utils";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Assistant — the personal-assistant channels panel. v1: Telegram.
  *
@@ -37,6 +38,7 @@ import { cn } from "@/lib/utils";
  *      as its owner; everyone else is silently ignored forever after.
  */
 export function ExternalSection() {
+  const tr = useT();
   const ttsMode = usePreferencesStore((s) => s.voiceTtsMode);
   const [prefs, setPrefs] = useState<AssistantPrefs | null>(null);
   const [token, setToken] = useState("");
@@ -184,24 +186,23 @@ export function ExternalSection() {
 
   if (!prefs) {
     return (
-      <div className="p-6 text-sm text-muted-foreground">Loading…</div>
+      <div className="p-6 text-sm text-muted-foreground">{tr("Loading…")}</div>
     );
   }
 
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
-        title="Assistant"
-        description="Chat with your assistant outside the app."
+        title={tr("Assistant")}
+        description={tr("Chat with your assistant outside the app.")}
       />
 
       <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card/50 p-4">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-sm font-medium">Telegram</div>
+            <div className="text-sm font-medium">{tr("Telegram")}</div>
             <div className="text-xs text-muted-foreground">
-              Direct chat with your assistant via a Telegram bot — text and voice notes.
-            </div>
+              {tr("Direct chat with your assistant via a Telegram bot — text and voice notes.")}{" "}</div>
           </div>
           <Switch
             checked={prefs.enabled}
@@ -211,8 +212,8 @@ export function ExternalSection() {
         </div>
 
         <SettingRow
-          title="Bot token"
-          description="Create a bot with @BotFather on Telegram and paste the token here. Stored in your OS keychain — never on disk in settings."
+          title={tr("Bot token")}
+          description={tr("Create a bot with @BotFather on Telegram and paste the token here. Stored in your OS keychain — never on disk in settings.")}
         >
           <div className="flex w-full items-center gap-2">
             <Input
@@ -223,23 +224,21 @@ export function ExternalSection() {
               className="flex-1"
             />
             <Button variant="outline" size="sm" disabled={busy} onClick={() => void onTest()}>
-              Test
-            </Button>
+              {tr("Test")}{" "}</Button>
             {tokenSet ? (
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => void onClearToken()}>
-                Remove
-              </Button>
+                {tr("Remove")}{" "}</Button>
             ) : null}
           </div>
         </SettingRow>
 
         {botUsername ? (
-          <div className="text-xs text-muted-foreground">Connected as @{botUsername}</div>
+          <div className="text-xs text-muted-foreground">{tr("Connected as @")}{botUsername}</div>
         ) : null}
 
         <SettingRow
-          title="Model"
-          description="Model the assistant replies with. Search by name or provider — “Follow default” rides the app's default model (Settings → Models)."
+          title={tr("Model")}
+          description={tr("Model the assistant replies with. Search by name or provider — “Follow default” rides the app's default model (Settings → Models).")}
         >
           <SearchableModelPicker
             value={prefs.modelId}
@@ -248,8 +247,8 @@ export function ExternalSection() {
         </SettingRow>
 
         <SettingRow
-          title="Allowed tools"
-          description="What the assistant may call on your behalf. Read-only is on by default; shell, file-writing and API-cost tools stay off until you grant them."
+          title={tr("Allowed tools")}
+          description={tr("What the assistant may call on your behalf. Read-only is on by default; shell, file-writing and API-cost tools stay off until you grant them.")}
         >
           <ToolAllowlistPicker
             allowedTools={prefs.allowedTools}
@@ -260,7 +259,7 @@ export function ExternalSection() {
         </SettingRow>
 
         <SettingRow
-          title="Owner"
+          title={tr("Owner")}
           description={
             prefs.ownerChatId != null
               ? `Bound to chat ${prefs.ownerChatId}. Only this account can talk to the assistant.`
@@ -269,15 +268,14 @@ export function ExternalSection() {
         >
           {prefs.ownerChatId != null ? (
             <Button variant="outline" size="sm" disabled={busy} onClick={() => void onClearOwner()}>
-              Unbind
-            </Button>
+              {tr("Unbind")}{" "}</Button>
           ) : (
-            <span className="text-xs text-muted-foreground">awaiting /start…</span>
+            <span className="text-xs text-muted-foreground">{tr("awaiting /start…")}</span>
           )}
         </SettingRow>
 
         <SettingRow
-          title="Group chats"
+          title={tr("Group chats")}
           description={
             (prefs.boundGroups ?? []).length > 0
               ? `${prefs.boundGroups!.length} group${prefs.boundGroups!.length === 1 ? "" : "s"} added. Everyone in an added group can chat with the assistant — one shared conversation, sender-attributed, and members get read-only tools (never shell, file writes, or your API-spend tools). You must disable the bot's privacy mode in @BotFather for it to see normal group messages.`
@@ -286,14 +284,13 @@ export function ExternalSection() {
         >
           <div className="flex w-full flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" disabled={busy || prefs.ownerChatId == null} onClick={() => void onBindGroup()}>
-              Add group
-            </Button>
+              {tr("Add group")}{" "}</Button>
           </div>
         </SettingRow>
 
         <SettingRow
-          title="Voice replies"
-          description="When you send a voice note, the assistant replies with a voice note too (needs the TTS engine from Settings → Voice; ffmpeg for Telegram's audio format)."
+          title={tr("Voice replies")}
+          description={tr("When you send a voice note, the assistant replies with a voice note too (needs the TTS engine from Settings → Voice; ffmpeg for Telegram's audio format).")}
         >
           <Switch
             checked={prefs.voiceReplies}
@@ -326,21 +323,16 @@ export function ExternalSection() {
       </div>
 
       <div className="rounded-2xl border border-border bg-card/50 p-4 text-xs leading-relaxed text-muted-foreground">
-        <div className="mb-1 text-sm font-medium text-foreground">How it works</div>
+        <div className="mb-1 text-sm font-medium text-foreground">{tr("How it works")}</div>
         <ol className="list-decimal space-y-1 pl-4">
-          <li>Message @BotFather → /newbot → get a token.</li>
-          <li>Paste the token above and press Test.</li>
-          <li>Toggle Telegram on, then send /start to your bot from Telegram.</li>
-          <li>The first account to /start is bound as owner — the bot ignores everyone else.</li>
-          <li>Chat by text or voice notes. /new resets the conversation.</li>
+          <li>{tr("Message @BotFather → /newbot → get a token.")}</li>
+          <li>{tr("Paste the token above and press Test.")}</li>
+          <li>{tr("Toggle Telegram on, then send /start to your bot from Telegram.")}</li>
+          <li>{tr("The first account to /start is bound as owner — the bot ignores everyone else.")}</li>
+          <li>{tr("Chat by text or voice notes. /new resets the conversation.")}</li>
         </ol>
         <div className="mt-2">
-          Uses the Assistant persona and the model above. What the bot may do is set
-          under <span className="text-foreground">Allowed tools</span> — read-only by default; write and shell tools,
-          once granted, stay fenced to a scratch folder (~/.kai/assistant), never your
-          projects. Tools need a <span className="text-foreground">function-calling</span> model; the app must be running
-          (tray is fine).
-        </div>
+          {tr("Uses the Assistant persona and the model above. What the bot may do is set under")}{" "}<span className="text-foreground">{tr("Allowed tools")}</span> {tr("— read-only by default; write and shell tools, once granted, stay fenced to a scratch folder (~/.kai/assistant), never your projects. Tools need a")}{" "}<span className="text-foreground">{tr("function-calling")}</span> {tr("model; the app must be running (tray is fine).")}{" "}</div>
       </div>
     </div>
   );

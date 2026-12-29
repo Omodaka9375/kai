@@ -21,6 +21,7 @@ import {
   useState,
 } from "react";
 import { Shimmer } from "./shimmer";
+import { useT } from "@/modules/theme/locales";
 
 interface ReasoningContextValue {
   isStreaming: boolean;
@@ -150,13 +151,14 @@ export type ReasoningTriggerProps = ComponentProps<
 };
 
 const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number) => {
+  const tr = useT();
   if (isStreaming || duration === 0) {
-    return <Shimmer duration={1}>Thinking</Shimmer>;
+    return <Shimmer duration={1}>{tr("Thinking")}</Shimmer>;
   }
   if (duration === undefined) {
-    return <span>Thinking</span>;
+    return <span>{tr("Thinking")}</span>;
   }
-  return <span>Reasoned for {duration}s</span>;
+  return <span>{tr("Reasoned for")} {duration} {tr("seconds")}</span>;
 };
 
 export const ReasoningTrigger = memo(
@@ -167,6 +169,7 @@ export const ReasoningTrigger = memo(
     ...props
   }: ReasoningTriggerProps) => {
     const { isStreaming, isOpen, duration } = useReasoning();
+    const tr = useT();
 
     return (
       <CollapsibleTrigger
@@ -201,11 +204,11 @@ export const ReasoningTrigger = memo(
               )}
             />
             {isStreaming ? (
-              <Shimmer as="span" duration={1}>Thinking</Shimmer>
+              <Shimmer as="span" duration={1}>{tr("Thinking")}</Shimmer>
             ) : duration !== undefined ? (
-              <span>{duration}s</span>
+              <span>{duration} {tr("seconds")}</span>
             ) : (
-              <span>Thought process</span>
+              <span>{tr("Thought process")}</span>
             )}
           </>
         )}

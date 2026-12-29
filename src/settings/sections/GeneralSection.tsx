@@ -61,6 +61,7 @@ import { useEffect, useMemo, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
 
+import { useT } from "@/modules/theme/locales";
 // NOTE (2026-11-16): the Gmail and X cards moved to SocialSection.tsx
 // (hamburger → Social), and the group-chat name pool card was removed —
 // group creation already assigns a random pool name and the group header
@@ -78,6 +79,7 @@ const APPEARANCE: {
 ];
 
 export function GeneralSection() {
+  const tr = useT();
   const { theme, setTheme, uiThemeId, setUiThemeId } = useTheme();
   const editorTheme = usePreferencesStore((s) => s.editorTheme);
   const autostart = usePreferencesStore((s) => s.autostart);
@@ -187,12 +189,12 @@ export function GeneralSection() {
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
-        title="General"
-        description="Appearance, editor, and startup."
+        title={tr("General")}
+        description={tr("Appearance, editor, and startup.")}
       />
 
       <div className="flex flex-col gap-2">
-        <Label>Appearance</Label>
+        <Label>{tr("Appearance")}</Label>
         <div className="grid grid-cols-3 gap-2">
           {APPEARANCE.map((o) => (
             <button
@@ -214,7 +216,7 @@ export function GeneralSection() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>UI theme</Label>
+        <Label>{tr("UI theme")}</Label>
         <div className="grid grid-cols-4 gap-2">
           {UI_THEMES.map((t) => (
             <button
@@ -256,7 +258,7 @@ export function GeneralSection() {
               <button
                 type="button"
                 aria-label={`Delete custom theme ${t.label}`}
-                title="Delete custom theme"
+                title={tr("Delete custom theme")}
                 onClick={() => onDeleteCustomTheme(t.id.slice(CUSTOM_THEME_PREFIX.length))}
                 className="absolute -right-1.5 -top-1.5 z-10 flex size-5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus:opacity-100"
               >
@@ -271,8 +273,7 @@ export function GeneralSection() {
             className="h-8 px-2.5 text-[12px]"
             onClick={() => setThemeEditorOpen(true)}
           >
-            Create theme
-          </Button>
+            {tr("Create theme")}{" "}</Button>
           <label className="inline-flex">
             <input
               type="file"
@@ -285,8 +286,7 @@ export function GeneralSection() {
               }}
             />
             <span className="inline-flex h-8 cursor-pointer items-center rounded-md border px-2.5 text-[12px] hover:bg-accent">
-              Import VS Code theme
-            </span>
+              {tr("Import VS Code theme")}{" "}</span>
           </label>
           <Button
             variant="outline"
@@ -303,8 +303,7 @@ export function GeneralSection() {
               URL.revokeObjectURL(url);
             }}
           >
-            Export active theme
-          </Button>
+            {tr("Export active theme")}{" "}</Button>
         </div>
         {importError && <p className="text-[11px] text-muted-foreground">{importError}</p>}
       </div>
@@ -321,7 +320,7 @@ export function GeneralSection() {
       />
 
       <div className="flex flex-col gap-2">
-        <Label>Language</Label>
+        <Label>{tr("Language")}</Label>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" className="h-9 w-56 justify-between px-2.5 text-[12px]">
@@ -337,12 +336,11 @@ export function GeneralSection() {
           </DropdownMenuContent>
         </DropdownMenu>
         <p className="text-[11px] text-muted-foreground">
-          UI language for menus and common labels. Untranslated strings stay in English.
-        </p>
+          {tr("UI language for menus and common labels. Untranslated strings stay in English.")}{" "}</p>
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Editor theme</Label>
+        <Label>{tr("Editor theme")}</Label>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -374,8 +372,8 @@ export function GeneralSection() {
           </DropdownMenuContent>
         </DropdownMenu>
         <SettingRow
-          title="Vim mode"
-          description="Enable Vim keybindings in the code editor."
+          title={tr("Vim mode")}
+          description={tr("Enable Vim keybindings in the code editor.")}
         >
           <Switch
             checked={vimMode}
@@ -383,8 +381,8 @@ export function GeneralSection() {
           />
         </SettingRow>
         <SettingRow
-          title="Word wrap"
-          description="Wrap long lines instead of expanding the editor horizontally. Applies to text, markdown, and code files."
+          title={tr("Word wrap")}
+          description={tr("Wrap long lines instead of expanding the editor horizontally. Applies to text, markdown, and code files.")}
         >
           <Switch
             checked={editorWordWrap}
@@ -394,10 +392,10 @@ export function GeneralSection() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Explorer</Label>
+        <Label>{tr("Explorer")}</Label>
         <SettingRow
-          title="Show hidden files"
-          description="Include dot-prefixed files and folders (.env, .gitignore, .config) in the file explorer and search."
+          title={tr("Show hidden files")}
+          description={tr("Include dot-prefixed files and folders (.env, .gitignore, .config) in the file explorer and search.")}
         >
           <Switch
             checked={showHidden}
@@ -407,10 +405,10 @@ export function GeneralSection() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Notifications</Label>
+        <Label>{tr("Notifications")}</Label>
         <SettingRow
-          title="Mute desktop notifications"
-          description="KAI only toasts while its window is hidden or minimized. Turn this on to silence those toasts entirely - the activity rail dot and chat panel still update."
+          title={tr("Mute desktop notifications")}
+          description={tr("KAI only toasts while its window is hidden or minimized. Turn this on to silence those toasts entirely - the activity rail dot and chat panel still update.")}
         >
           <Switch
             checked={notificationsMuted}
@@ -420,10 +418,10 @@ export function GeneralSection() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Chat</Label>
+        <Label>{tr("Chat")}</Label>
         <SettingRow
-          title="Show model inner thinking"
-          description="Show the animated brain pill for the model's reasoning blocks in the chat. When off, reasoning is hidden entirely."
+          title={tr("Show model inner thinking")}
+          description={tr("Show the animated brain pill for the model's reasoning blocks in the chat. When off, reasoning is hidden entirely.")}
         >
           <Switch
             checked={showModelThinking}
@@ -431,8 +429,8 @@ export function GeneralSection() {
           />
         </SettingRow>
         <SettingRow
-          title="Follow-up behavior while the agent works"
-          description="Steer: your message is injected into the running turn at its next step (nothing is aborted). Queue: it waits and is sent as the next turn. Ctrl/Cmd+Enter in the composer uses the opposite action."
+          title={tr("Follow-up behavior while the agent works")}
+          description={tr("Steer: your message is injected into the running turn at its next step (nothing is aborted). Queue: it waits and is sent as the next turn. Ctrl/Cmd+Enter in the composer uses the opposite action.")}
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -471,8 +469,8 @@ export function GeneralSection() {
           </DropdownMenu>
         </SettingRow>
         <SettingRow
-          title="Font size"
-          description="AI chat and group chat text size. Ctrl+scroll or Ctrl+plus/minus inside a chat panel also adjusts this."
+          title={tr("Font size")}
+          description={tr("AI chat and group chat text size. Ctrl+scroll or Ctrl+plus/minus inside a chat panel also adjusts this.")}
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -480,7 +478,7 @@ export function GeneralSection() {
                 variant="outline"
                 className="h-8 justify-between gap-2 rounded-none px-2.5 text-[12px]"
               >
-                <span>{chatFontSize} px</span>
+                <span>{chatFontSize} {tr("px")}</span>
                 <HugeiconsIcon
                   icon={ArrowDown01Icon}
                   size={12}
@@ -502,8 +500,7 @@ export function GeneralSection() {
                     size === chatFontSize && "bg-accent/50",
                   )}
                 >
-                  {size} px
-                </DropdownMenuItem>
+                  {size} {tr("px")}{" "}</DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -511,14 +508,12 @@ export function GeneralSection() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Mood</Label>
+        <Label>{tr("Mood")}</Label>
         <SettingRow
-          title="SomaFM radio"
+          title={tr("SomaFM radio")}
           description={
             <>
-              Chill background music in the status bar — a station picker and a
-              now-playing marquee. Streams from SomaFM (listener-supported,
-              somafm.com).{" "}
+              {tr("Chill background music in the status bar — a station picker and a now-playing marquee. Streams from SomaFM (listener-supported, somafm.com).")}{" "}
               <button
                 type="button"
                 className="inline text-foreground/80 underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground"
@@ -526,8 +521,7 @@ export function GeneralSection() {
                   void openUrl("https://somafm.com/support/")
                 }
               >
-                Support them here
-              </button>
+                {tr("Support them here")}{" "}</button>
               .
             </>
           }
@@ -540,29 +534,27 @@ export function GeneralSection() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Terminal</Label>
+        <Label>{tr("Terminal")}</Label>
         <SettingRow
           title={
             <span className="inline-flex items-center gap-1.5">
-              Use WebGL renderer
-              <TooltipProvider delayDuration={200}>
+              {tr("Use WebGL renderer")}{" "}<TooltipProvider delayDuration={200}>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span
                       className="cursor-help text-[11px] text-muted-foreground/70 leading-none"
-                      aria-label="More info about WebGL renderer"
+                      aria-label={tr("More info about WebGL renderer")}
                     >
                       ⓘ
                     </span>
                   </TooltipTrigger>
                   <TooltipContent side="top" className="max-w-[260px] text-[11px]">
-                    xterm's WebGL renderer caches glyphs in a GPU texture atlas. On some macOS setups (especially with Nerd Fonts), the atlas corrupts and terminal text becomes unreadable. Turn this off as a fallback — performance dips slightly, but text renders correctly via the DOM renderer.
-                  </TooltipContent>
+                    {tr("xterm's WebGL renderer caches glyphs in a GPU texture atlas. On some macOS setups (especially with Nerd Fonts), the atlas corrupts and terminal text becomes unreadable. Turn this off as a fallback — performance dips slightly, but text renders correctly via the DOM renderer.")}{" "}</TooltipContent>
                 </Tooltip>
               </TooltipProvider>
             </span>
           }
-          description="Hardware-accelerated rendering. Turn off if text shows corruption or blank tiles."
+          description={tr("Hardware-accelerated rendering. Turn off if text shows corruption or blank tiles.")}
         >
           <Switch
             checked={terminalWebglEnabled}
@@ -570,8 +562,8 @@ export function GeneralSection() {
           />
         </SettingRow>
         <SettingRow
-          title="Font size"
-          description="Terminal text size."
+          title={tr("Font size")}
+          description={tr("Terminal text size.")}
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -579,7 +571,7 @@ export function GeneralSection() {
                 variant="outline"
                 className="h-8 justify-between gap-2 rounded-none px-2.5 text-[12px]"
               >
-                <span>{terminalFontSize} px</span>
+                <span>{terminalFontSize} {tr("px")}</span>
                 <HugeiconsIcon
                   icon={ArrowDown01Icon}
                   size={12}
@@ -601,15 +593,14 @@ export function GeneralSection() {
                     size === terminalFontSize && "bg-accent/50",
                   )}
                 >
-                  {size} px
-                </DropdownMenuItem>
+                  {size} {tr("px")}{" "}</DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </SettingRow>
         <SettingRow
-          title="Scrollback"
-          description="Lines of history kept per terminal. Higher uses more RAM (~3 KB / line)."
+          title={tr("Scrollback")}
+          description={tr("Lines of history kept per terminal. Higher uses more RAM (~3 KB / line).")}
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -617,7 +608,7 @@ export function GeneralSection() {
                 variant="outline"
                 className="h-8 justify-between gap-2 rounded-none px-2.5 text-[12px]"
               >
-                <span>{terminalScrollback.toLocaleString()} lines</span>
+                <span>{terminalScrollback.toLocaleString()} {tr("lines")}</span>
                 <HugeiconsIcon
                   icon={ArrowDown01Icon}
                   size={12}
@@ -639,8 +630,7 @@ export function GeneralSection() {
                     lines === terminalScrollback && "bg-accent/50",
                   )}
                 >
-                  {lines.toLocaleString()} lines
-                </DropdownMenuItem>
+                  {lines.toLocaleString()} {tr("lines")}{" "}</DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -648,11 +638,11 @@ export function GeneralSection() {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label>Startup</Label>
+        <Label>{tr("Startup")}</Label>
         <div className="flex flex-col gap-2">
           <SettingRow
-            title="Launch at login"
-            description="Open Kai automatically when you sign in."
+            title={tr("Launch at login")}
+            description={tr("Open Kai automatically when you sign in.")}
           >
             <Switch
               checked={autostart}
@@ -660,8 +650,8 @@ export function GeneralSection() {
             />
           </SettingRow>
           <SettingRow
-            title="Restore window position & size"
-            description="Reopen the main window where you left it. Applies on next launch."
+            title={tr("Restore window position & size")}
+            description={tr("Reopen the main window where you left it. Applies on next launch.")}
           >
             <Switch
               checked={restoreWindowState}

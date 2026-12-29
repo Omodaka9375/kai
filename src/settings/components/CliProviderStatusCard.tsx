@@ -11,6 +11,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
 import { ProviderIcon } from "./ProviderIcon";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Subscription-CLI provider status card (Phase A5, docs/subscription-oauth.md
  * section 8.4). CLI providers have NO API key: the user's `claude` /
@@ -27,6 +28,7 @@ type Props = {
 };
 
 export function CliProviderStatusCard({ provider }: Props) {
+  const tr = useT();
   const cli = provider.cli;
   const [status, setStatus] = useState<Status>("checking");
   const [version, setVersion] = useState<string | null>(null);
@@ -76,14 +78,12 @@ export function CliProviderStatusCard({ provider }: Props) {
           {status === "installed" && (
             <>
               <HugeiconsIcon icon={CheckmarkCircle02Icon} size={11} strokeWidth={2} />
-              Installed
-            </>
+              {tr("Installed")}{" "}</>
           )}
           {status === "missing" && (
             <>
               <HugeiconsIcon icon={Cancel01Icon} size={11} strokeWidth={2} />
-              Not found
-            </>
+              {tr("Not found")}{" "}</>
           )}
         </Badge>
         <Button
@@ -91,14 +91,14 @@ export function CliProviderStatusCard({ provider }: Props) {
           variant="ghost"
           size="sm"
           className="h-6 w-6 p-0"
-          title="Re-check"
+          title={tr("Re-check")}
           onClick={() => void probe()}
         >
           <HugeiconsIcon icon={RefreshIcon} size={12} strokeWidth={1.75} />
         </Button>
       </div>
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Your subscription login - no API key.{" "}
+        {tr("Your subscription login - no API key.")}{" "}
         {status === "installed" && version
           ? `Detected ${version}.`
           : status === "missing"
@@ -111,15 +111,13 @@ export function CliProviderStatusCard({ provider }: Props) {
           className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
           onClick={() => setRevealed((r) => !r)}
         >
-          Sign-in help
-        </button>
+          {tr("Sign-in help")}{" "}</button>
         <button
           type="button"
           className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
           onClick={() => void openUrl(provider.consoleUrl)}
         >
-          Get the CLI
-        </button>
+          {tr("Get the CLI")}{" "}</button>
       </div>
       {revealed && (
         <p className="rounded border border-border bg-muted/40 px-2 py-1 font-mono text-[10.5px] text-muted-foreground">

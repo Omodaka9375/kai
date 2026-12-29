@@ -1,5 +1,6 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
+import { t } from "@/modules/theme/locales";
 
 type Props = {
   children: ReactNode;
@@ -66,11 +67,10 @@ export class RootErrorBoundary extends Component<Props, State> {
         role="alert"
       >
         <h1 className="text-sm font-semibold">
-          KAI hit an unexpected error
+          {t("KAI hit an unexpected error")}
         </h1>
         <p className="max-w-xl text-center text-xs text-muted-foreground">
-          The interface crashed but the app is still running — terminals,
-          agents, and background work continue. Reload to restore the UI.
+          {t("The interface crashed but the app is still running — terminals, agents, and background work continue. Reload to restore the UI.")}
         </p>
         <pre className="max-h-56 w-full max-w-2xl overflow-auto rounded-md border border-border/60 bg-card p-3 text-left font-mono text-[11px] leading-relaxed text-muted-foreground">
           {details}
@@ -81,14 +81,14 @@ export class RootErrorBoundary extends Component<Props, State> {
             onClick={reload}
             className="rounded-md border border-border/60 bg-card px-3 py-1.5 text-xs transition-colors hover:bg-accent"
           >
-            Reload interface
+            {t("Reload interface")}
           </button>
           <button
             type="button"
             onClick={copy}
             className="rounded-md border border-border/60 bg-card px-3 py-1.5 text-xs transition-colors hover:bg-accent"
           >
-            Copy details
+            {t("Copy details")}
           </button>
         </div>
       </div>

@@ -27,6 +27,7 @@ import { copyToClipboard, revealInFinder } from "./lib/contextActions";
 import { COMPACT_CONTENT, COMPACT_ITEM } from "./lib/menuItemClass";
 import { cn } from "@/lib/utils";
 
+import { useT } from "@/modules/theme/locales";
 type SearchHit = {
   path: string;
   rel: string;
@@ -70,6 +71,7 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
 }: Props,
   ref,
 ) {
+  const tr = useT();
   const runtime = useProjectRuntime();
   const workspaceEnv = () => runtime?.env ?? currentWorkspaceEnv();
   const showHidden = usePreferencesStore((s) => s.showHidden);
@@ -217,8 +219,7 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
               )}
             >
-              Files
-            </button>
+              {tr("Files")}{" "}</button>
             <button
               type="button"
               onClick={() => setSearchMode("content")}
@@ -229,13 +230,12 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
               )}
             >
-              Content
-            </button>
+              {tr("Content")}{" "}</button>
             {searchMode === "content" && (
               <button
                 type="button"
                 onClick={() => setMatchCase(!matchCase)}
-                title="Match Case"
+                title={tr("Match Case")}
                 className={cn(
                   "ml-auto rounded px-1.5 py-0.5 text-[10px] font-mono border transition-colors select-none leading-none",
                   matchCase
@@ -243,8 +243,7 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
                     : "text-muted-foreground border-border/40 hover:bg-accent hover:text-foreground"
                 )}
               >
-                Aa
-              </button>
+                {tr("Aa")}{" "}</button>
             )}
           </div>
 
@@ -291,7 +290,7 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
                 type="button"
                 onClick={() => setQuery("")}
                 className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                aria-label="Clear search"
+                aria-label={tr("Clear search")}
               >
                 <HugeiconsIcon icon={Cancel01Icon} size={11} strokeWidth={2} />
               </button>
@@ -305,12 +304,10 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
           <div className="py-1" ref={scrollRef}>
             {searching && results.length === 0 ? (
               <div className="px-3 py-2 text-[11px] text-muted-foreground">
-                Searching…
-              </div>
+                {tr("Searching…")}{" "}</div>
             ) : results.length === 0 ? (
               <div className="px-3 py-2 text-[11px] text-muted-foreground">
-                No matches
-              </div>
+                {tr("No matches")}{" "}</div>
             ) : (
               results.map((hit, index) => {
                 const filename = hit.rel.split(/[\\/]/).pop() ?? hit.name;
@@ -367,37 +364,32 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
                           className={COMPACT_ITEM}
                           onSelect={() => onOpenFile(hit.path, true, hit.line)}
                         >
-                          Open
-                        </ContextMenuItem>
+                          {tr("Open")}{" "}</ContextMenuItem>
                       )}
                       {hit.is_dir && onRevealInTerminal && (
                         <ContextMenuItem
                           className={COMPACT_ITEM}
                           onSelect={() => onRevealInTerminal(hit.path)}
                         >
-                          Open in Terminal
-                        </ContextMenuItem>
+                          {tr("Open in Terminal")}{" "}</ContextMenuItem>
                       )}
                       <ContextMenuItem
                         className={COMPACT_ITEM}
                         onSelect={() => void revealInFinder(hit.path)}
                       >
-                        Reveal in Finder
-                      </ContextMenuItem>
+                        {tr("Reveal in Finder")}{" "}</ContextMenuItem>
                       <ContextMenuSeparator />
                       <ContextMenuItem
                         className={COMPACT_ITEM}
                         onSelect={() => void copyToClipboard(hit.path)}
                       >
-                        Copy Path
-                      </ContextMenuItem>
+                        {tr("Copy Path")}{" "}</ContextMenuItem>
                       <ContextMenuSeparator />
                       <ContextMenuItem
                         className={COMPACT_ITEM}
                         onSelect={() => onAttachToAgent?.(hit.path)}
                       >
-                        Attach to Agent
-                      </ContextMenuItem>
+                        {tr("Attach to Agent")}{" "}</ContextMenuItem>
                     </ContextMenuContent>
                   </ContextMenu>
                 );
@@ -405,8 +397,7 @@ export const ExplorerSearch = forwardRef<ExplorerSearchHandle, Props>(function E
             )}
             {truncated && results.length > 0 ? (
               <div className="px-3 py-1.5 text-[10px] text-muted-foreground">
-                Showing partial results — refine your query.
-              </div>
+                {tr("Showing partial results — refine your query.")}{" "}</div>
             ) : null}
           </div>
         </ScrollArea>

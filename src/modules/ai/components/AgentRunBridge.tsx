@@ -43,6 +43,7 @@ import { isApprovalDenied, noteApprovalDenied } from "../lib/approvalLatch";
 import {
   enqueueSteer,
   getPendingSteers,
+  hasExecutingTool,
   spliceSteerMessages,
   takeConsumedSteers,
   takePendingSteers,
@@ -507,7 +508,13 @@ function Bridge({
   steeringRef.current = steeringMessage;
 
   useEffect(() => {
-    const busy = status === "submitted" || status === "streaming" || approvalsPending > 0;
+    // A tool in approval-responded/input-available state is still live even
+    // when the SDK has briefly returned to "ready". Sending a steer as a new
+    // turn there aborts the continuation and strands its command. Keep the
+    // message in the mid-run inbox until the actual tool settles.
+    const busy =
+      status === "submitted" || status === "streaming" || approvalsPending > 0 ||
+      hasExecutingTool(messages);
     if (busy) {
       if (!steeringMessage) return;
       // Queue mode: hold the message in the store until the run settles.

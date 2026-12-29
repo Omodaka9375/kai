@@ -1,12 +1,14 @@
 import { native } from "@/modules/ai/lib/native";
 import { useEffect, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 const FONT_FAMILY = "KAI File Font Preview";
 const MAX_FONT_BYTES = 10 * 1024 * 1024;
 
 const SAMPLE = "The quick brown fox jumps over the lazy dog.\n0123456789 — ΑΒΓΔΕ ΖΗΘ ΚΛΜΝ ΟΠΡΣΤΥΦΧΨΩ";
 
 export function FontPreview({ path }: { path: string }) {
+  const tr = useT();
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,16 +47,16 @@ export function FontPreview({ path }: { path: string }) {
   return (
     <div className="flex h-full items-center justify-center overflow-auto p-6">
       {url === null ? (
-        <div className="text-xs text-muted-foreground">Loading font…</div>
+        <div className="text-xs text-muted-foreground">{tr("Loading font…")}</div>
       ) : (
         <div className="w-full max-w-2xl space-y-5" style={{ fontFamily: `'${FONT_FAMILY}', serif` }}>
           <div className="text-center text-2xl">{SAMPLE.split("\n")[0]}</div>
           <div className="border-t border-border/60 pt-4 text-center text-lg">{SAMPLE.split("\n")[1]}</div>
           <div className="grid grid-cols-4 gap-2 text-center text-xs text-muted-foreground">
-            <div className="rounded border border-border/60 p-2">ABC<br />abc</div>
-            <div className="rounded border border-border/60 p-2 font-bold">Bold ABC</div>
-            <div className="rounded border border-border/60 p-2 italic">Italic ABC</div>
-            <div className="rounded border border-border/60 p-2 font-bold italic">Bold Italic</div>
+            <div className="rounded border border-border/60 p-2">{tr("ABC")}<br />{tr("abc")}</div>
+            <div className="rounded border border-border/60 p-2 font-bold">{tr("Bold ABC")}</div>
+            <div className="rounded border border-border/60 p-2 italic">{tr("Italic ABC")}</div>
+            <div className="rounded border border-border/60 p-2 font-bold italic">{tr("Bold Italic")}</div>
           </div>
         </div>
       )}

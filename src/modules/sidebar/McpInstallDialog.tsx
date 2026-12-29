@@ -12,6 +12,7 @@ import type { McpServerConfig } from "@/modules/ai/lib/mcp";
 import type { McpRegistryPackage } from "@/modules/ai/lib/mcpRegistry";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -39,6 +40,7 @@ export function McpInstallDialog({
   config,
   onInstall,
 }: Props) {
+  const tr = useT();
   const required = pkg?.environmentVariables ?? [];
   const [values, setValues] = useState<Record<string, string>>({});
   const firstInputRef = useRef<HTMLInputElement>(null);
@@ -74,7 +76,7 @@ export function McpInstallDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Install {config?.name ?? "MCP server"}</DialogTitle>
+          <DialogTitle>{tr("Install")}{" "}{config?.name ?? "MCP server"}</DialogTitle>
           <DialogDescription>
             {required.length > 0
               ? "This server needs configuration before it can connect. Values are stored with the server's MCP config."
@@ -85,7 +87,7 @@ export function McpInstallDialog({
         <div className="flex flex-col gap-3 py-2">
           {required.length === 0 && (
             <p className="text-[12px] text-muted-foreground">
-              Ready to install <b>{config?.name}</b>.
+              {tr("Ready to install")}{" "}<b>{config?.name}</b>.
             </p>
           )}
           {required.map((v, i) => (
@@ -96,8 +98,7 @@ export function McpInstallDialog({
                   <span className="text-destructive">*</span>
                 ) : (
                   <span className="font-normal text-muted-foreground">
-                    (optional)
-                  </span>
+                    {tr("(optional)")}{" "}</span>
                 )}
               </span>
               <Input
@@ -124,14 +125,12 @@ export function McpInstallDialog({
             variant="ghost"
             onClick={() => onOpenChange(false)}
           >
-            Cancel
-          </Button>
+            {tr("Cancel")}{" "}</Button>
           <Button
             onClick={submit}
             disabled={missingRequired.length > 0}
           >
-            Install
-          </Button>
+            {tr("Install")}{" "}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

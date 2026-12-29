@@ -113,6 +113,7 @@ import type { PanelImperativeHandle } from "react-resizable-panels";
 import { installControlBridge, registerAppSeam } from "@/modules/control/controlBridge";
 
 
+import { useT } from "@/modules/theme/locales";
 // Initialize agent bus event handlers once.
 initBusHandlers();
 
@@ -198,6 +199,7 @@ function ActiveSurfaces(props: {
   stackSurface: string;
   panelOpen: boolean;
 }) {
+  const tr = useT();
   const isActive = useWorkspaceActive();
   // WORKSPACES (2026-11-19): the universal grid view renders JUST itself —
   // no per-project AI window/pill underneath (same z-40, it would paint
@@ -209,7 +211,7 @@ function ActiveSurfaces(props: {
   const { hasComposer, miniOpen, stackSurface, panelOpen } = props;
   if (miniOpen && hasComposer && stackSurface !== "group") {
     return (
-      <AiErrorBoundary label="mini-window">
+      <AiErrorBoundary label={tr("mini-window")}>
         <AiMiniWindow key="ai-mini-window" />
       </AiErrorBoundary>
     );
@@ -239,6 +241,7 @@ function ActiveSurfaces(props: {
  *  activation effects live in the null-rendering WorkspaceActivationGate
  *  child, and every visual/behavioral gate is a tiny context subscriber. */
 export const ProjectWorkspace = memo(function ProjectWorkspace() {
+  const tr = useT();
   const runtime = useProjectRuntime();
   const initialLayout = runtime ? getProjectLayout(runtime.id) : null;
   const projectsMenu = useProjectsMenu();
@@ -1903,8 +1906,8 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
         variant="ghost"
         size="icon-sm"
         className="size-9 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-0 focus-visible:border-transparent focus:outline-none"
-        title="File"
-        aria-label="File"
+        title={tr("File")}
+        aria-label={tr("File")}
       >
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
           <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
@@ -2223,7 +2226,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
                               type="button"
                               onClick={closeSplit}
                               className="absolute top-1 right-1 z-10 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                              title="Close split"
+                              title={tr("Close split")}
                             >
                               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 3l8 8M11 3l-8 8"/></svg>
                             </button>
@@ -2322,11 +2325,11 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
                       ref={inputBarRef}
                     >
                       {hasComposer ? (
-                        <AiErrorBoundary label="input-bar">
+                        <AiErrorBoundary label={tr("input-bar")}>
                           <AiInputBar />
                         </AiErrorBoundary>
                       ) : (
-                        <AiErrorBoundary label="input-bar-connect">
+                        <AiErrorBoundary label={tr("input-bar-connect")}>
                           <AiInputBarConnect
                             onAdd={() => void openSettingsWindow("models")}
                           />
@@ -2443,7 +2446,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
           >
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Unsaved Changes</AlertDialogTitle>
+                <AlertDialogTitle>{tr("Unsaved Changes")}</AlertDialogTitle>
                 <AlertDialogDescription>
                   {tabs.find((t) => t.id === pendingCloseTab)?.title
                     ? `"${
@@ -2454,11 +2457,9 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel onClick={cancelClose}>
-                  Cancel
-                </AlertDialogCancel>
+                  {tr("Cancel")}{" "}</AlertDialogCancel>
                 <AlertDialogAction onClick={confirmClose}>
-                  Close Anyway
-                </AlertDialogAction>
+                  {tr("Close Anyway")}{" "}</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
@@ -2469,7 +2470,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
           >
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Unsaved Changes</AlertDialogTitle>
+                <AlertDialogTitle>{tr("Unsaved Changes")}</AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingCloseOthers?.dirtyIds.length === 1
                     ? `"${
@@ -2481,11 +2482,9 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel onClick={cancelCloseOthers}>
-                  Cancel
-                </AlertDialogCancel>
+                  {tr("Cancel")}{" "}</AlertDialogCancel>
                 <AlertDialogAction onClick={confirmCloseOthers}>
-                  Close Others Anyway
-                </AlertDialogAction>
+                  {tr("Close Others Anyway")}{" "}</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
@@ -2496,7 +2495,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
           >
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Unsaved Changes</AlertDialogTitle>
+                <AlertDialogTitle>{tr("Unsaved Changes")}</AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingProjectOpen?.dirtyIds.length === 1
                     ? `"${
@@ -2508,11 +2507,9 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel onClick={cancelProjectOpen}>
-                  Cancel
-                </AlertDialogCancel>
+                  {tr("Cancel")}{" "}</AlertDialogCancel>
                 <AlertDialogAction onClick={confirmProjectOpen}>
-                  Open Project Anyway
-                </AlertDialogAction>
+                  {tr("Open Project Anyway")}{" "}</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
@@ -2523,7 +2520,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
           >
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Unsaved Changes</AlertDialogTitle>
+                <AlertDialogTitle>{tr("Unsaved Changes")}</AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingDeleteTabs?.length === 1
                     ? (() => {
@@ -2539,11 +2536,9 @@ export const ProjectWorkspace = memo(function ProjectWorkspace() {
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel onClick={cancelDeleteClose}>
-                  Cancel
-                </AlertDialogCancel>
+                  {tr("Cancel")}{" "}</AlertDialogCancel>
                 <AlertDialogAction onClick={confirmDeleteClose}>
-                  Close Anyway
-                </AlertDialogAction>
+                  {tr("Close Anyway")}{" "}</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>

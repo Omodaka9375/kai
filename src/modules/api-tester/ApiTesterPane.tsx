@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useRef, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 type Method = (typeof METHODS)[number];
 
@@ -27,6 +28,7 @@ type ResponseData = {
 };
 
 export function ApiTesterPane({ visible }: { visible: boolean }) {
+  const tr = useT();
   const [method, setMethod] = useState<Method>("GET");
   const [url, setUrl] = useState("");
   const [headers, setHeaders] = useState<HeaderRow[]>([
@@ -149,22 +151,19 @@ export function ApiTesterPane({ visible }: { visible: boolean }) {
         {/* ── Request Panel ── */}
         <div className="flex w-1/2 flex-col border-r border-border/60">
           <div className="shrink-0 border-b border-border/40 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
-            Request
-          </div>
+            {tr("Request")}{" "}</div>
 
           {/* Headers */}
           <div className="shrink-0 border-b border-border/40 px-3 py-2">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-                Headers
-              </span>
+                {tr("Headers")}{" "}</span>
               <button
                 type="button"
                 onClick={addHeader}
                 className="text-[10px] text-muted-foreground hover:text-foreground"
               >
-                + Add
-              </button>
+                {tr("+ Add")}{" "}</button>
             </div>
             <div className="flex flex-col gap-1">
               {headers.map((h, i) => (
@@ -172,13 +171,13 @@ export function ApiTesterPane({ visible }: { visible: boolean }) {
                   <Input
                     value={h.key}
                     onChange={(e) => updateHeader(i, "key", e.target.value)}
-                    placeholder="Key"
+                    placeholder={tr("Key")}
                     className="h-6 flex-1 bg-muted/60 font-mono text-[11px]! focus-visible:ring-0"
                   />
                   <Input
                     value={h.value}
                     onChange={(e) => updateHeader(i, "value", e.target.value)}
-                    placeholder="Value"
+                    placeholder={tr("Value")}
                     className="h-6 flex-1 bg-muted/60 font-mono text-[11px]! focus-visible:ring-0"
                   />
                   <button
@@ -186,8 +185,7 @@ export function ApiTesterPane({ visible }: { visible: boolean }) {
                     onClick={() => removeHeader(i)}
                     className="px-1 text-muted-foreground hover:text-destructive"
                   >
-                    ×
-                  </button>
+                    {tr("×")}{" "}</button>
                 </div>
               ))}
             </div>
@@ -197,12 +195,11 @@ export function ApiTesterPane({ visible }: { visible: boolean }) {
           {method !== "GET" && method !== "HEAD" && (
             <div className="min-h-0 flex-1 px-3 py-2">
               <span className="mb-1.5 block text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-                Body
-              </span>
+                {tr("Body")}{" "}</span>
               <textarea
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder='{"key": "value"}'
+                placeholder={tr("{\"key\": \"value\"}")}
                 className="h-full w-full resize-none rounded-md border border-border/40 bg-muted/60 p-2 font-mono text-[11px] outline-none placeholder:text-muted-foreground/50"
                 spellCheck={false}
               />
@@ -214,16 +211,14 @@ export function ApiTesterPane({ visible }: { visible: boolean }) {
         <div className="flex w-1/2 flex-col">
           <div className="flex shrink-0 items-center justify-between border-b border-border/40 px-3 py-1.5">
             <span className="text-[11px] font-medium text-muted-foreground">
-              Response
-            </span>
+              {tr("Response")}{" "}</span>
             {response && (
               <div className="flex items-center gap-3">
                 <span className={cn("font-mono font-bold", statusColor)}>
                   {response.status}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  {response.time}ms
-                </span>
+                  {response.time}{tr("ms")}{" "}</span>
                 <button
                   type="button"
                   onClick={() => setShowRaw((v) => !v)}
@@ -246,7 +241,7 @@ export function ApiTesterPane({ visible }: { visible: boolean }) {
               {/* Response Headers */}
               <details className="border-b border-border/40 px-3 py-1.5">
                 <summary className="cursor-pointer text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-                  Headers ({Object.keys(response.headers).length})
+                  {tr("Headers (")}{Object.keys(response.headers).length})
                 </summary>
                 <div className="mt-1 space-y-0.5 font-mono text-[10px]">
                   {Object.entries(response.headers).map(([k, v]) => (
@@ -267,14 +262,12 @@ export function ApiTesterPane({ visible }: { visible: boolean }) {
 
           {!response && !error && !loading && (
             <div className="flex flex-1 items-center justify-center text-[11px] text-muted-foreground">
-              Send a request to see the response
-            </div>
+              {tr("Send a request to see the response")}{" "}</div>
           )}
 
           {loading && (
             <div className="flex flex-1 items-center justify-center text-[11px] text-muted-foreground">
-              Sending…
-            </div>
+              {tr("Sending…")}{" "}</div>
           )}
         </div>
       </div>

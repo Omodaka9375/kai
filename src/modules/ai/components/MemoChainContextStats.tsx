@@ -15,6 +15,7 @@ import {
 } from "../lib/savingsLedger";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * MemoChain context-dropdown stats (2026-11-26 ask): when a session's model
  * is toggled for durable memory, the context dropdown swaps the regular
@@ -82,15 +83,16 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  *  compaction, and `/code` tool-diet savings. Subscribes reactively to the
  *  savings ledger so live events appear immediately. */
 export function ToolSavingsRow({ sessionId }: { sessionId: string | null }) {
+  const tr = useT();
   useSyncExternalStore(subscribeToolSavings, getToolSavingsVersion);
   const toolSavings = getToolSavings(sessionId);
   if (toolSavings.tokens <= 0) return null;
   return (
     <div
       className="flex items-center justify-between text-muted-foreground"
-      title="Tokens you did not pay for because tool responses were cheaper than the naive alternative: unchanged re-reads served from cache, oversized outputs clipped by the token budget, and the Code-mode tool diet. Independent of MemoChain - this ledger runs in every session."
+      title={tr("Tokens you did not pay for because tool responses were cheaper than the naive alternative: unchanged re-reads served from cache, oversized outputs clipped by the token budget, and the Code-mode tool diet. Independent of MemoChain - this ledger runs in every session.")}
     >
-      <span>Tool savings</span>
+      <span>{tr("Tool savings")}</span>
       <span className="font-mono text-foreground">
         {toolSavings.usd > 0
           ? `${fmtTokens(toolSavings.tokens)} · $${toolSavings.usd < 0.01 ? toolSavings.usd.toFixed(4) : toolSavings.usd < 1 ? toolSavings.usd.toFixed(3) : toolSavings.usd.toFixed(2)} (${toolSavings.events} avoided)`
@@ -112,6 +114,7 @@ export function MemoChainContextRows({
   modelId: string;
   used: number;
 }) {
+  const tr = useT();
   const info = useMemoChainSessionInfo(sessionId);
   // Subscribe to the custom-endpoint context size so changing Context (tokens)
   // in Settings immediately updates the Hot window denominator without waiting
@@ -154,13 +157,13 @@ export function MemoChainContextRows({
   return (
     <>
       <div className="mt-1 flex items-center justify-between text-muted-foreground">
-        <span>Hot window</span>
+        <span>{tr("Hot window")}</span>
         <span className="font-mono text-foreground">
           {fmtTokens(usedWindow)} / {fmtTokens(hot)}
         </span>
       </div>
       {saved.tokens > 0 && (
-        <Row label="Saved (fold)">
+        <Row label={tr("Saved (fold)")}>
           {saved.usd > 0
             ? `${fmtTokens(saved.tokens)} · $${saved.usd < 0.01 ? saved.usd.toFixed(4) : saved.usd < 1 ? saved.usd.toFixed(3) : saved.usd.toFixed(2)}`
             : `${fmtTokens(saved.tokens)} tokens`}
@@ -173,29 +176,28 @@ export function MemoChainContextRows({
           already covers the hot window at cache-read price and folding would
           bust that prefix (cost, not save). */}
       {saved.tokens === 0 && sessionId !== null && memoChainCachePassthrough(sessionId) && (
-        <Row label="Saved (fold)">
-          <span className="text-muted-foreground">0 · cache passthrough</span>
+        <Row label={tr("Saved (fold)")}>
+          <span className="text-muted-foreground">{tr("0 · cache passthrough")}</span>
         </Row>
       )}
-      <Row label="Folded">
+      <Row label={tr("Folded")}>
         {exists ? `${folded} msgs (${step} ${step === 1 ? "step" : "steps"})` : "none yet"}
       </Row>
       {sessionId !== null && memoChainCachePassthrough(sessionId) && (
-        <Row label="Cache">
-          <span className="text-emerald-500">passthrough</span>
+        <Row label={tr("Cache")}>
+          <span className="text-emerald-500">{tr("passthrough")}</span>
         </Row>
       )}
       {activeFacts > 0 && (
-        <Row label="Facts">
-          {activeFacts} active
-        </Row>
+        <Row label={tr("Facts")}>
+          {activeFacts} {tr("active")}{" "}</Row>
       )}
       {fallbacks > 0 && (
-        <Row label="Fallbacks">
+        <Row label={tr("Fallbacks")}>
           <span className="text-amber-500">{fallbacks}</span>
         </Row>
       )}
-      <Row label="Capsule">
+      <Row label={tr("Capsule")}>
         <span
           title={exists && info?.stateDigest ? info.stateDigest : undefined}
           className={tampered ? "text-destructive" : undefined}

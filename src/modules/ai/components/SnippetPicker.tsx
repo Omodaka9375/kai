@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import type { SlashCommandMeta } from "../lib/slashCommands";
 import type { Skill } from "../lib/skills";
 
+import { useT } from "@/modules/theme/locales";
 export type PickerItem =
   | { kind: "snippet"; snippet: Skill }
   | { kind: "command"; command: SlashCommandMeta };
@@ -22,6 +23,7 @@ export function SnippetPickerContent({
   onPick,
   onHover,
 }: Props) {
+  const tr = useT();
   const commands = items.filter((it) => it.kind === "command");
   const snippets = items.filter((it) => it.kind === "snippet");
   let cursor = -1;
@@ -47,13 +49,12 @@ export function SnippetPickerContent({
     >
       {items.length === 0 ? (
         <div className="px-3 py-2.5 text-[11px] text-muted-foreground">
-          No matches. Add skills in Settings → Skills.
-        </div>
+          {tr("No matches. Add skills in Settings → Skills.")}{" "}</div>
       ) : (
         <div className="max-h-64 overflow-y-auto py-1">
           {commands.length > 0 && (
             <>
-              <SectionHeader label="Pre-built snippets" />
+              <SectionHeader label={tr("Pre-built snippets")} />
               <ul>
                 {commands.map((it) => {
                   cursor += 1;
@@ -99,7 +100,7 @@ export function SnippetPickerContent({
           )}
           {snippets.length > 0 && (
             <>
-              <SectionHeader label="Skills" />
+              <SectionHeader label={tr("Skills")} />
               <ul>
                 {snippets.map((it) => {
                   cursor += 1;

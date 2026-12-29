@@ -8,12 +8,14 @@ import {
   type PullRequestSummary,
 } from "./types";
 
+import { useT } from "@/modules/theme/locales";
 type ListState = "open" | "closed" | "all";
 
 /** Pull requests pane in the Source Control panel (T3 parity, 2026-12-28).
  *  Lists, inspects, creates, comments, and merges PRs across the Git hosts
  *  the issues module already authenticates against. */
 export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onClose: () => void }) {
+  const tr = useT();
   const [query, setQuery] = useState<PullRequestListInput | null>(null);
   const [prs, setPrs] = useState<PullRequestSummary[]>([]);
   const [selected, setSelected] = useState<PullRequestDetail | null>(null);
@@ -78,13 +80,12 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
   return (
     <div className="flex h-full flex-col gap-2 overflow-y-auto p-3 text-xs">
       <div className="flex items-center justify-between">
-        <strong className="text-sm">Pull requests</strong>
+        <strong className="text-sm">{tr("Pull requests")}</strong>
         <button type="button" onClick={onClose}>
-          Close
-        </button>
+          {tr("Close")}{" "}</button>
       </div>
       {!query ? (
-        <p className="text-muted-foreground">No supported Git hosting remote detected.</p>
+        <p className="text-muted-foreground">{tr("No supported Git hosting remote detected.")}</p>
       ) : (
         <>
           <div className="flex gap-1">
@@ -95,14 +96,13 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
             ))}
           </div>
           <button type="button" onClick={() => setCreating((value) => !value)} className="w-fit rounded border p-1">
-            New pull request
-          </button>
+            {tr("New pull request")}{" "}</button>
           {creating && (
             <div className="flex flex-col gap-1 rounded border p-2">
-              <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Title" className="rounded border bg-background p-1" />
-              <input value={sourceBranch} onChange={(event) => setSourceBranch(event.target.value)} placeholder="Source branch (e.g. feat/x)" className="rounded border bg-background p-1" />
-              <input value={targetBranch} onChange={(event) => setTargetBranch(event.target.value)} placeholder="Target branch (e.g. main)" className="rounded border bg-background p-1" />
-              <textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder="Description" className="rounded border bg-background p-1" />
+              <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={tr("Title")} className="rounded border bg-background p-1" />
+              <input value={sourceBranch} onChange={(event) => setSourceBranch(event.target.value)} placeholder={tr("Source branch (e.g. feat/x)")} className="rounded border bg-background p-1" />
+              <input value={targetBranch} onChange={(event) => setTargetBranch(event.target.value)} placeholder={tr("Target branch (e.g. main)")} className="rounded border bg-background p-1" />
+              <textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder={tr("Description")} className="rounded border bg-background p-1" />
               <button
                 type="button"
                 disabled={busy || !title.trim() || !sourceBranch.trim() || !targetBranch.trim()}
@@ -117,12 +117,11 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
                 }
                 className="w-fit rounded border p-1"
               >
-                Create
-              </button>
+                {tr("Create")}{" "}</button>
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {busy && <p>Loading…</p>}
+            {busy && <p>{tr("Loading…")}</p>}
             {prs.map((pr) => (
               <button key={pr.id} type="button" onClick={() => void openPr(pr)} className="block w-full border-b py-2 text-left">
                 <span className="font-medium">
@@ -142,11 +141,10 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
               </h3>
               <p className="whitespace-pre-wrap">{selected.body}</p>
               <p className="text-muted-foreground">
-                {selected.sourceBranch} → {selected.targetBranch} · mergeable: {String(selected.mergeable)} ({selected.mergeState})
+                {selected.sourceBranch} → {selected.targetBranch} {tr("· mergeable:")}{" "}{String(selected.mergeable)} ({selected.mergeState})
               </p>
               <p className="text-muted-foreground">
-                {selected.files.length} files · {selected.reviews.length} reviews · {selected.comments.length} comments
-              </p>
+                {selected.files.length} {tr("files ·")}{" "}{selected.reviews.length} {tr("reviews ·")}{" "}{selected.comments.length} {tr("comments")}{" "}</p>
               {selected.files.map((file) => (
                 <p key={file.path} className="border-t py-0.5">
                   {file.status} {file.path} (+{file.additions} -{file.deletions})
@@ -177,8 +175,7 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
                       }
                       className="rounded border px-2 py-1"
                     >
-                      Merge
-                    </button>
+                      {tr("Merge")}{" "}</button>
                     <button
                       type="button"
                       disabled={busy}
@@ -191,8 +188,7 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
                       }
                       className="rounded border px-2 py-1"
                     >
-                      Squash & merge
-                    </button>
+                      {tr("Squash & merge")}{" "}</button>
                     <button
                       type="button"
                       disabled={busy}
@@ -205,8 +201,7 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
                       }
                       className="rounded border px-2 py-1"
                     >
-                      Close
-                    </button>
+                      {tr("Close")}{" "}</button>
                   </>
                 )}
                 {selected.state === "closed" && (
@@ -222,8 +217,7 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
                     }
                     className="rounded border px-2 py-1"
                   >
-                    Reopen
-                  </button>
+                    {tr("Reopen")}{" "}</button>
                 )}
                 {selected.isDraft && (
                   <button
@@ -238,11 +232,10 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
                     }
                     className="rounded border px-2 py-1"
                   >
-                    Mark ready
-                  </button>
+                    {tr("Mark ready")}{" "}</button>
                 )}
               </div>
-              <textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add comment" className="mt-1 w-full rounded border bg-background p-1" />
+              <textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder={tr("Add comment")} className="mt-1 w-full rounded border bg-background p-1" />
               <button
                 type="button"
                 disabled={busy || !comment.trim()}
@@ -255,8 +248,7 @@ export function PullRequestPanel({ repoRoot, onClose }: { repoRoot: string; onCl
                 }
                 className="rounded border px-2 py-1"
               >
-                Comment
-              </button>
+                {tr("Comment")}{" "}</button>
             </div>
           )}
         </>

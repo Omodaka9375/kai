@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import type { Todo } from "../lib/todos";
 import { useTodosStore } from "../store/todoStore";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   sessionId: string | null;
   /** Kept for call-site compatibility; the busy-only strip and the stop
@@ -27,6 +28,7 @@ type Props = {
 const EMPTY_TODOS: Todo[] = [];
 
 export function TodoStrip({ sessionId }: Props) {
+  const tr = useT();
   const hydrate = useTodosStore((s) => s.hydrate);
   const todos =
     useTodosStore((s) => (sessionId ? s.bySession[sessionId] : undefined)) ??
@@ -90,7 +92,7 @@ export function TodoStrip({ sessionId }: Props) {
           strokeWidth={2}
           className="shrink-0 text-muted-foreground"
         />
-        <span className="text-[11px] font-medium text-foreground">Todos</span>
+        <span className="text-[11px] font-medium text-foreground">{tr("Todos")}</span>
         <Progress value={pct} className="h-1 flex-1" />
         <span className="text-[11px] tabular-nums font-mono text-muted-foreground">
           {completed}/{todos.length}

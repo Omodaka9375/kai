@@ -14,6 +14,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { currentWorkspaceEnv, useProjectRuntime } from "@/modules/workspace";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -32,6 +33,7 @@ export function NewEditorDialog({
   rootPath,
   onCreated,
 }: Props) {
+  const tr = useT();
   const runtime = useProjectRuntime();
   const [name, setName] = useState("untitled.txt");
   const [error, setError] = useState<string | null>(null);
@@ -84,12 +86,9 @@ export function NewEditorDialog({
         <DialogHeader>
           <DialogTitle className="flex gap-1.75">
             <HugeiconsIcon icon={File02Icon} size={16} strokeWidth={1.75} />
-            New file
-          </DialogTitle>
+            {tr("New file")}{" "}</DialogTitle>
           <DialogDescription>
-            Filename (relative to workspace root). The extension determines the
-            language mode.
-          </DialogDescription>
+            {tr("Filename (relative to workspace root). The extension determines the language mode.")}{" "}</DialogDescription>
         </DialogHeader>
         <Input
           ref={inputRef}
@@ -104,7 +103,7 @@ export function NewEditorDialog({
               void submit();
             }
           }}
-          placeholder="example.ts"
+          placeholder={tr("example.ts")}
         />
         {error ? (
           <div className="text-xs text-destructive">{error}</div>
@@ -115,9 +114,8 @@ export function NewEditorDialog({
         )}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={() => void submit()}>Create</Button>
+            {tr("Cancel")}{" "}</Button>
+          <Button onClick={() => void submit()}>{tr("Create")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

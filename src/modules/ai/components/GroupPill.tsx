@@ -20,6 +20,7 @@ import {
   useChatStore,
 } from "../store/chatStore";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * The AI surface's collapsed pill. When a group chat owns the expanded slot
  * (`stackRail.surface === "group"`), the AI mini window is NOT mounted and
@@ -28,6 +29,7 @@ import {
  * swaps back: the group collapses to its pill, the AI window returns.
  */
 export function GroupPill() {
+  const tr = useT();
   const version = useSyncExternalStore(
     subscribeGroupChats,
     getGroupStoreVersion,
@@ -114,8 +116,8 @@ export function GroupPill() {
     <button
       type="button"
       onClick={openMiniToStack}
-      title="Open AI chat"
-      aria-label="Open AI chat"
+      title={tr("Open AI chat")}
+      aria-label={tr("Open AI chat")}
       data-ai-pill
       className={cn(
         // Twin of the group pill: same width (mini-window stack), same
@@ -131,13 +133,12 @@ export function GroupPill() {
       )}
     >
       <HugeiconsIcon icon={AiBrain02Icon} size={12} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium">AI chat</span>
+      <span className="truncate font-medium">{tr("AI chat")}</span>
       <span className="flex-1" />
       {aiMode ? <AiPillStatusBadge /> : null}
       {liveCount > 0 ? (
         <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">
-          {liveCount} live
-        </span>
+          {liveCount} {tr("live")}{" "}</span>
       ) : null}
       {pendingApprovals > 0 ? (
         <span
@@ -155,6 +156,7 @@ export function GroupPill() {
  *  plus tok/s while the agent runs, so a minimized agent is glanceable
  *  exactly like the group pill makes a running group glanceable. */
 function AiPillStatusBadge() {
+  const tr = useT();
   const status = useChatStore((s) => s.agentMeta.status);
   const outputTps = useChatStore((s) => s.agentMeta.outputTps);
   if (status !== "streaming") return null;
@@ -162,7 +164,7 @@ function AiPillStatusBadge() {
     <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
       <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
       {status === "streaming" && outputTps > 0 ? (
-        <span className="tabular-nums">{outputTps} tok/s</span>
+        <span className="tabular-nums">{outputTps} {tr("tok/s")}</span>
       ) : null}
     </span>
   );

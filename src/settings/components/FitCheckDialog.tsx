@@ -27,6 +27,7 @@ import type { ProviderKeys } from "@/modules/ai/lib/keyring";
 import { runFitCheck, type FitCheckReport } from "@/modules/ai/lib/fitCheck/runner";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 
+import { useT } from "@/modules/theme/locales";
 type Phase = "idle" | "running" | "done" | "error";
 
 const VERDICT_TEXT: Record<FitCheckReport["verdict"], { label: string; tone: string }> = {
@@ -48,6 +49,7 @@ export function FitCheckDialog({
   modelId: import("@/modules/ai/config").ModelId;
   keys: ProviderKeys;
 }) {
+  const tr = useT();
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState<string | null>(null);
   const [report, setReport] = useState<FitCheckReport | null>(null);
@@ -113,17 +115,13 @@ export function FitCheckDialog({
         <DialogHeader className="pr-8">
           <DialogTitle className="flex items-center gap-2">
             <HugeiconsIcon icon={TestTubeIcon} size={16} strokeWidth={1.75} />
-            Model fit check
-          </DialogTitle>
+            {tr("Model fit check")}{" "}</DialogTitle>
           <DialogDescription>
-            Three ~20s missions with real Kai tool schemas on throwaway
-            fixtures. Graded by independently re-running the tests — never by
-            trusting the model's claims.
-          </DialogDescription>
+            {tr("Three ~20s missions with real Kai tool schemas on throwaway fixtures. Graded by independently re-running the tests — never by trusting the model's claims.")}{" "}</DialogDescription>
         </DialogHeader>
 
         <div className="text-[11.5px] text-muted-foreground">
-          Model:{" "}
+          {tr("Model:")}{" "}
           <span className="font-medium text-foreground">{modelId}</span>
         </div>
 
@@ -143,8 +141,7 @@ export function FitCheckDialog({
               className="ml-auto h-7 px-2 text-[11px]"
               onClick={stop}
             >
-              Cancel
-            </Button>
+              {tr("Cancel")}{" "}</Button>
           </div>
         ) : null}
 
@@ -168,8 +165,7 @@ export function FitCheckDialog({
             >
               <span className={verdict.tone}>{verdict.label}</span>
               <span className="ml-2 font-normal text-muted-foreground">
-                {report.summary} · {(report.totalDurationMs / 1000).toFixed(0)}s
-              </span>
+                {report.summary} · {(report.totalDurationMs / 1000).toFixed(0)} {tr("seconds")}{" "}</span>
             </div>
 
             {report.missions.map((m) => (

@@ -61,6 +61,7 @@ import {
   type SearchTarget,
 } from "./SearchInline";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   tabs: Tab[];
   activeId: number;
@@ -177,6 +178,7 @@ function GridShapePreview({ shape }: { shape: GridLayoutShape }) {
  *  the grid re-renders immediately (cells capped to the shape's capacity;
  *  extra projects surface the same cap notice as the 24-cell cap). */
 function GridShapePicker() {
+  const tr = useT();
   const shape = usePreferencesStore((s) => s.gridLayoutShape);
   const [open, setOpen] = useState(false);
   const active = GRID_LAYOUT_SHAPES.find((s) => s.id === shape) ?? GRID_LAYOUT_SHAPES[0];
@@ -190,7 +192,7 @@ function GridShapePicker() {
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Grid layout"
+          aria-label={tr("Grid layout")}
           title={`Grid layout — ${active.label} (${active.desc})`}
           className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
         >
@@ -199,8 +201,7 @@ function GridShapePicker() {
       </PopoverTrigger>
       <PopoverContent align="end" side="bottom" className="w-52 rounded-xl p-1.5">
         <div className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-          Grid layout
-        </div>
+          {tr("Grid layout")}{" "}</div>
         {GRID_LAYOUT_SHAPES.map((s) => {
           const isActive = s.id === shape;
           return (
@@ -239,6 +240,7 @@ function GridShapePicker() {
  *  switches) then close the grid. Close uses projectsMenu.closeProject -
  *  the rail's X path including AppShell's confirmation. */
 function HiddenProjectsBadge() {
+  const tr = useT();
   const items = useProjectRailItems();
   const projectsMenu = useProjectsMenu();
   const shape = usePreferencesStore((s) => s.gridLayoutShape);
@@ -269,7 +271,7 @@ function HiddenProjectsBadge() {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="bottom" className="max-h-72 w-56 overflow-y-auto p-1">
         <DropdownMenuLabel className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-          No card — {n} project{n === 1 ? "" : "s"}
+          {tr("No card —")}{" "}{n} {tr("project")}{n === 1 ? "" : "s"}
         </DropdownMenuLabel>
         {hidden.map((p) => (
           <DropdownMenuItem
@@ -283,19 +285,19 @@ function HiddenProjectsBadge() {
                 projectsMenu?.switchProject(p.id);
                 useProjectChatGridStore.getState().setOpen(false);
               }}
-              title="Switch to this project"
+              title={tr("Switch to this project")}
             >
               <span className="truncate">{p.name}</span>
               {p.status === "running" ? (
-                <span className="shrink-0 size-1.5 rounded-full bg-emerald-500" title="Agent running" />
+                <span className="shrink-0 size-1.5 rounded-full bg-emerald-500" title={tr("Agent running")} />
               ) : p.status === "awaiting" ? (
-                <span className="shrink-0 size-1.5 rounded-full bg-amber-500" title="Needs your input" />
+                <span className="shrink-0 size-1.5 rounded-full bg-amber-500" title={tr("Needs your input")} />
               ) : null}
             </button>
             <button
               type="button"
-              aria-label={`Close ${p.name}`}
-              title="Close project (confirmation applies)"
+              aria-label={tr("Close {name}", { name: p.name })}
+              title={tr("Close project (confirmation applies)")}
               className="shrink-0 rounded p-0.5 text-muted-foreground/50 opacity-0 transition-opacity hover:bg-foreground/10 hover:text-foreground group-hover:opacity-100"
               onClick={(e) => {
                 e.stopPropagation();
@@ -308,8 +310,7 @@ function HiddenProjectsBadge() {
         ))}
         <DropdownMenuSeparator className="my-1" />
         <div className="px-2 pb-0.5 pt-0.5 text-[10px] leading-relaxed text-muted-foreground/70">
-          Close a card to make room, or pick a larger grid layout.
-        </div>
+          {tr("Close a card to make room, or pick a larger grid layout.")}{" "}</div>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -365,24 +366,24 @@ export function FileMenu({
   activeTab,
   children,
 }: FileMenuProps) {
+  const tr = useT();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-80 rounded-2xl p-2">
         <DropdownMenuLabel className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-          File
-        </DropdownMenuLabel>
+          {tr("File")}{" "}</DropdownMenuLabel>
         <div className="grid grid-cols-2 gap-1">
           <MenuTile
             icon={FloppyDiskIcon}
-            label="Save"
+            label={tr("Save")}
             shortcut={IS_MAC ? "⌘S" : "Ctrl+S"}
             disabled={!activeTab || activeTab.kind !== "editor" || !activeTab.dirty}
             onSelect={onSave}
           />
           <MenuTile
             icon={FloppyDiskIcon}
-            label="Save All"
+            label={tr("Save All")}
             shortcut={IS_MAC ? "⌘⇧S" : "Ctrl+Shift+S"}
             disabled={dirtyCount < 2}
             onSelect={onSaveAll}
@@ -390,23 +391,22 @@ export function FileMenu({
         </div>
         <DropdownMenuSeparator className="my-1.5" />
         <DropdownMenuLabel className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-          Settings
-        </DropdownMenuLabel>
+          {tr("Settings")}{" "}</DropdownMenuLabel>
         <div className="grid grid-cols-2 gap-1">
-          <MenuTile icon={Settings01Icon} label="General" desc="Theme, behavior, startup" onSelect={() => void openSettingsWindow("general")} />
-          <MenuTile icon={KeyboardIcon} label="Shortcuts" desc="Key bindings" onSelect={() => void openSettingsWindow("shortcuts")} />
-          <MenuTile icon={AiScanIcon} label="API Keys" desc="Providers & models" onSelect={() => void openSettingsWindow("models")} />
-          <MenuTile icon={UserMultiple02Icon} label="Agents" desc="Sub-agent registry" onSelect={() => void openSettingsWindow("agents")} />
-          <MenuTile icon={SparklesIcon} label="Skills" desc="Reusable agent skills" onSelect={() => void openSettingsWindow("snippets")} />
-          <MenuTile icon={PuzzleIcon} label="MCP Servers" desc="External tool servers" onSelect={() => void openSettingsWindow("mcp")} />
-          <MenuTile icon={Shield01Icon} label="Sandbox" desc="Shadow mode" onSelect={() => void openSettingsWindow("sandbox")} />
-          <MenuTile icon={LockKeyIcon} label="Security" desc="Approvals & audit" onSelect={() => void openSettingsWindow("security")} />
-          <MenuTile icon={LockKeyIcon} label="Vault" desc="Credential secrets" onSelect={() => void openSettingsWindow("vault")} />
-          <MenuTile icon={UserGroupIcon} label="Staff" desc="Agents, skills & journals" onSelect={() => void openSettingsWindow("staff")} />
-          <MenuTile icon={Mic01Icon} label="Voice" desc="Speech & TTS" onSelect={() => void openSettingsWindow("voice")} />
-          <MenuTile icon={AiScanIcon} label="Local Reflex" desc="On-device command classifier" onSelect={() => void openSettingsWindow("reflex")} />
-          <MenuTile icon={UserMultiple02Icon} label="Social" desc="Gmail & X access" onSelect={() => void openSettingsWindow("social")} />
-          <MenuTile icon={GlobeIcon} label="Assistant" desc="Telegram channels" onSelect={() => void openSettingsWindow("assistant")} />
+          <MenuTile icon={Settings01Icon} label={tr("General")} desc="Theme, behavior, startup" onSelect={() => void openSettingsWindow("general")} />
+          <MenuTile icon={KeyboardIcon} label={tr("Shortcuts")} desc="Key bindings" onSelect={() => void openSettingsWindow("shortcuts")} />
+          <MenuTile icon={AiScanIcon} label={tr("API Keys")} desc="Providers & models" onSelect={() => void openSettingsWindow("models")} />
+          <MenuTile icon={UserMultiple02Icon} label={tr("Agents")} desc="Sub-agent registry" onSelect={() => void openSettingsWindow("agents")} />
+          <MenuTile icon={SparklesIcon} label={tr("Skills")} desc="Reusable agent skills" onSelect={() => void openSettingsWindow("snippets")} />
+          <MenuTile icon={PuzzleIcon} label={tr("MCP Servers")} desc="External tool servers" onSelect={() => void openSettingsWindow("mcp")} />
+          <MenuTile icon={Shield01Icon} label={tr("Sandbox")} desc="Shadow mode" onSelect={() => void openSettingsWindow("sandbox")} />
+          <MenuTile icon={LockKeyIcon} label={tr("Security")} desc="Approvals & audit" onSelect={() => void openSettingsWindow("security")} />
+          <MenuTile icon={LockKeyIcon} label={tr("Vault")} desc="Credential secrets" onSelect={() => void openSettingsWindow("vault")} />
+          <MenuTile icon={UserGroupIcon} label={tr("Staff")} desc="Agents, skills & journals" onSelect={() => void openSettingsWindow("staff")} />
+          <MenuTile icon={Mic01Icon} label={tr("Voice")} desc="Speech & TTS" onSelect={() => void openSettingsWindow("voice")} />
+          <MenuTile icon={AiScanIcon} label={tr("Local Reflex")} desc="On-device command classifier" onSelect={() => void openSettingsWindow("reflex")} />
+          <MenuTile icon={UserMultiple02Icon} label={tr("Social")} desc="Gmail & X access" onSelect={() => void openSettingsWindow("social")} />
+          <MenuTile icon={GlobeIcon} label={tr("Assistant")} desc="Telegram channels" onSelect={() => void openSettingsWindow("assistant")} />
         </div>
         <DropdownMenuSeparator className="my-1.5" />
         <DropdownMenuItem
@@ -415,7 +415,7 @@ export function FileMenu({
           className="flex items-center gap-2 rounded-xl px-2.5 py-1.5"
         >
           <HugeiconsIcon icon={InformationCircleIcon} size={13} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-          <span className="text-xs font-medium">About</span>
+          <span className="text-xs font-medium">{tr("About")}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -446,6 +446,7 @@ export function Header({
   searchRef,
   projectName,
 }: Props) {
+  const tr = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const userShortcuts = usePreferencesStore((s) => s.shortcuts);
@@ -496,7 +497,7 @@ export function Header({
         {!chatGridOpen && (
           <Button
             onClick={onToggleSidebar}
-            title="Toggle sidebar"
+            title={tr("Toggle sidebar")}
             variant="ghost"
             size="icon-sm"
             className="shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -573,8 +574,8 @@ export function Header({
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Add project"
-                title="Add project"
+                aria-label={tr("Add project")}
+                title={tr("Add project")}
                 className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <HugeiconsIcon icon={PlusSignIcon} size={14} strokeWidth={2} />
@@ -587,7 +588,7 @@ export function Header({
                   size={14}
                   strokeWidth={1.75}
                 />
-                <span className="flex-1">New Project</span>
+                <span className="flex-1">{tr("New Project")}</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void projectsMenu.addProject()}>
                 <HugeiconsIcon
@@ -595,7 +596,7 @@ export function Header({
                   size={14}
                   strokeWidth={1.75}
                 />
-                <span className="flex-1">Open Project</span>
+                <span className="flex-1">{tr("Open Project")}</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

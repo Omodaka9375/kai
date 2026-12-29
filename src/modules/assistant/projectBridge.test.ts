@@ -199,9 +199,7 @@ describe("/tell routing", () => {
     );
     // A follow-up sent while busy is parked in the steer inbox and drained by
     // the agent's own next prepareStep - the run is NEVER aborted.
-    expect(effect).toContain(
-      "const busy = status === \"submitted\" || status === \"streaming\" || approvalsPending > 0;",
-    );
+    expect(effect).toContain("hasExecutingTool(messages);");
     expect(effect).toContain("enqueueSteer(sessionId, parts);");
     expect(effect).not.toContain("stopSession(sessionId);");
     // Follow-up behavior preference gates steer vs queue (T3 Settings parity).

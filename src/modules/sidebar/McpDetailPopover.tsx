@@ -17,6 +17,7 @@ import StarIcon from "@hugeicons/core-free-icons/StarIcon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Registry-server detail popover (2026-11-14 ask): clicking a server's
  * TITLE in the Extensions list opens a styled popup - twin of the Git
@@ -41,6 +42,7 @@ export function McpDetailPopover({
   /** The clickable title element (asChild trigger). */
   children: React.ReactNode;
 }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const s = entry.server;
   const repoMeta = useGithubRepoMeta(open, s.repository?.url);
@@ -99,12 +101,12 @@ export function McpDetailPopover({
               {transport}
             </span>
             <span className="shrink-0 text-[9.5px] text-muted-foreground/80">
-              v{s.version}
+              {tr("v")}{s.version}
             </span>
           </div>
           {author ? (
             <span className="text-[10px] text-muted-foreground">
-              by {author}
+              {tr("by")}{" "}{author}
             </span>
           ) : null}
         </div>
@@ -117,13 +119,12 @@ export function McpDetailPopover({
             </p>
           ) : (
             <p className="text-[11px] italic text-muted-foreground">
-              No description provided by the registry.
-            </p>
+              {tr("No description provided by the registry.")}{" "}</p>
           )}
 
           {/* Registry package id (what gets installed) + remote endpoints. */}
           {installPkg ? (
-            <DetailRow label="Package">
+            <DetailRow label={tr("Package")}>
               <span className="font-mono text-[10px]">
                 {runtimeCommandFor(installPkg)
                   ? `${runtimeCommandFor(installPkg)} ${installPkg.identifier}`
@@ -132,7 +133,7 @@ export function McpDetailPopover({
             </DetailRow>
           ) : null}
           {remoteUrls.length > 0 ? (
-            <DetailRow label="Endpoint">
+            <DetailRow label={tr("Endpoint")}>
               <span className="break-all font-mono text-[10px]">
                 {remoteUrls[0]}
               </span>
@@ -142,7 +143,7 @@ export function McpDetailPopover({
           {/* Required environment variables: the "what will it ask me for"
               preview the install dialog doesn't give before clicking. */}
           {envVars.length > 0 ? (
-            <DetailRow label="Environment">
+            <DetailRow label={tr("Environment")}>
               <ul className="flex flex-col gap-1">
                 {envVars.map((v) => (
                   <li
@@ -174,7 +175,7 @@ export function McpDetailPopover({
               user can weigh - registry status + age, source availability,
               and (for GitHub repos) live stars + last-push recency. Not an
               invented score; the absence of a signal is itself shown. */}
-          <DetailRow label="Trust">
+          <DetailRow label={tr("Trust")}>
             <div className="flex flex-col gap-1">
               <TrustChip
                 ok={official?.status === "active"}
@@ -236,8 +237,7 @@ export function McpDetailPopover({
           <div className="flex items-center justify-end border-t border-border/40 pt-2.5">
             {installed ? (
               <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400">
-                Already installed
-              </span>
+                {tr("Already installed")}{" "}</span>
             ) : (
               <Button
                 size="xs"
@@ -248,8 +248,7 @@ export function McpDetailPopover({
                   setOpen(false);
                 }}
               >
-                Install
-              </Button>
+                {tr("Install")}{" "}</Button>
             )}
           </div>
         </div>

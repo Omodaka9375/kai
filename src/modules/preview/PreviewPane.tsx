@@ -14,6 +14,7 @@ import {
   type PreviewAddressBarHandle,
 } from "./PreviewAddressBar";
 
+import { useT } from "@/modules/theme/locales";
 export type PreviewPaneHandle = {
   reload: () => void;
   focusAddressBar: () => void;
@@ -73,6 +74,7 @@ type WaitPhase =
 
 export const PreviewPane = forwardRef<PreviewPaneHandle, Props>(
   function PreviewPane({ url, visible, onUrlChange, onClose }, ref) {
+  const tr = useT();
     // `nonce` is part of the iframe `key`. Bumping it remounts the iframe,
     // which is the only reliable cross-origin reload (calling
     // contentWindow.location.reload() throws on cross-origin frames).
@@ -172,9 +174,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, Props>(
               className="shrink-0"
             />
             <span className="truncate">
-              Many public sites refuse to embed (X-Frame-Options). If the page
-              is blank, open it externally.
-            </span>
+              {tr("Many public sites refuse to embed (X-Frame-Options). If the page is blank, open it externally.")}{" "}</span>
           </div>
         ) : null}
         <div
@@ -186,8 +186,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, Props>(
         >
           {schemeBlocked ? (
             <div className="flex h-full w-full items-center justify-center px-6 text-center text-[12px] text-muted-foreground">
-              This URL cannot be previewed — only http(s) pages are supported.
-            </div>
+              {tr("This URL cannot be previewed — only http(s) pages are supported.")}{" "}</div>
           ) : url ? (
             loaded ? (
               phase.kind === "waiting" ? (
@@ -214,7 +213,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, Props>(
                 <iframe
                 key={`${iframeSrc}#${nonce}`}
                 src={iframeSrc}
-                title="Preview"
+                title={tr("Preview")}
                 className="h-full w-full border-0"
                 // sandbox grants the bare minimum for a dev preview: scripts,
                 // same-origin (cookies/storage for the previewed app), forms,
@@ -251,6 +250,7 @@ function WaitingForServer({
   url: string;
   onOpenNow: () => void;
 }) {
+  const tr = useT();
   const port = (() => {
     try {
       return `:${new URL(url).port}`;
@@ -270,20 +270,17 @@ function WaitingForServer({
       </div>
       <div className="space-y-1">
         <p className="text-[12.5px] font-medium text-foreground">
-          Waiting for the dev server{port}
+          {tr("Waiting for the dev server")}{port}
         </p>
         <p className="max-w-xs text-[11px] leading-relaxed text-muted-foreground">
-          The page opens by itself the moment the server answers - no manual
-          refresh needed.
-        </p>
+          {tr("The page opens by itself the moment the server answers - no manual refresh needed.")}{" "}</p>
       </div>
       <button
         type="button"
         onClick={onOpenNow}
         className="rounded-md border border-border/60 bg-card px-3 py-1 text-[11px] hover:bg-accent/50"
       >
-        Open now
-      </button>
+        {tr("Open now")}{" "}</button>
     </div>
   );
 }
@@ -297,6 +294,7 @@ function ServerNeverCameUp({
   onRetry: () => void;
   onOpenNow: () => void;
 }) {
+  const tr = useT();
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
       <div className="flex size-10 items-center justify-center rounded-2xl border border-border/60 bg-card text-muted-foreground">
@@ -304,12 +302,9 @@ function ServerNeverCameUp({
       </div>
       <div className="space-y-1">
         <p className="text-[12.5px] font-medium text-foreground">
-          Server is not responding
-        </p>
+          {tr("Server is not responding")}{" "}</p>
         <p className="max-w-xs text-[11px] leading-relaxed text-muted-foreground">
-          Nothing answered at <span className="font-mono">{url}</span> for
-          45 seconds. Check the server is running, then retry.
-        </p>
+          {tr("Nothing answered at")}{" "}<span className="font-mono">{url}</span> {tr("for 45 seconds. Check the server is running, then retry.")}{" "}</p>
       </div>
       <div className="flex items-center gap-2">
         <button
@@ -317,21 +312,20 @@ function ServerNeverCameUp({
           onClick={onRetry}
           className="rounded-md border border-border/60 bg-card px-3 py-1 text-[11px] hover:bg-accent/50"
         >
-          Retry
-        </button>
+          {tr("Retry")}{" "}</button>
         <button
           type="button"
           onClick={onOpenNow}
           className="rounded-md border border-border/60 bg-card px-3 py-1 text-[11px] hover:bg-accent/50"
         >
-          Open anyway
-        </button>
+          {tr("Open anyway")}{" "}</button>
       </div>
     </div>
   );
 }
 
 function SuspendedState({ onReload }: { onReload: () => void }) {
+  const tr = useT();
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
       <div className="flex size-10 items-center justify-center rounded-2xl border border-border/60 bg-card text-muted-foreground">
@@ -339,24 +333,22 @@ function SuspendedState({ onReload }: { onReload: () => void }) {
       </div>
       <div className="space-y-1">
         <p className="text-[12.5px] font-medium text-foreground">
-          Preview suspended
-        </p>
+          {tr("Preview suspended")}{" "}</p>
         <p className="max-w-xs text-[11px] leading-relaxed text-muted-foreground">
-          Released to free memory after sitting in the background.
-        </p>
+          {tr("Released to free memory after sitting in the background.")}{" "}</p>
       </div>
       <button
         type="button"
         onClick={onReload}
         className="rounded-md border border-border/60 bg-card px-3 py-1 text-[11px] hover:bg-accent/50"
       >
-        Reload
-      </button>
+        {tr("Reload")}{" "}</button>
     </div>
   );
 }
 
 function EmptyState() {
+  const tr = useT();
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-6 text-center">
       <div className="flex size-12 items-center justify-center rounded-2xl border border-border/60 bg-card text-muted-foreground">
@@ -364,17 +356,12 @@ function EmptyState() {
       </div>
       <div className="space-y-1.5">
         <p className="text-sm font-medium text-foreground">
-          Nothing to preview yet
-        </p>
+          {tr("Nothing to preview yet")}{" "}</p>
         <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-          Type a URL above, or open the{" "}
+          {tr("Type a URL above, or open the")}{" "}
           <span className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px]">
-            Ports
-          </span>{" "}
-          dropdown to jump straight to your running dev server. Public sites
-          often block embedding — open them in your browser via the link icon
-          if you see a blank page.
-        </p>
+            {tr("Ports")}{" "}</span>{" "}
+          {tr("dropdown to jump straight to your running dev server. Public sites often block embedding — open them in your browser via the link icon if you see a blank page.")}{" "}</p>
       </div>
     </div>
   );

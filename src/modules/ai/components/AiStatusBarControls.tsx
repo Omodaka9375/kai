@@ -9,7 +9,9 @@ import { useChatStore } from "../store/chatStore";
 import { ModelDropdown } from "./ModelPicker";
 import { ContextIndicator } from "./ContextIndicator";
 
+import { useT } from "@/modules/theme/locales";
 export function AiOpenButton({ onOpen }: { onOpen: () => void }) {
+  const tr = useT();
   return (
     <button
       type="button"
@@ -18,9 +20,9 @@ export function AiOpenButton({ onOpen }: { onOpen: () => void }) {
         "flex h-6 items-center gap-1.5 rounded-md border border-border/60 bg-card px-2 text-xs",
         "text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground",
       )}
-      title="Open agent"
+      title={tr("Open agent")}
     >
-      <span>Open agent</span>
+      <span>{tr("Open agent")}</span>
       <Kbd className="h-4 min-w-4 px-1">{fmtShortcut(MOD_KEY, "I")}</Kbd>
     </button>
   );
@@ -32,6 +34,7 @@ export function AiStatusBarControls({
   /** Optional node rendered left of the panel toggle button. */
   left?: React.ReactNode;
 }) {
+  const tr = useT();
   const togglePanel = useChatStore((s) => s.togglePanel);
   const panelOpen = useChatStore((s) => s.panelOpen);
   const closeMini = useChatStore((s) => s.closeMini);
@@ -51,8 +54,7 @@ export function AiStatusBarControls({
     <div className="flex items-center gap-0.5">
       {isStreaming && outputTps > 0 ? (
         <span className="flex h-5.5 items-center rounded-md border border-border/60 bg-card px-1.5 tabular-nums text-[10px] text-muted-foreground my-1">
-          {outputTps} tok/s
-        </span>
+          {outputTps} {tr("tok/s")}{" "}</span>
       ) : null}
       {/* CONTEXT CIRCLE BESIDE THE MODEL PICKER (2026-12-10 ask): moved
           from the AI window header so the model's context pressure sits

@@ -20,7 +20,9 @@ import WifiConnected01Icon from "@hugeicons/core-free-icons/WifiConnected01Icon"
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useT } from "@/modules/theme/locales";
 export function ExtensionsView() {
+  const tr = useT();
   /** Raw input value — committed to `query` on Enter (search-on-Enter). */
   const [search, setSearch] = useState("");
   /** The query the visible results belong to. Changes ONLY on Enter/Escape. */
@@ -170,8 +172,7 @@ export function ExtensionsView() {
     <div className="flex h-full flex-col">
       <div className="flex h-8 shrink-0 items-center border-b border-border/60 px-3">
         <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-          MCP Registry
-        </span>
+          {tr("MCP Registry")}{" "}</span>
       </div>
       <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border/60 px-2">
         {loading ? (
@@ -196,7 +197,7 @@ export function ExtensionsView() {
               resetSearch();
             }
           }}
-          placeholder="Search MCP servers (Enter)"
+          placeholder={tr("Search MCP servers (Enter)")}
           spellCheck={false}
           className="w-full bg-transparent text-[12px] outline-none placeholder:text-muted-foreground/50"
         />
@@ -291,7 +292,7 @@ export function ExtensionsView() {
                     >
                       <button
                         type="button"
-                        title="Server details"
+                        title={tr("Server details")}
                         className="min-w-0 cursor-pointer truncate rounded text-left text-[12px] font-medium text-foreground transition-colors hover:text-primary hover:underline hover:decoration-primary/50 hover:underline-offset-2"
                       >
                         {s.title || displayName(s.name)}
@@ -301,7 +302,7 @@ export function ExtensionsView() {
                       {transport}
                     </span>
                     <span className="shrink-0 text-[9px] text-muted-foreground/70">
-                      v{s.version}
+                      {tr("v")}{s.version}
                     </span>
                   </div>
                   {s.description && (
@@ -325,8 +326,7 @@ export function ExtensionsView() {
                           size={11}
                           strokeWidth={2}
                         />
-                        Upgrade
-                      </Button>
+                        {tr("Upgrade")}{" "}</Button>
                     ) : (
                       <span className="flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400">
                         <HugeiconsIcon
@@ -334,8 +334,7 @@ export function ExtensionsView() {
                           size={12}
                           strokeWidth={2}
                         />
-                        Installed
-                      </span>
+                        {tr("Installed")}{" "}</span>
                     )
                   ) : installable ? (
                     <Button
@@ -349,15 +348,13 @@ export function ExtensionsView() {
                         size={11}
                         strokeWidth={2}
                       />
-                      Install
-                    </Button>
+                      {tr("Install")}{" "}</Button>
                   ) : (
                     <span
-                      title="No runnable package: the registry entry lists no supported runtime (npm/npx or pypi/uvx) and no remote endpoint."
+                      title={tr("No runnable package: the registry entry lists no supported runtime (npm/npx or pypi/uvx) and no remote endpoint.")}
                       className="text-[10px] text-muted-foreground/70"
                     >
-                      No runnable package
-                    </span>
+                      {tr("No runnable package")}{" "}</span>
                   )}
                 </div>
               </li>
@@ -376,8 +373,7 @@ export function ExtensionsView() {
               size={12}
               strokeWidth={2}
             />
-            Load more
-          </button>
+            {tr("Load more")}{" "}</button>
         )}
       </div>
 

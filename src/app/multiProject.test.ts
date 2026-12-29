@@ -63,7 +63,7 @@ describe("multi-project workspace ownership", () => {
     expect(workspace).not.toContain("projects={projectsMenu?.items ?? []}");
     expect(header).not.toContain("ProjectsSwitcher");
     expect(header).not.toContain("onSwitchProject");
-    expect(rail).toContain('aria-label="Open projects"');
+    expect(rail).toMatch(/aria-label=(?:"Open projects"|\{tr\("Open projects"\)\})/);
     expect(rail).toContain("onClick={() => onSwitch(project.id)}");
     // The + is a DROP-UP with both entries (user ask 2026-10-31): New
     // Project creates a folder and opens it; Open Project keeps the old
@@ -330,7 +330,7 @@ describe("manual rail order: drag-to-sort projects (2026-11-02)", () => {
     // The draggable wrapper is the tile's parent div; the button inside
     // keeps its plain onClick. A drag would ALSO fire a click after drop in
     // some embedders if handlers were on the button itself.
-    const buttonIdx = rail.indexOf("aria-label={`Switch to ${project.name}`}");
+    const buttonIdx = rail.indexOf('aria-label={tr("Switch to {name}", { name: project.name })}');
     const dragStartIdx = rail.indexOf("onDragStart=");
     expect(dragStartIdx).toBeGreaterThan(-1);
     expect(buttonIdx).toBeGreaterThan(dragStartIdx);

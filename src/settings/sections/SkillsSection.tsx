@@ -24,6 +24,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
+import { useT } from "@/modules/theme/locales";
 function Label({ children }: { children: React.ReactNode }) {
   return (
     <span className="text-[11px] font-medium tracking-tight text-muted-foreground">
@@ -41,6 +42,7 @@ function Label({ children }: { children: React.ReactNode }) {
  * (<root>/.kai/skills) — edit them in the repo, not here.
  */
 export function SkillsSection() {
+  const tr = useT();
   const skills = useSkillsStore((s) => s.globalSkills);
   const hydrateSkills = useSkillsStore((s) => s.hydrate);
   const upsertSkill = useSkillsStore((s) => s.upsert);
@@ -58,24 +60,21 @@ export function SkillsSection() {
   return (
     <div className="flex flex-col gap-7">
       <SectionHeader
-        title="Skills"
-        description="Reusable capabilities you can drop into any prompt, in any project."
+        title={tr("Skills")}
+        description={tr("Reusable capabilities you can drop into any prompt, in any project.")}
       />
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <div className="flex flex-col">
-            <Label>Skills</Label>
+            <Label>{tr("Skills")}</Label>
             <span className="text-[10.5px] text-muted-foreground">
-              Drop into any prompt with{" "}
+              {tr("Drop into any prompt with")}{" "}
               <code className="rounded bg-muted/50 px-1 font-mono">
-                #handle
-              </code>
-              . Stored as folders in{" "}
-              <code className="font-mono">~/.kai/skills</code> — every
-              project sees them. Project skills live in{" "}
-              <code className="font-mono">.kai/skills</code> in the repo.
-            </span>
+                {tr("#handle")}{" "}</code>
+              {tr(". Stored as folders in")}{" "}
+              <code className="font-mono">{tr("~/.kai/skills")}</code> {tr("— every project sees them. Project skills live in")}{" "}
+              <code className="font-mono">{tr(".kai/skills")}</code> {tr("in the repo.")}{" "}</span>
           </div>
           <Button
             size="sm"
@@ -96,15 +95,13 @@ export function SkillsSection() {
             }
           >
             <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={1.75} />
-            New skill
-          </Button>
+            {tr("New skill")}{" "}</Button>
         </div>
 
         {skills.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-6 text-center text-[11px] text-muted-foreground">
-            No skills yet. Create one and insert it with{" "}
-            <code className="font-mono">#handle</code> in the AI input.
-          </div>
+            {tr("No skills yet. Create one and insert it with")}{" "}
+            <code className="font-mono">{tr("#handle")}</code> {tr("in the AI input.")}{" "}</div>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {skills.map((s) => (
@@ -128,17 +125,16 @@ export function SkillsSection() {
                 {s.agentHidden ? (
                   <span
                     className="text-[10px] text-muted-foreground"
-                    title="Hidden from the agent's list_skills; #handle only"
+                    title={tr("Hidden from the agent's list_skills; #handle only")}
                   >
-                    handle-only
-                  </span>
+                    {tr("handle-only")}{" "}</span>
                 ) : null}
                 <Button
                   size="icon"
                   variant="ghost"
                   className="size-7"
                   onClick={() => setEditing(s)}
-                  title="Edit"
+                  title={tr("Edit")}
                 >
                   <HugeiconsIcon
                     icon={Edit02Icon}
@@ -151,7 +147,7 @@ export function SkillsSection() {
                   variant="ghost"
                   className="size-7 text-muted-foreground hover:text-destructive"
                   onClick={() => void removeSkill(s.name, "global")}
-                  title="Delete"
+                  title={tr("Delete")}
                 >
                   <HugeiconsIcon
                     icon={Delete02Icon}
@@ -202,6 +198,7 @@ function SkillEditorDialog({
   onClose: () => void;
   onSave: (s: Skill) => void;
 }) {
+  const tr = useT();
   const [draft, setDraft] = useState<Skill | null>(skill);
   useEffect(() => setDraft(skill), [skill]);
   if (!draft) return null;
@@ -232,7 +229,7 @@ function SkillEditorDialog({
         <div className="flex flex-col gap-3 max-h-[60vh] overflow-y-auto pr-1 scrollbar-thin">
           <div className="flex gap-2">
             <div className="flex w-32 flex-col gap-1">
-              <Label>Handle</Label>
+              <Label>{tr("Handle")}</Label>
               <div className="relative">
                 <span className="absolute top-1/2 left-2 -translate-y-1/2 font-mono text-[11.5px] text-muted-foreground">
                   #
@@ -245,7 +242,7 @@ function SkillEditorDialog({
                       handle: normalizeHandle(e.target.value),
                     })
                   }
-                  placeholder="review"
+                  placeholder={tr("review")}
                   className="h-8 pl-5 font-mono text-[11.5px]"
                 />
               </div>
@@ -256,7 +253,7 @@ function SkillEditorDialog({
               ) : null}
             </div>
             <div className="flex flex-1 flex-col gap-1">
-              <Label>Skill name</Label>
+              <Label>{tr("Skill name")}</Label>
               <Input
                 value={draft.name}
                 onChange={(e) =>
@@ -266,38 +263,36 @@ function SkillEditorDialog({
                     name: normalizeHandle(e.target.value),
                   })
                 }
-                placeholder="e.g. deploy-status"
+                placeholder={tr("e.g. deploy-status")}
                 className="h-8 font-mono text-[12px]"
               />
             </div>
           </div>
           <div className="flex flex-col gap-1">
-            <Label>Description</Label>
+            <Label>{tr("Description")}</Label>
             <Input
               value={draft.description}
               onChange={(e) =>
                 setDraft({ ...draft, description: e.target.value })
               }
-              placeholder="One line — shown in the # picker and in list_skills"
+              placeholder={tr("One line — shown in the # picker and in list_skills")}
               className="h-8 text-[12px]"
             />
           </div>
           <div className="flex flex-col gap-1">
-            <Label>Instructions</Label>
+            <Label>{tr("Instructions")}</Label>
             <Textarea
               value={draft.content}
               onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-              placeholder="Inserted into the prompt as a <skill> block when you use #handle."
+              placeholder={tr("Inserted into the prompt as a <skill> block when you use #handle.")}
               className="min-h-40 max-h-64 resize-y overflow-y-auto break-words font-mono text-[11.5px] leading-relaxed"
             />
           </div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-col">
-              <Label>Agent discovery</Label>
+              <Label>{tr("Agent discovery")}</Label>
               <span className="text-[10px] text-muted-foreground">
-                Off = this skill is #handle-only (hidden from the agent's
-                list_skills).
-              </span>
+                {tr("Off = this skill is #handle-only (hidden from the agent's list_skills).")}{" "}</span>
             </div>
             <button
               type="button"
@@ -314,7 +309,7 @@ function SkillEditorDialog({
           </div>
           {mcpServers.length > 0 && (
             <div className="flex flex-col gap-1">
-              <Label>MCP Servers</Label>
+              <Label>{tr("MCP Servers")}</Label>
               <div className="flex flex-wrap gap-1.5">
                 {mcpServers.map((s) => {
                   const active = draft.mcpServers.includes(s.id);
@@ -341,18 +336,15 @@ function SkillEditorDialog({
                 })}
               </div>
               <span className="text-[10px] text-muted-foreground">
-                Select servers whose tools should activate when this skill is used.
-              </span>
+                {tr("Select servers whose tools should activate when this skill is used.")}{" "}</span>
             </div>
           )}
         </div>
         <DialogFooter>
           <Button variant="ghost" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
+            {tr("Cancel")}{" "}</Button>
           <Button size="sm" disabled={!canSave} onClick={() => onSave(draft)}>
-            Save
-          </Button>
+            {tr("Save")}{" "}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -8,6 +8,7 @@ import {
   subscribeSessionPreferences,
 } from "../store/sessionPreferences";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Small "durable memory" marker shown when MemoChain is active for a session
  * (global default or per-session override). Renders NOTHING when inactive so
@@ -23,6 +24,7 @@ export function MemoChainBadge({
   /** Icon size; call sites pick 13 (context trigger) to match adjacent labels. */
   size?: number;
 }) {
+  const tr = useT();
   usePreferencesStore((s) => s.memoChainEnabled);
   const active = useSyncExternalStore(
     subscribeSessionPreferences,
@@ -31,7 +33,7 @@ export function MemoChainBadge({
   if (!active) return null;
   return (
     <span
-      title="Durable memory (MemoChain) — this session folds overflow history into a verifiable in-app memory capsule."
+      title={tr("Durable memory (MemoChain) — this session folds overflow history into a verifiable in-app memory capsule.")}
       className="inline-flex shrink-0"
     >
       <HugeiconsIcon

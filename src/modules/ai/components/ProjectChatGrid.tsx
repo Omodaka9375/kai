@@ -112,6 +112,8 @@ import {
   stopSession,
   setSessionAutoApprove,
   effectiveSessionAutoApprove,
+  approvalContinuationPending,
+  hasPendingApprovals,
   subscribeSessionAutoApprove,
   getSessionAutoApproveVersion,
   getProjectEffectiveModelId,
@@ -466,6 +468,7 @@ export {
 } from "../lib/openGroupUi";
 import { getOpenGroupUiId, subscribeOpenGroupUi } from "../lib/openGroupUi";
 
+import { useT } from "@/modules/theme/locales";
 function mergeTranscriptIntoDraft(
   existing: string | null | undefined,
   transcript: string,
@@ -475,6 +478,7 @@ function mergeTranscriptIntoDraft(
 }
 
 export function ProjectChatGrid({ items }: { items: ProjectSwitcherItem[] }) {
+  const tr = useT();
   // DRAG-TO-REORDER (2026-11-20): the persisted gridOrder preference drives
   // display order; ids absent from it sort after (natural items order), so
   // new projects append without touching the saved array. Drag lifecycle:
@@ -701,7 +705,7 @@ export function ProjectChatGrid({ items }: { items: ProjectSwitcherItem[] }) {
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
       role="region"
-      aria-label="Workspaces"
+      aria-label={tr("Workspaces")}
       data-project-chat-grid
       style={{
         gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`,
@@ -788,6 +792,7 @@ type GridCellProps = {
 };
 
 const GridCell = memo(function GridCell(props: GridCellProps) {
+  const tr = useT();
   const { projectId, root, name, status, active, color, icon, gridOrderIndex, dragging } = props;
   const switchProject = useContext(SwitchProjectContext);
   // The project-LOCAL active session (background projects keep their own).
@@ -963,8 +968,8 @@ const GridCell = memo(function GridCell(props: GridCellProps) {
               a fast double-click on the X never opens the project. */}
           <button
             type="button"
-            aria-label={`Close ${name}`}
-            title={`Close ${name}`}
+            aria-label={tr("Close {name}", { name })}
+            title={tr("Close {name}", { name })}
             onClick={closeThisProject}
             className="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 transition-colors hover:bg-accent hover:text-destructive"
           >
@@ -979,24 +984,20 @@ const GridCell = memo(function GridCell(props: GridCellProps) {
               tile's icon/trust items instead of duplicating Close. */}
           <ContextMenuItem onSelect={() => setIconPickerOpen(true)}>
             <HugeiconsIcon icon={PencilEdit01Icon} size={14} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-            Change icon...
-          </ContextMenuItem>
+            {tr("Change icon...")}{" "}</ContextMenuItem>
           {icon || color ? (
             <ContextMenuItem onSelect={() => projectsMenu?.changeProjectIcon(projectId, null, null)}>
               <HugeiconsIcon icon={RefreshIcon} size={14} strokeWidth={1.75} className="shrink-0 text-muted-foreground" />
-              Reset to default
-            </ContextMenuItem>
+              {tr("Reset to default")}{" "}</ContextMenuItem>
           ) : null}
           {isWorkspaceTrusted(projectId) ? (
             <ContextMenuItem onSelect={() => untrustWorkspace(projectId)}>
               <HugeiconsIcon icon={AlertCircleIcon} size={14} strokeWidth={1.75} className="shrink-0 text-amber-500" />
-              Untrust project
-            </ContextMenuItem>
+              {tr("Untrust project")}{" "}</ContextMenuItem>
           ) : (
             <ContextMenuItem onSelect={() => trustWorkspace(projectId)}>
               <HugeiconsIcon icon={Shield01Icon} size={14} strokeWidth={1.75} className="shrink-0 text-emerald-500" />
-              Trust project
-            </ContextMenuItem>
+              {tr("Trust project")}{" "}</ContextMenuItem>
           )}
         </ContextMenuContent>
       </ContextMenu>
@@ -1038,8 +1039,7 @@ const GridCell = memo(function GridCell(props: GridCellProps) {
           onClick={() => switchProject(projectId)}
           className="flex flex-1 items-center justify-center text-center text-[11px] text-muted-foreground/70 transition-colors hover:bg-accent/40"
         >
-          No chat yet — open project
-        </button>
+          {tr("No chat yet — open project")}{" "}</button>
       )}
     </div>
   );
@@ -1052,6 +1052,7 @@ const CardCodeModeStrip = memo(function CardCodeModeStrip({
 }: {
   sessionId: string;
 }) {
+  const tr = useT();
   const active = useSyncExternalStore(
     subscribeSessionPreferences,
     () => getSessionPreferences(sessionId).codeMode === true,
@@ -1060,16 +1061,15 @@ const CardCodeModeStrip = memo(function CardCodeModeStrip({
   return (
     <div className="flex shrink-0 items-center gap-1.5 border-b border-border/40 bg-muted/40 px-2.5 py-1 text-[10.5px]">
       <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
-      <span className="font-medium text-foreground">Code mode</span>
-      <span className="text-muted-foreground">· coding tools only</span>
+      <span className="font-medium text-foreground">{tr("Code mode")}</span>
+      <span className="text-muted-foreground">{tr("· coding tools only")}</span>
       <span className="flex-1" />
       <button
         type="button"
         onClick={() => setSessionPreferences(sessionId, { codeMode: undefined })}
         className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
-        Exit
-      </button>
+        {tr("Exit")}{" "}</button>
     </div>
   );
 });
@@ -1144,6 +1144,7 @@ const CardContextRing = memo(function CardContextRing({
   projectId: string;
   sessionId: string;
 }) {
+  const tr = useT();
   useSyncExternalStore(
     subscribeSessionAgentMeta,
     () => getSessionMetaVersionFor(sessionId),
@@ -1201,7 +1202,7 @@ const CardContextRing = memo(function CardContextRing({
           on the ring bubbles to the pill and toggles the model dropdown. */}
       <ContextTrigger asChild>
         <span
-          aria-label="Model context usage"
+          aria-label={tr("Model context usage")}
           className="flex shrink-0 items-center justify-center text-muted-foreground"
         >
           {proxyManaged ? (
@@ -1254,7 +1255,7 @@ const CardContextRing = memo(function CardContextRing({
         {!proxyManaged ? <ContextContentHeader /> : null}
         <ContextContentBody className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-muted-foreground">
-            <span>Model</span>
+            <span>{tr("Model")}</span>
             <span className="truncate font-mono text-foreground">{modelLabel}</span>
           </div>
           {proxyManaged ? (
@@ -1274,18 +1275,17 @@ const CardContextRing = memo(function CardContextRing({
           <ToolSavingsRow sessionId={sessionId} />
           {reported > 0 && (
             <div className="flex items-center justify-between text-muted-foreground">
-              <span>Session</span>
+              <span>{tr("Session")}</span>
               <span className="font-mono text-foreground">
-                {formatCardTokens(tokens.inputTokens)} in / {formatCardTokens(tokens.outputTokens)} out
-              </span>
+                {formatCardTokens(tokens.inputTokens)} {tr("in /")}{" "}{formatCardTokens(tokens.outputTokens)} {tr("out")}{" "}</span>
             </div>
           )}
           {tokens.cachedInputTokens > 0 && (
             <div
               className="flex items-center justify-between text-muted-foreground"
-              title="Input tokens split into FRESH (billed at full price) vs CACHED (billed at ~10% on most providers). A high cached share is the sign the cache-friendly harness (stable prompt prefix, breakpoints) is working; a high fresh share on multi-step runs means the prefix is churning."
+              title={tr("Input tokens split into FRESH (billed at full price) vs CACHED (billed at ~10% on most providers). A high cached share is the sign the cache-friendly harness (stable prompt prefix, breakpoints) is working; a high fresh share on multi-step runs means the prefix is churning.")}
             >
-              <span>Fresh / cached in</span>
+              <span>{tr("Fresh / cached in")}</span>
               <span className="font-mono text-foreground">
                 {formatCardTokens(tokens.inputTokens - tokens.cachedInputTokens)} / {formatCardTokens(tokens.cachedInputTokens)} ({cacheRate}%)
               </span>
@@ -1294,9 +1294,9 @@ const CardContextRing = memo(function CardContextRing({
           {cost != null && reported > 0 && (
             <div
               className="flex items-center justify-between text-muted-foreground"
-              title="Estimated cumulative spend for THIS session's runs (all steps, all turns), priced from KAI's model pricing registry. Cache-discounted. An estimate, not the provider's bill - local/unpriced models hide this row."
+              title={tr("Estimated cumulative spend for THIS session's runs (all steps, all turns), priced from KAI's model pricing registry. Cache-discounted. An estimate, not the provider's bill - local/unpriced models hide this row.")}
             >
-              <span>Session cost (est.)</span>
+              <span>{tr("Session cost (est.)")}</span>
               <span className="font-mono text-foreground">
                 ${cost.toFixed(cost < 0.01 ? 4 : cost < 1 ? 3 : 2)}
               </span>
@@ -1308,10 +1308,10 @@ const CardContextRing = memo(function CardContextRing({
             className="flex w-full cursor-pointer items-center justify-between gap-2 text-[11px]"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="text-foreground">MemoChain</span>
+            <span className="text-foreground">{tr("MemoChain")}</span>
             <Switch
               size="sm"
-              aria-label="Toggle MemoChain for this session"
+              aria-label={tr("Toggle MemoChain for this session")}
               checked={proxyManaged}
               onCheckedChange={(checked) => {
                 setSessionPreferences(sessionId, { memoChain: checked });
@@ -1346,6 +1346,7 @@ const CardSessionPicker = memo(function CardSessionPicker({
   projectId: string;
   sessionId: string;
 }) {
+  const tr = useT();
   // The GLOBAL sessions list is cross-project; the card's picker must only
   // offer THIS project's sessions.
   const sessions = useChatStore((s) => s.sessions);
@@ -1370,8 +1371,8 @@ const CardSessionPicker = memo(function CardSessionPicker({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          title="Switch session"
-          aria-label="Switch session"
+          title={tr("Switch session")}
+          aria-label={tr("Switch session")}
           className="flex shrink-0 items-center justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
         >
           {/* MessageMultiple01Icon: stacked chat bubbles - reads as "sessions"
@@ -1391,7 +1392,7 @@ const CardSessionPicker = memo(function CardSessionPicker({
           className="flex items-center gap-1.5 rounded px-2 py-1 text-[11px]"
         >
           <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={2} />
-          <span>New session</span>
+          <span>{tr("New session")}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator className="my-1" />
         {items.map((s) => (
@@ -1407,7 +1408,7 @@ const CardSessionPicker = memo(function CardSessionPicker({
           </DropdownMenuItem>
         ))}
         {items.length === 0 ? (
-          <div className="px-2 py-1 text-[10px] text-muted-foreground">No sessions</div>
+          <div className="px-2 py-1 text-[10px] text-muted-foreground">{tr("No sessions")}</div>
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -1465,6 +1466,7 @@ const SessionPersonaPill = memo(function SessionPersonaPill({
   projectId: string;
   sessionId: string;
 }) {
+  const tr = useT();
   // Re-render on session preference, project persona, and app-default
   // persona changes - all three feeds of the resolution below.
   useSyncExternalStore(subscribeSessionPreferences, () => getSessionPreferences(sessionId).personaId ?? "");
@@ -1497,7 +1499,7 @@ const SessionPersonaPill = memo(function SessionPersonaPill({
         <button
           type="button"
           title={active ? `Persona: ${active.name} (click to switch)` : "No persona (click to set one)"}
-          aria-label="Switch persona"
+          aria-label={tr("Switch persona")}
           className="flex shrink-0 items-center justify-center rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
         >
           <HugeiconsIcon icon={ActiveIcon} size={12} strokeWidth={1.75} className={active ? "text-primary" : undefined} />
@@ -1510,10 +1512,9 @@ const SessionPersonaPill = memo(function SessionPersonaPill({
         >
           <span className="w-3 text-center text-[10px] text-muted-foreground/70">—</span>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span>None</span>
+            <span>{tr("None")}</span>
             <span className="line-clamp-1 text-[9.5px] text-muted-foreground">
-              No persona - base system prompt only
-            </span>
+              {tr("No persona - base system prompt only")}{" "}</span>
           </span>
         </DropdownMenuItem>
         {list.map((a) => {
@@ -1568,6 +1569,7 @@ const CardModelPill = memo(function CardModelPill({
   projectId: string;
   sessionId: string | null;
 }) {
+  const tr = useT();
   useSyncExternalStore(subscribeProjectModels, getProjectModelVersion);
   useSyncExternalStore(
     subscribeSessionPreferences,
@@ -1638,7 +1640,7 @@ const CardModelPill = memo(function CardModelPill({
               strokeWidth={1.75}
               className="shrink-0 text-amber-500/80"
             />
-            <span>No favorite models starred yet.</span>
+            <span>{tr("No favorite models starred yet.")}</span>
           </div>
         ) : (
           favoriteModels.map((m) => {
@@ -1691,6 +1693,7 @@ const CardModelPill = memo(function CardModelPill({
  *  strips or menus: the card is an at-a-glance surface; open the project
  *  for the full panel. */
 const GroupCardBody = memo(function GroupCardBody(props: GridCellProps & { group: GroupChat }) {
+  const tr = useT();
   const { group } = props;
   const [text, setText] = useState("");
   const textRef = useRef(text);
@@ -1809,8 +1812,7 @@ const GroupCardBody = memo(function GroupCardBody(props: GridCellProps & { group
             <ConversationContent className="gap-3" style={chatFontZoomStyle}>
               {group.messages.length === 0 ? (
                 <div className="flex flex-1 items-center justify-center px-3 text-center text-[11px] text-muted-foreground/70">
-                  No messages yet
-                </div>
+                  {tr("No messages yet")}{" "}</div>
               ) : (
                 group.messages.slice(-40).map((m) =>
                   m.from === "system" ? (
@@ -1877,7 +1879,7 @@ const GroupCardBody = memo(function GroupCardBody(props: GridCellProps & { group
         />
         <button
           type="button"
-          title="Send (Enter)"
+          title={tr("Send (Enter)")}
           disabled={ended || sending || (!text.trim() && pasted.length === 0)}
           onClick={send}
           className={cn(
@@ -1916,7 +1918,10 @@ const CellBody = memo(function CellBody(props: CellBodyProps) {
 
   const chat = useMemo(() => getOrCreateChat(sessionId), [sessionId]);
   const helpers = useChat<UIMessage>({ chat, experimental_throttle: 50 });
-  const busy = isBusy || helpers.status === "submitted" || helpers.status === "streaming";
+  const busy =
+    isBusy || helpers.status === "submitted" || helpers.status === "streaming" ||
+    hasPendingApprovals(chat) ||
+    approvalContinuationPending(helpers.messages[helpers.messages.length - 1]?.parts ?? []);
 
   return (
     <>
@@ -2001,6 +2006,7 @@ const CellInput = memo(function CellInput({
   onMicDown: (sessionId: string) => void;
   onMicStop: () => void;
 }) {
+  const tr = useT();
   // Draft seed + live mic-transcript landing: subscribe to _tick so the
   // grid-level voice onResult (a session-preferences write + tick bump)
   // re-reads the draft into the field.
@@ -2396,7 +2402,7 @@ const CellInput = memo(function CellInput({
         {pickerOpen && filteredItems.length > 0 ? (
           <div
             role="listbox"
-            aria-label="Skills and commands"
+            aria-label={tr("Skills and commands")}
             className="absolute bottom-full left-2 z-50 mb-1 w-64 overflow-hidden rounded-lg border border-border/70 bg-popover p-1 shadow-lg"
           >
             <div className="max-h-56 overflow-y-auto">
@@ -2471,8 +2477,8 @@ const CellInput = memo(function CellInput({
       {busy ? (
         <button
           type="button"
-          title="Stop agent"
-          aria-label="Stop agent"
+          title={tr("Stop agent")}
+          aria-label={tr("Stop agent")}
           onClick={stop}
           className="flex shrink-0 cursor-pointer items-center justify-center rounded p-1.5"
         >
@@ -2481,7 +2487,7 @@ const CellInput = memo(function CellInput({
       ) : (
         <button
           type="button"
-          title="Send (Enter)"
+          title={tr("Send (Enter)")}
           disabled={!canSend}
           onClick={send}
           className={cn(
@@ -2545,7 +2551,7 @@ const CellInput = memo(function CellInput({
       />
       <button
         type="button"
-        title="Attach file or image"
+        title={tr("Attach file or image")}
         onClick={() => fileInputRef.current?.click()}
         className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       >

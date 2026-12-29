@@ -22,6 +22,7 @@ import { effectiveContextLimit } from "../lib/compact";
 import { getOrCreateChat, useChatStore } from "../store/chatStore";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 
+import { useT } from "@/modules/theme/locales";
 /** Context-usage circle (ring, or the MemoChain badge when the session's
  *  model is MemoChain-managed) with the full hover breakdown. Originally the
  *  AiMiniWindow header indicator; MOVED to the bottom status bar next to the
@@ -38,6 +39,7 @@ import { usePreferencesStore } from "@/modules/settings/preferences";
 const EMPTY_MESSAGES: UIMessage[] = [];
 
 export function ContextIndicator() {
+  const tr = useT();
   const sessionId = useChatStore((s) => s.activeSessionId);
   // Chat resolution OUTSIDE the selector (2026-12-10 review fix):
   // getOrCreateChat mutates the LRU map and can construct a Chat or fire a
@@ -103,7 +105,7 @@ export function ContextIndicator() {
         <ContextTrigger asChild>
           <button
             type="button"
-            aria-label="Durable memory (MemoChain) — context usage"
+            aria-label={tr("Durable memory (MemoChain) — context usage")}
             className="kai-no-hover-bg flex h-6 shrink-0 items-center gap-1.5 rounded px-2 text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
           >
             <MemoChainBadge sessionId={sessionId} size={13} className="text-primary" />
@@ -119,7 +121,7 @@ export function ContextIndicator() {
         {!proxyManaged ? <ContextContentHeader /> : null}
         <ContextContentBody className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-muted-foreground">
-            <span>Model</span>
+            <span>{tr("Model")}</span>
             <span className="truncate font-mono text-foreground">{modelLabel}</span>
           </div>
           {proxyManaged ? (
@@ -139,18 +141,17 @@ export function ContextIndicator() {
           <ToolSavingsRow sessionId={sessionId} />
           {reported > 0 && (
             <div className="flex items-center justify-between text-muted-foreground">
-              <span>Session</span>
+              <span>{tr("Session")}</span>
               <span className="font-mono text-foreground">
-                {formatTokens(tokens.inputTokens)} in / {formatTokens(tokens.outputTokens)} out
-              </span>
+                {formatTokens(tokens.inputTokens)} {tr("in /")}{" "}{formatTokens(tokens.outputTokens)} {tr("out")}{" "}</span>
             </div>
           )}
           {tokens.cachedInputTokens > 0 && (
             <div
               className="flex items-center justify-between text-muted-foreground"
-              title="Input tokens split into FRESH (billed at full price) vs CACHED (billed at ~10% on most providers). A high cached share is the sign the cache-friendly harness (stable prompt prefix, breakpoints) is working; a high fresh share on multi-step runs means the prefix is churning."
+              title={tr("Input tokens split into FRESH (billed at full price) vs CACHED (billed at ~10% on most providers). A high cached share is the sign the cache-friendly harness (stable prompt prefix, breakpoints) is working; a high fresh share on multi-step runs means the prefix is churning.")}
             >
-              <span>Fresh / cached in</span>
+              <span>{tr("Fresh / cached in")}</span>
               <span className="font-mono text-foreground">
                 {formatTokens(tokens.inputTokens - tokens.cachedInputTokens)} / {formatTokens(tokens.cachedInputTokens)} ({cacheRate}%)
               </span>
@@ -159,9 +160,9 @@ export function ContextIndicator() {
           {cost != null && reported > 0 && (
             <div
               className="flex items-center justify-between text-muted-foreground"
-              title="Estimated cumulative spend for THIS session's runs (all steps, all turns), priced from KAI's model pricing registry. Cache-discounted. An estimate, not the provider's bill - local/unpriced models hide this row."
+              title={tr("Estimated cumulative spend for THIS session's runs (all steps, all turns), priced from KAI's model pricing registry. Cache-discounted. An estimate, not the provider's bill - local/unpriced models hide this row.")}
             >
-              <span>Session cost (est.)</span>
+              <span>{tr("Session cost (est.)")}</span>
               <span className="font-mono text-foreground">
                 ${cost.toFixed(cost < 0.01 ? 4 : cost < 1 ? 3 : 2)}
               </span>
@@ -174,10 +175,10 @@ export function ContextIndicator() {
               className="flex w-full cursor-pointer items-center justify-between gap-2 text-[11px]"
               onClick={(e) => e.stopPropagation()}
             >
-              <span className="text-foreground">MemoChain</span>
+              <span className="text-foreground">{tr("MemoChain")}</span>
               <Switch
                 size="sm"
-                aria-label="Toggle MemoChain for this session"
+                aria-label={tr("Toggle MemoChain for this session")}
                 checked={proxyManaged}
                 onCheckedChange={(checked) => {
                   setSessionPreferences(sessionId, { memoChain: checked });

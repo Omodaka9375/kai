@@ -67,7 +67,9 @@ import { FilePickerContent } from "./FilePicker";
 import { SnippetPickerContent, type PickerItem } from "./SnippetPicker";
 import { ParticipantDot } from "./GroupChatPanelView";
 
+import { useT } from "@/modules/theme/locales";
 export function AiInputBar() {
+  const tr = useT();
   const c = useComposer();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const snippets = useSkillsStore((s) => s.globalSkills);
@@ -336,7 +338,7 @@ export function AiInputBar() {
             <span className="min-w-0 flex-1 truncate">{c.groupSendError}</span>
             <button
               type="button"
-              aria-label="Dismiss"
+              aria-label={tr("Dismiss")}
               onClick={c.clearGroupSendError}
               className="shrink-0 rounded p-0.5 hover:text-foreground"
             >
@@ -363,8 +365,8 @@ export function AiInputBar() {
             </div>
             <button
               type="button"
-              aria-label="Remove quote"
-              title="Remove quote"
+              aria-label={tr("Remove quote")}
+              title={tr("Remove quote")}
               onClick={() => c.setPendingQuote(null)}
               className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
@@ -415,7 +417,7 @@ export function AiInputBar() {
                   size="icon"
                   variant="ghost"
                   className="size-7 shrink-0 rounded-lg"
-                  aria-label="Send to group"
+                  aria-label={tr("Send to group")}
                   disabled={!c.canSend}
                   onClick={() => c.submit()}
                 >
@@ -559,7 +561,7 @@ export function AiInputBar() {
                       prose. Stop (discard the rest) stays the loudest. */}
                   <button
                     type="button"
-                    title="Pause voice response"
+                    title={tr("Pause voice response")}
                     onClick={() => ttsPause()}
                     className="size-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                   >
@@ -571,7 +573,7 @@ export function AiInputBar() {
                   </button>
                   <button
                     type="button"
-                    title="Skip to next part"
+                    title={tr("Skip to next part")}
                     onClick={() => ttsSkip()}
                     className="size-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                   >
@@ -583,7 +585,7 @@ export function AiInputBar() {
                   </button>
                   <button
                     type="button"
-                    title="Slower narration"
+                    title={tr("Slower narration")}
                     onClick={() => adjustRate(-0.25)}
                     className="size-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                   >
@@ -596,13 +598,12 @@ export function AiInputBar() {
                   </button>
                   <span
                     className="w-8 text-center text-[10px] tabular-nums text-muted-foreground"
-                    title="Narration speed"
+                    title={tr("Narration speed")}
                   >
-                    {ttsRate.toFixed(2).replace(/0$/, "")}×
-                  </span>
+                    {ttsRate.toFixed(2).replace(/0$/, "")}{tr("×")}{" "}</span>
                   <button
                     type="button"
-                    title="Faster narration"
+                    title={tr("Faster narration")}
                     onClick={() => adjustRate(0.25)}
                     className="size-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                   >
@@ -614,7 +615,7 @@ export function AiInputBar() {
                   </button>
                   <button
                     type="button"
-                    title="Stop voice response"
+                    title={tr("Stop voice response")}
                     onClick={() => ttsStop()}
                     className="size-6 flex items-center justify-center rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
                   >
@@ -628,7 +629,7 @@ export function AiInputBar() {
               ) : ttsPaused() && !c.voice.recording ? (
                 <button
                   type="button"
-                  title="Resume voice response"
+                  title={tr("Resume voice response")}
                   onClick={() => ttsResume()}
                   className="shrink-0 size-6 flex items-center justify-center rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
                 >
@@ -642,8 +643,8 @@ export function AiInputBar() {
               {c.isBusy && !c.groupMode ? (
                 <button
                   type="button"
-                  title="Stop agent"
-                  aria-label="Stop agent"
+                  title={tr("Stop agent")}
+                  aria-label={tr("Stop agent")}
                   onClick={c.stop}
                   className="flex shrink-0 cursor-pointer items-center justify-center rounded p-1.5"
                 >
@@ -703,7 +704,7 @@ export function AiInputBar() {
               {!c.groupMode && (
                 <button
                   type="button"
-                  title="Attach file or image"
+                  title={tr("Attach file or image")}
                   disabled={c.isBusy}
                   onClick={() => fileInputRef.current?.click()}
                   className="shrink-0 size-6 flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
@@ -722,7 +723,7 @@ export function AiInputBar() {
               onCloseAutoFocus={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               role="listbox"
-              aria-label="Mention picker"
+              aria-label={tr("Mention picker")}
               className="w-56 overflow-hidden rounded-lg border border-border/70 bg-popover p-1 text-xs shadow-lg"
             >
               {mentionList.map((item, i) => (
@@ -814,7 +815,7 @@ export function AiInputBar() {
               <span className="min-w-0 truncate">{c.voice.error}</span>
               <button
                 type="button"
-                title="Dismiss"
+                title={tr("Dismiss")}
                 onClick={c.voice.clearError}
                 className="shrink-0 rounded p-0.5 text-amber-600/70 hover:bg-accent hover:text-amber-600 dark:text-amber-400/70 dark:hover:text-amber-400"
               >
@@ -964,6 +965,7 @@ export function InputContextMenu({
   onAddToDictionary: (word: string) => Promise<void>;
   onDismiss: () => void;
 }) {
+  const tr = useT();
   const menuRef = useRef<HTMLDivElement>(null);
   // The spell target resolves ASYNC (lazy dictionary). The menu renders
   // immediately; suggestions pop in when the chunk finishes loading.
@@ -1037,7 +1039,7 @@ export function InputContextMenu({
         <div className="flex flex-col gap-0.5">
           {spellTarget.suggestions.length === 0 ? (
             <div className="px-2 py-1 text-[11px] text-muted-foreground">
-              No suggestions for <span className="font-semibold text-destructive">{spellTarget.word}</span>
+              {tr("No suggestions for")}{" "}<span className="font-semibold text-destructive">{spellTarget.word}</span>
             </div>
           ) : (
             spellTarget.suggestions.map((s) => (
@@ -1077,8 +1079,7 @@ export function InputContextMenu({
               className="mr-2 text-muted-foreground"
             />
             <span className="truncate">
-              Add <span className="font-medium text-foreground">{spellTarget.word}</span> to dictionary
-            </span>
+              {tr("Add")}{" "}<span className="font-medium text-foreground">{spellTarget.word}</span> {tr("to dictionary")}{" "}</span>
           </button>
           <div className="my-0.5 h-px bg-border/60" />
         </div>
@@ -1137,6 +1138,7 @@ function ChipsRow({
   commands: { name: string; label: string; icon: typeof HashtagIcon }[];
   onRemoveCommand: (name: string) => void;
 }) {
+  const tr = useT();
   if (files.length === 0 && snippets.length === 0 && commands.length === 0)
     return null;
   return (
@@ -1164,7 +1166,7 @@ function ChipsRow({
               type="button"
               onClick={() => onRemoveCommand(cmd.name)}
               className="ml-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-              aria-label="Remove command"
+              aria-label={tr("Remove command")}
             >
               <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
             </button>
@@ -1192,7 +1194,7 @@ function ChipsRow({
               type="button"
               onClick={() => onRemoveSnippet(s.name)}
               className="ml-0.5 opacity-0 transition-opacity group-hover:opacity-100"
-              aria-label="Remove skill"
+              aria-label={tr("Remove skill")}
             >
               <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
             </button>
@@ -1226,15 +1228,14 @@ function ChipsRow({
               {f.name}
               {f.kind === "selection" && f.text ? (
                 <span className="ml-1 text-muted-foreground">
-                  · {selLineCount(f.text)}L
-                </span>
+                  · {selLineCount(f.text)}{tr("L")}{" "}</span>
               ) : null}
             </span>
             <button
               type="button"
               onClick={() => onRemoveFile(f.id)}
               className="ml-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-              aria-label="Remove"
+              aria-label={tr("Remove")}
             >
               <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
             </button>
@@ -1292,17 +1293,15 @@ export function shouldAttachPaste(text: string): boolean {
 export type AiInputBarProps = { tabId: number };
 
 export function AiInputBarConnect({ onAdd }: { onAdd: () => void }) {
+  const tr = useT();
   return (
     <div className="shrink-0 border-t border-border/60 bg-card/40 px-3 py-2">
       <div className="flex h-10 items-center justify-between gap-3 rounded-lg px-3 text-xs">
         <span className="text-muted-foreground">
-          Connect any AI provider (or use local models) - your key stays in your
-          OS keychain.
-        </span>
+          {tr("Connect any AI provider (or use local models) - your key stays in your OS keychain.")}{" "}</span>
         <Button size="xs" onClick={onAdd}>
           <HugeiconsIcon icon={Key01Icon} />
-          Connect provider
-        </Button>
+          {tr("Connect provider")}{" "}</Button>
       </div>
     </div>
   );

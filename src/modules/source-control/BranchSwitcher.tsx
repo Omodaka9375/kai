@@ -21,6 +21,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   repoRoot: string;
   currentBranch: string;
@@ -41,6 +42,7 @@ export function BranchSwitcher({
   isDetached,
   onChanged,
 }: Props) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<GitBranch[]>([]);
   const [loading, setLoading] = useState(false);
@@ -159,7 +161,7 @@ export function BranchSwitcher({
       <PopoverTrigger asChild>
         <button
           type="button"
-          title="Switch branch"
+          title={tr("Switch branch")}
           className={cn(
             "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md bg-foreground/5 px-2 py-1 text-[11.5px] font-medium leading-none text-foreground transition-colors hover:bg-foreground/10",
           )}
@@ -179,18 +181,15 @@ export function BranchSwitcher({
         className="w-72 gap-0 rounded-xl p-1.5 text-foreground"
       >
         <div className="px-2 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Branches
-        </div>
+          {tr("Branches")}{" "}</div>
 
         <div className="max-h-[260px] overflow-y-auto">
           {loading && branches.length === 0 ? (
             <div className="px-2 py-2 text-[11px] text-muted-foreground">
-              Loading…
-            </div>
+              {tr("Loading…")}{" "}</div>
           ) : branches.length === 0 ? (
             <div className="px-2 py-2 text-[11px] text-muted-foreground">
-              No local branches.
-            </div>
+              {tr("No local branches.")}{" "}</div>
           ) : (
             branches.map((b) => {
               const isCurrent = b.current;
@@ -226,7 +225,7 @@ export function BranchSwitcher({
                   {!isCurrent && pendingDelete !== b.name ? (
                     <button
                       type="button"
-                      title={`Delete ${b.name}`}
+                      title={tr("Delete {name}", { name: b.name })}
                       disabled={busy !== null}
                       onClick={() => setPendingDelete(b.name)}
                       className="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-destructive/15 hover:text-destructive group-hover:inline-flex"
@@ -242,7 +241,7 @@ export function BranchSwitcher({
                     <span className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
-                        title="Confirm delete"
+                        title={tr("Confirm delete")}
                         disabled={busy !== null}
                         onClick={() => void deleteBranch(b.name)}
                         className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md bg-destructive/15 text-destructive hover:bg-destructive/25"
@@ -255,7 +254,7 @@ export function BranchSwitcher({
                       </button>
                       <button
                         type="button"
-                        title="Cancel"
+                        title={tr("Cancel")}
                         disabled={busy !== null}
                         onClick={() => setPendingDelete(null)}
                         className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 hover:bg-foreground/10 hover:text-foreground"
@@ -288,7 +287,7 @@ export function BranchSwitcher({
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={handleCreateKeyDown}
-              placeholder="branch-name"
+              placeholder={tr("branch-name")}
               className="h-7 flex-1 text-[12px]"
               disabled={busy !== null}
             />
@@ -298,8 +297,7 @@ export function BranchSwitcher({
               disabled={busy !== null || newName.trim().length === 0}
               onClick={() => void createBranch()}
             >
-              Create
-            </Button>
+              {tr("Create")}{" "}</Button>
           </div>
         ) : (
           <button
@@ -314,8 +312,7 @@ export function BranchSwitcher({
               strokeWidth={2}
               className="shrink-0"
             />
-            New branch
-          </button>
+            {tr("New branch")}{" "}</button>
         )}
       </PopoverContent>
     </Popover>

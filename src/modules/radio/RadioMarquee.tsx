@@ -28,6 +28,7 @@ import {
 } from "./lib/radioControl";
 import { setRadioStationId } from "./radioPrefs";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Status-bar radio widget. Controls:
  *  - The pill (station name) opens the STATION PICKER (stations only).
@@ -62,6 +63,7 @@ export function RadioMarquee({
    *  left of the button). */
   placement?: "statusbar" | "header";
 } = {}) {
+  const tr = useT();
   const player = useRadioPlayer();
   const [muted, setMuted] = useState(radioGetMuted());
   const [volume, setVolume] = useState(radioGetVolume());
@@ -235,7 +237,7 @@ export function RadioMarquee({
           <button
             type="button"
             data-testid="radio-marquee"
-            title="Pick a station"
+            title={tr("Pick a station")}
             className={cn(
               "flex min-w-0 shrink cursor-default select-none items-center gap-1 rounded-full bg-muted/50 px-2 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted",
               (playing || connecting) && "text-foreground",
@@ -264,8 +266,7 @@ export function RadioMarquee({
           className="max-h-[50vh] min-w-48 overflow-y-auto"
         >
           <div className="px-1.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-            SomaFM stations
-          </div>
+            {tr("SomaFM stations")}{" "}</div>
           {RADIO_STATIONS.map((s) => (
             <DropdownMenuItem
               key={s.id}
@@ -299,8 +300,8 @@ export function RadioMarquee({
       {active && (
         <button
           type="button"
-          title="Stop playback"
-          aria-label="Stop radio"
+          title={tr("Stop playback")}
+          aria-label={tr("Stop radio")}
           onClick={handleStop}
           data-testid="radio-stop"
           className="shrink-0 rounded-full p-1 text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground"
@@ -355,7 +356,7 @@ export function RadioMarquee({
             }}
             onFocus={() => setVolOpen(true)}
             onBlur={() => setVolOpen(false)}
-            aria-label="Radio volume"
+            aria-label={tr("Radio volume")}
             className={cn(
               "w-14",
               // Thin-inline overrides of the chunky default slider: 4px track,

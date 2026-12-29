@@ -36,6 +36,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Staff — a single honest inventory of everything the agent can reach and
  * leave behind: personas, reusable skills, connected tool servers, scheduled
@@ -217,6 +218,7 @@ function eventLine(ev: SessionJournalEntry): string {
 const MAX_ROWS = 20;
 
 export function StaffSection() {
+  const tr = useT();
   const customAgents = useAgentsStore((s) => s.customAgents);
   const hydrateAgents = useAgentsStore((s) => s.hydrate);
   const globalSkills = useSkillsStore((s) => s.globalSkills);
@@ -281,36 +283,31 @@ export function StaffSection() {
   return (
     <div className="flex flex-col gap-7">
       <SectionHeader
-        title="Staff"
-        description="Everything the agent can reach and leave behind, in one place: personas, reusable skills, connected tool servers, scheduled reminders, and the per-session journal. Rows the agent itself created carry an agent badge. A row without one was added by you or predates the tag — KAI does not guess."
+        title={tr("Staff")}
+        description={tr("Everything the agent can reach and leave behind, in one place: personas, reusable skills, connected tool servers, scheduled reminders, and the per-session journal. Rows the agent itself created carry an agent badge. A row without one was added by you or predates the tag — KAI does not guess.")}
       />
 
       {/* Sessions & journals first: it is the surface found nowhere else. */}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <GroupLabel count={journals?.length ?? 0}>Sessions & journals</GroupLabel>
+          <GroupLabel count={journals?.length ?? 0}>{tr("Sessions & journals")}</GroupLabel>
           <Button
             variant="ghost"
             size="sm"
             className="h-6 px-2 text-[10.5px]"
             onClick={loadJournals}
           >
-            Refresh
-          </Button>
+            {tr("Refresh")}{" "}</Button>
         </div>
         {journalError ? (
           <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-600 dark:text-red-400">
-            Could not read the journal folder.
-          </div>
+            {tr("Could not read the journal folder.")}{" "}</div>
         ) : journals === null ? (
           <div className="py-6 text-center text-[11.5px] text-muted-foreground">
-            Loading…
-          </div>
+            {tr("Loading…")}{" "}</div>
         ) : journals.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border/60 bg-card/30 px-3 py-3 text-[11px] text-muted-foreground">
-            No session journals yet. Each chat run records what the model
-            actually saw here.
-          </div>
+            {tr("No session journals yet. Each chat run records what the model actually saw here.")}{" "}</div>
         ) : (
           <div className="flex flex-col gap-1.5">
             {journals.map(({ info, summary }) => (
@@ -328,10 +325,10 @@ export function StaffSection() {
                 onClick={() => setOpenJournal({ info, summary })}
                 detail={
                   <span className="hidden shrink-0 items-center gap-2 text-[10.5px] text-muted-foreground sm:flex">
-                    <span>{summary.turns} turns</span>
+                    <span>{summary.turns} {tr("turns")}</span>
                     {summary.anomalies > 0 ? (
                       <span className="text-amber-600 dark:text-amber-400">
-                        {summary.anomalies} flag{summary.anomalies > 1 ? "s" : ""}
+                        {summary.anomalies} {tr("flag")}{summary.anomalies > 1 ? "s" : ""}
                       </span>
                     ) : null}
                   </span>
@@ -344,7 +341,7 @@ export function StaffSection() {
       </section>
 
       <Section
-        label="Personas"
+        label={tr("Personas")}
         count={agents.length}
         empty="No personas."
       >
@@ -358,8 +355,7 @@ export function StaffSection() {
               <>
                 <AuthorBadge tag={a.createdBy} />
                 <span className="shrink-0 text-[10px] text-muted-foreground/70">
-                  {a.instructions.length.toLocaleString()} chars
-                </span>
+                  {a.instructions.length.toLocaleString()} {tr("chars")}{" "}</span>
               </>
             }
           />
@@ -367,7 +363,7 @@ export function StaffSection() {
       </Section>
 
       <Section
-        label="Skills (global)"
+        label={tr("Skills (global)")}
         count={globalSkills.length}
         empty="No global skills. Project skills appear in their own project."
       >
@@ -389,13 +385,12 @@ export function StaffSection() {
         ))}
         {globalSkills.length > 12 ? (
           <div className="px-1 text-[10.5px] text-muted-foreground">
-            +{globalSkills.length - 12} more
-          </div>
+            +{globalSkills.length - 12} {tr("more")}{" "}</div>
         ) : null}
       </Section>
 
       <Section
-        label="Tool servers"
+        label={tr("Tool servers")}
         count={mcpServers.length}
         empty="No MCP servers registered."
       >
@@ -432,7 +427,7 @@ export function StaffSection() {
       </Section>
 
       <Section
-        label="Reminders"
+        label={tr("Reminders")}
         count={pendingReminders.length}
         empty="No pending reminders."
       >
@@ -455,11 +450,9 @@ export function StaffSection() {
 
       {/* Denial / approval history: link to Security, don't duplicate it. */}
       <div className="flex flex-col gap-1.5 rounded-2xl border border-border bg-card/50 p-4">
-        <GroupLabel>Approvals & denials</GroupLabel>
+        <GroupLabel>{tr("Approvals & denials")}</GroupLabel>
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          What the agent wanted to do, what you approved, and what was blocked
-          is recorded in the audit trail.
-        </p>
+          {tr("What the agent wanted to do, what you approved, and what was blocked is recorded in the audit trail.")}{" "}</p>
         <div>
           <Button
             size="sm"
@@ -468,8 +461,7 @@ export function StaffSection() {
             onClick={() => void openSettingsWindow("security")}
           >
             <HugeiconsIcon icon={LockKeyIcon} size={12} strokeWidth={1.75} />
-            Open Security
-          </Button>
+            {tr("Open Security")}{" "}</Button>
         </div>
       </div>
 
@@ -486,6 +478,7 @@ function JournalDetailDialog({
   row: JournalRow | null;
   onClose: () => void;
 }) {
+  const tr = useT();
   const [events, setEvents] = useState<SessionJournalEntry[] | null>(null);
 
   useEffect(() => {
@@ -541,12 +534,12 @@ function JournalDetailDialog({
           <div className="flex gap-3 text-[11px]">
             {s.contextEvents > 0 ? (
               <span className="text-blue-600 dark:text-blue-400">
-                {s.contextEvents} context event{s.contextEvents > 1 ? "s" : ""}
+                {s.contextEvents} {tr("context event")}{s.contextEvents > 1 ? "s" : ""}
               </span>
             ) : null}
             {s.anomalies > 0 ? (
               <span className="text-amber-600 dark:text-amber-400">
-                {s.anomalies} retry/loop flag{s.anomalies > 1 ? "s" : ""}
+                {s.anomalies} {tr("retry/loop flag")}{s.anomalies > 1 ? "s" : ""}
               </span>
             ) : null}
           </div>
@@ -555,12 +548,10 @@ function JournalDetailDialog({
         <div className="max-h-80 overflow-y-auto rounded-lg border border-border/60">
           {events === null ? (
             <div className="py-6 text-center text-[11px] text-muted-foreground">
-              Loading…
-            </div>
+              {tr("Loading…")}{" "}</div>
           ) : events.length === 0 ? (
             <div className="py-6 text-center text-[11px] text-muted-foreground">
-              No events in this journal.
-            </div>
+              {tr("No events in this journal.")}{" "}</div>
           ) : (
             events.map((ev, i) => {
               const style = EVENT_STYLE[ev.kind] ?? {

@@ -17,6 +17,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import { sshCheck, sshListHosts, type SshHost } from "@/modules/workspace/remote";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   onSelect: (env: WorkspaceEnv) => void;
 };
@@ -56,6 +57,7 @@ function SshHostRow({ host }: { host: SshHost }) {
 }
 
 export function WorkspaceEnvSelector({ onSelect }: Props) {
+  const tr = useT();
   // Hooks first — RULES OF HOOKS: the IS_WINDOWS early return used to sit
   // above these five hooks. It's a module constant today so the order never
   // flips, but any future runtime guard here would throw React #310.
@@ -102,7 +104,7 @@ export function WorkspaceEnvSelector({ onSelect }: Props) {
         <button
           type="button"
           className="flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-[11px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus:outline-none focus-visible:outline-none focus-visible:ring-0 data-[state=open]:bg-accent data-[state=open]:text-foreground"
-          title="Workspace environment"
+          title={tr("Workspace environment")}
         >
           <HugeiconsIcon
             icon={ServerStack03Icon}
@@ -114,8 +116,7 @@ export function WorkspaceEnvSelector({ onSelect }: Props) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-48">
         <DropdownMenuItem onSelect={() => onSelect(LOCAL_WORKSPACE)}>
-          Windows Local
-        </DropdownMenuItem>
+          {tr("Windows Local")}{" "}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {distros.length === 0 ? (
           <DropdownMenuItem disabled>
@@ -131,7 +132,7 @@ export function WorkspaceEnvSelector({ onSelect }: Props) {
               key={distro.name}
               onSelect={() => onSelect({ kind: "wsl", distro: distro.name })}
             >
-              WSL: {distro.name}
+              {tr("WSL:")}{" "}{distro.name}
             </DropdownMenuItem>
           ))
         )}
@@ -139,21 +140,19 @@ export function WorkspaceEnvSelector({ onSelect }: Props) {
           <>
             <DropdownMenuSeparator />
             <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-              SSH hosts (click to probe)
-            </div>
+              {tr("SSH hosts (click to probe)")}{" "}</div>
             {sshHosts.slice(0, 8).map((host) => (
               <SshHostRow key={host.name} host={host} />
             ))}
           </>
         )}
         {sshError && (
-          <DropdownMenuItem disabled>SSH: {sshError}</DropdownMenuItem>
+          <DropdownMenuItem disabled>{tr("SSH:")}{" "}{sshError}</DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void refreshDistros()}>
           <HugeiconsIcon icon={Refresh01Icon} size={13} strokeWidth={1.75} />
-          Refresh
-        </DropdownMenuItem>
+          {tr("Refresh")}{" "}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

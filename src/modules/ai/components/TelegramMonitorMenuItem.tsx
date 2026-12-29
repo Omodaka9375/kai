@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useChatStore, projectIdForSession } from "../store/chatStore";
 import { useProjectRuntime } from "@/modules/workspace";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * "Send to Assistant" - the desktop-side half of Telegram project control.
  * Binding a project:
@@ -23,6 +24,7 @@ import { useProjectRuntime } from "@/modules/workspace";
  * bot running is dead weight in the menu - and a confusing toggle).
  */
 export function TelegramMonitorMenuItem() {
+  const tr = useT();
   const runtime = useProjectRuntime();
   const sessionId = useChatStore((s) => s.activeSessionId);
   const [bound, setBound] = useState<boolean | null>(null);
@@ -90,7 +92,7 @@ export function TelegramMonitorMenuItem() {
         }}
         disabled={busy}
         className="gap-2 text-xs"
-        title="Ping your Telegram when this project's agent replies or needs approval, and prompt it from your phone via /tell"
+        title={tr("Ping your Telegram when this project's agent replies or needs approval, and prompt it from your phone via /tell")}
       >
         <HugeiconsIcon icon={SentIcon} size={12} strokeWidth={1.75} />
         {busy ? "Working." : bound ? "Remove from Assistant" : "Send to Assistant"}

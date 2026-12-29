@@ -34,6 +34,7 @@ import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
 import { cn } from "@/lib/utils";
 
+import { useT } from "@/modules/theme/locales";
 /**
  * Security — the agent audit trail viewer.
  *
@@ -81,6 +82,7 @@ function projectIdLabel(projectId: string): string {
 }
 
 export function SecuritySection() {
+  const tr = useT();
   const networkPolicy = usePreferencesStore((s) => s.networkPolicy);
   const defaultShell = usePreferencesStore((s) => s.defaultShell);
   const authorityGrants = usePreferencesStore(
@@ -147,12 +149,12 @@ export function SecuritySection() {
   return (
     <div className="flex flex-col gap-6">
       <SectionHeader
-        title="Security"
-        description="Append-only record of agent actions: what you approved, what was blocked, sandbox changes, and headless (Telegram) runs. Lives outside your projects at ~/.kai/audit — agent code cannot rewrite it. Credential-shaped values are scrubbed before anything is written."
+        title={tr("Security")}
+        description={tr("Append-only record of agent actions: what you approved, what was blocked, sandbox changes, and headless (Telegram) runs. Lives outside your projects at ~/.kai/audit — agent code cannot rewrite it. Credential-shaped values are scrubbed before anything is written.")}
       />
 
       <SettingRow
-        title="Agent network access"
+        title={tr("Agent network access")}
         description={
           networkPolicy === "lan"
             ? "Agent web tools and shell commands can reach the LAN (intranet hostnames, local model servers) but not the public internet. Model provider calls, your MCP servers, and the API tester are never restricted — the agent must stay able to think, and human-configured endpoints are trusted. Policy layer, not an OS firewall: for hard confinement use Sandbox → Workspace only."
@@ -176,11 +178,10 @@ export function SecuritySection() {
 
       <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card/50 p-4">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-sm font-medium">Audit trail</span>
+          <span className="text-sm font-medium">{tr("Audit trail")}</span>
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" onClick={() => void onOpenFolder()}>
-              Open folder
-            </Button>
+              {tr("Open folder")}{" "}</Button>
             <Button
               variant="ghost"
               size="sm"
@@ -194,13 +195,10 @@ export function SecuritySection() {
 
         {events === null ? (
           <div className="py-6 text-center text-[11.5px] text-muted-foreground">
-            Loading…
-          </div>
+            {tr("Loading…")}{" "}</div>
         ) : events.length === 0 ? (
           <div className="py-6 text-center text-[11.5px] text-muted-foreground">
-            No events yet. Approvals, blocked paths, sandbox changes, and
-            Telegram turns will appear here.
-          </div>
+            {tr("No events yet. Approvals, blocked paths, sandbox changes, and Telegram turns will appear here.")}{" "}</div>
         ) : (
           <div className="max-h-110 overflow-y-auto rounded-lg border border-border/60">
             {events.map((e, i) => (
@@ -237,18 +235,18 @@ export function SecuritySection() {
       </div>
 
       <SettingRow
-        title="What gets recorded"
-        description="Approve/deny decisions on tool cards, security-layer rejections (secret paths, sandbox violations), sandbox mode changes, and every Telegram assistant turn. Not recorded: file contents, tool output bodies, or your prompts beyond a short excerpt already scrubbed of secrets."
+        title={tr("What gets recorded")}
+        description={tr("Approve/deny decisions on tool cards, security-layer rejections (secret paths, sandbox violations), sandbox mode changes, and every Telegram assistant turn. Not recorded: file contents, tool output bodies, or your prompts beyond a short excerpt already scrubbed of secrets.")}
       >
         <span />
       </SettingRow>
 
       {IS_WINDOWS && (
         <div className="flex flex-col gap-2">
-          <Label>Shell</Label>
+          <Label>{tr("Shell")}</Label>
           <SettingRow
-            title="Default shell"
-            description="Shell for new terminal tabs. Restart tabs to apply."
+            title={tr("Default shell")}
+            description={tr("Shell for new terminal tabs. Restart tabs to apply.")}
           >
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -307,27 +305,19 @@ export function SecuritySection() {
           other (possibly untrusted) projects. The legacy list below keeps
           covering trusted projects that predate the split. */}
       <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card/50 p-4">
-        <div className="text-sm font-medium">Always allowed</div>
+        <div className="text-sm font-medium">{tr("Always allowed")}</div>
         <div className="text-[10.5px] leading-relaxed text-muted-foreground">
-          Standing-authority tools you granted "Always Allow" on an approval
-          card. Each grant counts only in the project where you clicked it.
-          These run without asking in both Ask and Allow modes. Revoke to
-          bring back the approval card.
-        </div>
+          {tr("Standing-authority tools you granted \"Always Allow\" on an approval card. Each grant counts only in the project where you clicked it. These run without asking in both Ask and Allow modes. Revoke to bring back the approval card.")}{" "}</div>
         {authorityGrants.length === 0 &&
         Object.keys(grantProjects).length === 0 ? (
           <div className="text-[11px] italic text-muted-foreground/70">
-            No grants. The approval card's "Always Allow" button (shown only
-            for tools that change persistent agent authority - memory, skills,
-            MCP servers, app settings, watches, personas) lists them here.
-          </div>
+            {tr("No grants. The approval card's \"Always Allow\" button (shown only for tools that change persistent agent authority - memory, skills, MCP servers, app settings, watches, personas) lists them here.")}{" "}</div>
         ) : (
           <div className="flex flex-col gap-3">
             {authorityGrants.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <div className="text-[10.5px] font-medium text-muted-foreground">
-                  All trusted projects (older grants)
-                </div>
+                  {tr("All trusted projects (older grants)")}{" "}</div>
                 <div className="flex flex-wrap gap-1.5">
                   {authorityGrants.map((name) => (
                     <span
@@ -338,7 +328,7 @@ export function SecuritySection() {
                       <button
                         type="button"
                         aria-label={`Revoke always-allow for ${name}`}
-                        title="Revoke - this tool asks for approval again"
+                        title={tr("Revoke - this tool asks for approval again")}
                         onClick={() =>
                           void revokeStandingAuthorityAlwaysAllow(name).catch(
                             (e) => console.error("revoke failed:", e),
@@ -372,7 +362,7 @@ export function SecuritySection() {
                       <button
                         type="button"
                         aria-label={`Revoke always-allow for ${name} in this project`}
-                        title="Revoke - this tool asks for approval again in this project"
+                        title={tr("Revoke - this tool asks for approval again in this project")}
                         onClick={() =>
                           void revokeStandingAuthorityAlwaysAllow(
                             name,
@@ -400,6 +390,7 @@ export function SecuritySection() {
 }
 
 function KeyStorageBlock() {
+  const tr = useT();
   const [info, setInfo] = useState<SecretsBackendInfo | null>(null);
 
   useEffect(() => {
@@ -417,7 +408,7 @@ function KeyStorageBlock() {
 
   return (
     <SettingRow
-      title="API key storage"
+      title={tr("API key storage")}
       description={
         info.encrypted
           ? `Keys are encrypted at rest in the ${label}.`
@@ -441,6 +432,7 @@ function KeyStorageBlock() {
 /** CREDENTIAL VAULT moved to its own panel (2026-11-23): see
  *  VaultSection.tsx — Settings → Vault. */
 function CommitSigningBlock() {
+  const tr = useT();
   const enabled = usePreferencesStore((s) => s.commitSigningEnabled);
   const mode = usePreferencesStore((s) => s.commitSigningMode);
   const key = usePreferencesStore((s) => s.commitSigningKey);
@@ -523,10 +515,10 @@ function CommitSigningBlock() {
 
   return (
     <div className="flex flex-col gap-2">
-      <Label>Commit signing</Label>
+      <Label>{tr("Commit signing")}</Label>
       <SettingRow
-        title="Sign commits with GPG"
-        description="Add a GPG signing key so commits show GitHub's Verified badge. This is optional and off by default."
+        title={tr("Sign commits with GPG")}
+        description={tr("Add a GPG signing key so commits show GitHub's Verified badge. This is optional and off by default.")}
       >
         <Switch
           checked={enabled}
@@ -544,8 +536,8 @@ function CommitSigningBlock() {
           )}
 
           <SettingRow
-            title="Mode"
-            description="Auto-sign sets global git config so terminal, panel and agent commits are all signed. Approval asks before each panel commit."
+            title={tr("Mode")}
+            description={tr("Auto-sign sets global git config so terminal, panel and agent commits are all signed. Approval asks before each panel commit.")}
           >
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -577,8 +569,8 @@ function CommitSigningBlock() {
           </SettingRow>
 
           <SettingRow
-            title="Signing key"
-            description="Select a key already present in your GPG keyring."
+            title={tr("Signing key")}
+            description={tr("Select a key already present in your GPG keyring.")}
           >
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -604,8 +596,7 @@ function CommitSigningBlock() {
               <DropdownMenuContent align="end" className="min-w-[220px] max-h-64 overflow-y-auto">
                 {keys.length === 0 ? (
                   <DropdownMenuItem disabled className="text-[12px] text-muted-foreground">
-                    No secret keys found — generate one with `gpg --full-generate-key`.
-                  </DropdownMenuItem>
+                    {tr("No secret keys found — generate one with `gpg --full-generate-key`.")}{" "}</DropdownMenuItem>
                 ) : (
                   keys.map((k) => (
                     <DropdownMenuItem
@@ -628,16 +619,14 @@ function CommitSigningBlock() {
           </SettingRow>
 
           <SettingRow
-            title="Add to GitHub"
-            description="Copy the public key, then paste it into GitHub so commits verify."
+            title={tr("Add to GitHub")}
+            description={tr("Copy the public key, then paste it into GitHub so commits verify.")}
           >
             <div className="flex items-center gap-1.5">
               <Button size="xs" variant="secondary" onClick={() => void copyPublicKey()} disabled={!key || busy}>
-                Copy public key
-              </Button>
+                {tr("Copy public key")}{" "}</Button>
               <Button size="xs" variant="outline" onClick={() => void openUrl("https://github.com/settings/gpg/new")}>
-                Open GitHub
-              </Button>
+                {tr("Open GitHub")}{" "}</Button>
             </div>
           </SettingRow>
 

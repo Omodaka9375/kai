@@ -18,6 +18,7 @@ import {
 import { resolveLanguage, resolveLanguageSync } from "./lib/languageResolver";
 import { EDITOR_THEME_EXT } from "./lib/themes";
 
+import { useT } from "@/modules/theme/locales";
 type WorkingSource = {
   kind: "working";
   repoRoot: string;
@@ -126,6 +127,7 @@ function loadStateFromCache(
 }
 
 export function GitDiffPane({ source, chipLabel, active }: Props) {
+  const tr = useT();
   const cmRef = useRef<ReactCodeMirrorRef>(null);
   const editorThemeId = usePreferencesStore((s) => s.editorTheme);
   const themeExt = EDITOR_THEME_EXT[editorThemeId] ?? EDITOR_THEME_EXT.atomone;
@@ -250,12 +252,10 @@ export function GitDiffPane({ source, chipLabel, active }: Props) {
           </Badge>
           {isBinary ? (
             <Badge variant="secondary" className="text-[10px]">
-              Binary / patch fallback
-            </Badge>
+              {tr("Binary / patch fallback")}{" "}</Badge>
           ) : isTooLarge ? (
             <Badge variant="secondary" className="text-[10px]">
-              Large file / patch view
-            </Badge>
+              {tr("Large file / patch view")}{" "}</Badge>
           ) : null}
           <span
             className="truncate font-mono text-[11px] text-muted-foreground"
@@ -283,8 +283,7 @@ export function GitDiffPane({ source, chipLabel, active }: Props) {
         {state.kind === "loading" || state.kind === "idle" ? (
           <div className="flex h-full items-center justify-center gap-2 text-[11px] text-muted-foreground">
             <Spinner className="size-3" />
-            Loading diff…
-          </div>
+            {tr("Loading diff…")}{" "}</div>
         ) : state.kind === "error" ? (
           <div className="flex h-full items-center justify-center px-6 text-center text-[11.5px] text-destructive">
             {state.message}

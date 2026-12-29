@@ -35,7 +35,7 @@ describe("permission color language and stop square (source pins)", () => {
     // Position: in AiInputBar the stop button sits AFTER the textarea and
     // immediately BEFORE the mic button (right side, left of mic).
     const textareaIdx = bar.indexOf("<textarea");
-    const stopIdx = bar.indexOf('title="Stop agent"');
+    const stopIdx = bar.search(/title=(?:"Stop agent"|\{tr\("Stop agent"\)\})/);
     const micIdx = bar.indexOf("icon={Mic01Icon}");
     expect(textareaIdx).toBeGreaterThan(-1);
     expect(stopIdx).toBeGreaterThan(textareaIdx);

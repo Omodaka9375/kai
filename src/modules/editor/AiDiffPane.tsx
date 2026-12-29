@@ -14,6 +14,7 @@ import { buildSharedExtensions, languageCompartment } from "./lib/extensions";
 import { resolveLanguage, resolveLanguageSync } from "./lib/languageResolver";
 import { EDITOR_THEME_EXT } from "./lib/themes";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   path: string;
   originalContent: string;
@@ -92,6 +93,7 @@ export function AiDiffPane({
   onAccept,
   onReject,
 }: Props) {
+  const tr = useT();
   const cmRef = useRef<ReactCodeMirrorRef>(null);
   const editorThemeId = usePreferencesStore((s) => s.editorTheme);
   const themeExt = EDITOR_THEME_EXT[editorThemeId] ?? EDITOR_THEME_EXT.atomone;
@@ -148,8 +150,7 @@ export function AiDiffPane({
           </Badge>
           {isNewFile ? (
             <span className="shrink-0 rounded-full border border-border/60 bg-accent/40 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-              New file
-            </span>
+              {tr("New file")}{" "}</span>
           ) : null}
           <span
             className="truncate font-mono text-[11px] text-muted-foreground"
@@ -175,8 +176,7 @@ export function AiDiffPane({
               className="h-7 gap-1.5"
             >
               <HugeiconsIcon icon={Tick02Icon} size={13} strokeWidth={2} />
-              Accept
-            </Button>
+              {tr("Accept")}{" "}</Button>
             <Button
               size="sm"
               variant="ghost"
@@ -184,8 +184,7 @@ export function AiDiffPane({
               className="h-7 gap-1.5"
             >
               <HugeiconsIcon icon={Cancel01Icon} size={13} strokeWidth={2} />
-              Reject
-            </Button>
+              {tr("Reject")}{" "}</Button>
           </div>
         ) : null}
       </div>

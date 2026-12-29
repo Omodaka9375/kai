@@ -40,6 +40,7 @@ import { getToolActionInfo, analyzeShellCommand } from "../lib/policy";
 import { presentationFor } from "../lib/toolPresentations";
 import { isCliApprovalToolName } from "../lib/cli/cliToolNames";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   part: Extract<ToolUIPart, { state: "approval-requested" }>;
   toolName: string;
@@ -101,6 +102,7 @@ const TOOL_ICON: Record<string, typeof FilePlusIcon> = {
 const PREDICTION_GRACE_MS = 3000;
 
 function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId }: Props) {
+  const tr = useT();
   const meta = TOOL_ICON[toolName];
   const label = presentationFor(toolName).approvalLabel ?? toolName;
   const Icon = meta ?? ToolsIcon;
@@ -310,7 +312,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
           {label}
         </span>
         <span className="ml-auto text-[10px] text-muted-foreground/80">
-          queued {queue.position} of {queue.total}
+          {tr("queued")}{" "}{queue.position} {tr("of")}{" "}{queue.total}
         </span>
       </div>
     );
@@ -353,7 +355,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
         </span>
         {proxy ? (
           <span className="min-w-0 truncate text-[10px] text-muted-foreground">
-            requested by <span className="font-medium text-foreground/80">{proxy.requester}</span>
+            {tr("requested by")}{" "}<span className="font-medium text-foreground/80">{proxy.requester}</span>
             {proxy.context ? <span className="opacity-70"> ({proxy.context})</span> : null}
           </span>
         ) : null}
@@ -376,13 +378,9 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
             />
             <div className="flex-1">
               <p className="text-[11px] font-semibold text-red-700 dark:text-red-300">
-                Elevated privileges requested
-              </p>
+                {tr("Elevated privileges requested")}{" "}</p>
               <p className="mt-0.5 text-[10px] leading-relaxed text-red-600 dark:text-red-400">
-                This command runs with administrator/root rights. An OS
-                permission prompt will appear. Approving here grants the agent
-                system-level access — only continue if you trust the command.
-              </p>
+                {tr("This command runs with administrator/root rights. An OS permission prompt will appear. Approving here grants the agent system-level access — only continue if you trust the command.")}{" "}</p>
             </div>
           </div>
         )}
@@ -431,8 +429,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
                   />
                   <div className="flex-1">
                     <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                      Warnings:
-                    </p>
+                      {tr("Warnings:")}{" "}</p>
                     <ul className="mt-1 space-y-0.5">
                       {shellAnalysis.warnings.map((warning, i) => (
                         <li key={i} className="text-[10px] text-amber-700 dark:text-amber-400">
@@ -442,7 +439,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
                     </ul>
                     {shellAnalysis.suggestions.length > 0 && (
                       <p className="mt-2 text-[10px] text-amber-700 dark:text-amber-400">
-                        <strong>Suggestion:</strong> {shellAnalysis.suggestions[0]}
+                        <strong>{tr("Suggestion:")}</strong> {shellAnalysis.suggestions[0]}
                       </p>
                     )}
                   </div>
@@ -463,8 +460,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
               className="h-7 gap-1.5 text-[11px]"
             >
               <HugeiconsIcon icon={Cancel01Icon} size={12} strokeWidth={2} />
-              Cancel
-            </Button>
+              {tr("Cancel")}{" "}</Button>
             <Button
               size="sm"
               variant="default"
@@ -483,8 +479,8 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
                 variant="ghost"
                 onClick={enterEdit}
                 className="mr-auto size-7"
-                aria-label="Edit command"
-                title="Edit command"
+                aria-label={tr("Edit command")}
+                title={tr("Edit command")}
               >
                 <HugeiconsIcon
                   icon={PencilEdit01Icon}
@@ -500,8 +496,7 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
               className="h-7 gap-1.5 text-[11px]"
             >
               <HugeiconsIcon icon={Cancel01Icon} size={12} strokeWidth={2} />
-              Deny
-            </Button>
+              {tr("Deny")}{" "}</Button>
             <Button
               size="sm"
               variant={isElevated ? "destructive" : "default"}
@@ -538,12 +533,11 @@ function AiToolApprovalImpl({ part, toolName, onRespond, queue, proxy, sessionId
                   );
                   onRespond(true);
                 }}
-                title="Approve this call and stop asking for this tool in this project (both modes). Revoke in Settings → Security."
+                title={tr("Approve this call and stop asking for this tool in this project (both modes). Revoke in Settings → Security.")}
                 className="h-7 gap-1.5 text-[11px]"
               >
                 <HugeiconsIcon icon={Tick02Icon} size={12} strokeWidth={2} />
-                Always Allow
-              </Button>
+                {tr("Always Allow")}{" "}</Button>
             ) : null}
           </>
         )}
@@ -613,6 +607,7 @@ function PreviewBlock({
    *  diff-tab hint stays for foreground (non-proxy) cards. */
   proxy?: { requester: string; context?: string } | null;
 }) {
+  const tr = useT();
   // SUBSCRIPTION-CLI PREVIEW (2026-12-18): the card input is the normalized
   // `{ label, detail }` shape from cliTurn's emitApproval. Show the human
   // phrase + the detail line (command / path / URL / reason) as a code block,
@@ -631,8 +626,7 @@ function PreviewBlock({
           </pre>
         ) : (
           <div className="text-[11px] text-muted-foreground/80">
-            The CLI asked for permission without an argument summary.
-          </div>
+            {tr("The CLI asked for permission without an argument summary.")}{" "}</div>
         )}
       </div>
     );
@@ -660,7 +654,7 @@ function PreviewBlock({
         <div className="text-muted-foreground">{String(input.path ?? "")}</div>
         {edits.length > 0 ? (
           <div className="text-[10.5px] text-muted-foreground/80">
-            {edits.length} edit{edits.length === 1 ? "" : "s"}:
+            {edits.length} {tr("edit")}{edits.length === 1 ? "" : "s"}:
           </div>
         ) : null}
         {toolName === "edit" || toolName === "replace_exact" ? (
@@ -727,8 +721,7 @@ function PreviewBlock({
     return (
       <div className="space-y-1.5">
         <div className="text-[10.5px] text-muted-foreground">
-          Persistent project memory — loaded into every future session
-        </div>
+          {tr("Persistent project memory — loaded into every future session")}{" "}</div>
         {editing ? (
           <textarea
             value={editedValue ?? entry}
@@ -764,8 +757,7 @@ function PreviewBlock({
       <div className="space-y-0.5 font-mono text-[11px]">
         <div className="text-muted-foreground">{String(input.path ?? "")}</div>
         <div className="text-[10.5px] text-muted-foreground/80">
-          {lines} line{lines === 1 ? "" : "s"} · review in the diff tab
-        </div>
+          {lines} {tr("line")}{lines === 1 ? "" : "s"} {tr("· review in the diff tab")}{" "}</div>
       </div>
     );
   }
@@ -781,9 +773,7 @@ function PreviewBlock({
           {input.replace_all ? " · replace all" : ""}
         </div>
         <div className="text-[10.5px] text-muted-foreground/80">
-          −{removed} / +{added} line{added === 1 && removed === 1 ? "" : "s"} ·
-          review in the diff tab
-        </div>
+          −{removed} / +{added} {tr("line")}{added === 1 && removed === 1 ? "" : "s"} {tr("· review in the diff tab")}{" "}</div>
       </div>
     );
   }
@@ -804,11 +794,8 @@ function PreviewBlock({
             </div>
           ))}
         <div className="text-[10.5px] text-muted-foreground/80">
-          {edits.length} edit{edits.length === 1 ? "" : "s"} in {files.size} file
-          {files.size === 1 ? "" : "s"}
-          {files.size > 3 ? ` (+${files.size - 3} more)` : ""} · review in the
-          diff tab
-        </div>
+          {edits.length} {tr("edit")}{edits.length === 1 ? "" : "s"} {tr("in")}{" "}{files.size} {tr("file")}{" "}{files.size === 1 ? "" : "s"}
+          {files.size > 3 ? ` (+${files.size - 3} more)` : ""} {tr("· review in the diff tab")}{" "}</div>
       </div>
     );
   }
@@ -838,7 +825,7 @@ function PreviewBlock({
         </div>
         {envKeys.length > 0 && (
           <div className="text-[10.5px] text-muted-foreground/80">
-            env: {envKeys.join(", ")}
+            {tr("env:")}{" "}{envKeys.join(", ")}
           </div>
         )}
       </div>

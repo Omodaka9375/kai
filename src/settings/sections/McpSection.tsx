@@ -19,6 +19,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 
+import { useT } from "@/modules/theme/locales";
 function Label({ children }: { children: React.ReactNode }) {
   return (
     <span className="text-[11px] font-medium tracking-tight text-muted-foreground">
@@ -28,6 +29,7 @@ function Label({ children }: { children: React.ReactNode }) {
 }
 
 export function McpSection() {
+  const tr = useT();
   const mcpServers = useMcpStore((s) => s.servers);
   const mcpStatuses = useMcpStore((s) => s.statuses);
   const addMcpServer = useMcpStore((s) => s.addServer);
@@ -46,17 +48,16 @@ export function McpSection() {
   return (
     <div className="flex flex-col gap-7">
       <SectionHeader
-        title="MCP Servers"
-        description="Connect to external tool servers via the Model Context Protocol."
+        title={tr("MCP Servers")}
+        description={tr("Connect to external tool servers via the Model Context Protocol.")}
       />
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <div className="flex flex-col">
-            <Label>MCP Servers</Label>
+            <Label>{tr("MCP Servers")}</Label>
             <span className="text-[10.5px] text-muted-foreground">
-              Connect to external tool servers to expand the AI's capabilities.
-            </span>
+              {tr("Connect to external tool servers to expand the AI's capabilities.")}{" "}</span>
           </div>
           <Button
             size="sm"
@@ -74,14 +75,12 @@ export function McpSection() {
             }
           >
             <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={1.75} />
-            Add server
-          </Button>
+            {tr("Add server")}{" "}</Button>
         </div>
 
         {mcpServers.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-6 text-center text-[11px] text-muted-foreground">
-            No MCP servers configured. Add one to give the AI access to external tools.
-          </div>
+            {tr("No MCP servers configured. Add one to give the AI access to external tools.")}{" "}</div>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {mcpServers.map((s) => {
@@ -131,7 +130,7 @@ export function McpSection() {
                       </span>
                       {st?.status === "connected" && st.serverInfo?.version ? (
                         <span className="shrink-0 rounded border border-border/60 bg-background px-1 font-mono text-[9px] text-muted-foreground">
-                          v{st.serverInfo.version}
+                          {tr("v")}{st.serverInfo.version}
                         </span>
                       ) : null}
                     </div>
@@ -160,7 +159,7 @@ export function McpSection() {
                     variant="ghost"
                     className="size-7"
                     onClick={() => void reconnectMcpServer(s.id)}
-                    title="Reconnect (sign in again if the server requires it)"
+                    title={tr("Reconnect (sign in again if the server requires it)")}
                   >
                     <HugeiconsIcon icon={RefreshIcon} size={12} strokeWidth={1.75} />
                   </Button>
@@ -169,7 +168,7 @@ export function McpSection() {
                     variant="ghost"
                     className="size-7"
                     onClick={() => setEditingMcp(s)}
-                    title="Edit"
+                    title={tr("Edit")}
                   >
                     <HugeiconsIcon icon={Edit02Icon} size={12} strokeWidth={1.75} />
                   </Button>
@@ -178,7 +177,7 @@ export function McpSection() {
                     variant="ghost"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => removeMcpServer(s.id)}
-                    title="Delete"
+                    title={tr("Delete")}
                   >
                     <HugeiconsIcon icon={Delete02Icon} size={12} strokeWidth={1.75} />
                   </Button>
@@ -215,6 +214,7 @@ function McpEditorDialog({
   onClose: () => void;
   onSave: (s: McpServerConfig) => void;
 }) {
+  const tr = useT();
   const [draft, setDraft] = useState<McpServerConfig | null>(server);
   useEffect(() => setDraft(server), [server]);
   if (!draft) return null;
@@ -237,40 +237,40 @@ function McpEditorDialog({
         <div className="flex flex-col gap-3 max-h-[60vh] overflow-y-auto pr-1 scrollbar-thin">
           <div className="flex gap-2">
             <div className="flex flex-1 flex-col gap-1">
-              <Label>Name</Label>
+              <Label>{tr("Name")}</Label>
               <Input
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                placeholder="e.g. Filesystem, Database"
+                placeholder={tr("e.g. Filesystem, Database")}
                 className="h-8 text-[12px]"
               />
             </div>
             <div className="flex w-28 flex-col gap-1">
-              <Label>Transport</Label>
+              <Label>{tr("Transport")}</Label>
               <select
                 value={draft.transport}
                 onChange={(e) => setDraft({ ...draft, transport: e.target.value as McpTransport })}
                 className="h-8 rounded-md border border-border bg-background px-2 text-[12px] outline-none"
               >
-                <option value="stdio">stdio</option>
-                <option value="sse">SSE</option>
-                <option value="http">HTTP</option>
+                <option value="stdio">{tr("stdio")}</option>
+                <option value="sse">{tr("SSE")}</option>
+                <option value="http">{tr("HTTP")}</option>
               </select>
             </div>
           </div>
           {draft.transport === "stdio" ? (
             <>
               <div className="flex flex-col gap-1">
-                <Label>Command</Label>
+                <Label>{tr("Command")}</Label>
                 <Input
                   value={draft.command ?? ""}
                   onChange={(e) => setDraft({ ...draft, command: e.target.value })}
-                  placeholder="e.g. npx, node, python"
+                  placeholder={tr("e.g. npx, node, python")}
                   className="h-8 font-mono text-[12px]"
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <Label>Arguments</Label>
+                <Label>{tr("Arguments")}</Label>
                 <Input
                   value={(draft.args ?? []).join(" ")}
                   onChange={(e) =>
@@ -279,7 +279,7 @@ function McpEditorDialog({
                       args: e.target.value.split(/\s+/).filter(Boolean),
                     })
                   }
-                  placeholder="e.g. -y @modelcontextprotocol/server-filesystem /path"
+                  placeholder={tr("e.g. -y @modelcontextprotocol/server-filesystem /path")}
                   className="h-8 font-mono text-[12px]"
                 />
               </div>
@@ -290,11 +290,11 @@ function McpEditorDialog({
             </>
           ) : (
             <div className="flex flex-col gap-1">
-              <Label>URL</Label>
+              <Label>{tr("URL")}</Label>
               <Input
                 value={draft.url ?? ""}
                 onChange={(e) => setDraft({ ...draft, url: e.target.value })}
-                placeholder="e.g. http://localhost:3000/mcp"
+                placeholder={tr("e.g. http://localhost:3000/mcp")}
                 className="h-8 font-mono text-[12px]"
               />
             </div>
@@ -302,15 +302,13 @@ function McpEditorDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
+            {tr("Cancel")}{" "}</Button>
           <Button
             size="sm"
             disabled={!canSave}
             onClick={() => onSave(draft)}
           >
-            Save
-          </Button>
+            {tr("Save")}{" "}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -324,6 +322,7 @@ function EnvVarsEditor({
   env: Record<string, string>;
   onChange: (env: Record<string, string>) => void;
 }) {
+  const tr = useT();
   const [rows, setRows] = useState<{ key: string; value: string }[]>(() =>
     Object.entries(env).map(([key, value]) => ({ key, value })),
   );
@@ -353,20 +352,18 @@ function EnvVarsEditor({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between">
-        <Label>Environment Variables</Label>
+        <Label>{tr("Environment Variables")}</Label>
         <button
           type="button"
           onClick={addRow}
           className="flex items-center gap-1 text-[10.5px] text-muted-foreground hover:text-foreground"
         >
           <HugeiconsIcon icon={Add01Icon} size={11} strokeWidth={2} />
-          Add
-        </button>
+          {tr("Add")}{" "}</button>
       </div>
       {rows.length === 0 ? (
         <span className="text-[10.5px] text-muted-foreground">
-          No env vars. Click Add to set API keys or config.
-        </span>
+          {tr("No env vars. Click Add to set API keys or config.")}{" "}</span>
       ) : (
         <div className="flex flex-col gap-1">
           {rows.map((row, idx) => (
@@ -374,14 +371,14 @@ function EnvVarsEditor({
               <Input
                 value={row.key}
                 onChange={(e) => updateKey(idx, e.target.value)}
-                placeholder="KEY"
+                placeholder={tr("KEY")}
                 className="h-7 w-32 font-mono text-[11px]"
               />
               <Input
                 type={row.key.toLowerCase().includes("key") || row.key.toLowerCase().includes("secret") || row.key.toLowerCase().includes("token") ? "password" : "text"}
                 value={row.value}
                 onChange={(e) => updateValue(idx, e.target.value)}
-                placeholder="value"
+                placeholder={tr("value")}
                 className="h-7 flex-1 font-mono text-[11px]"
               />
               <button

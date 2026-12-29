@@ -39,6 +39,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { isValidElement, memo, useEffect, useMemo, useRef, useState } from "react";
 
 
+import { useT } from "@/modules/theme/locales";
 export type ToolPart = ToolUIPart | DynamicToolUIPart;
 
 // Icons only. Header LABELS live in the toolPresentations registry (single
@@ -202,6 +203,7 @@ const ToolImpl = ({
   compact = false,
   ...props
 }: ToolProps) => {
+  const tr = useT();
   const meta = TOOL_ICON[toolName];
   const Icon = meta ?? ToolsIcon;
   const label = presentationFor(toolName).label ?? prettyToolName(toolName);
@@ -344,13 +346,11 @@ const ToolImpl = ({
         )}
         {(isError && !wasUserInterrupted) && (
           <span className="shrink-0 text-[10px] font-medium text-destructive">
-            failed
-          </span>
+            {tr("failed")}{" "}</span>
         )}
         {wasUserInterrupted && (
           <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
-            canceled
-          </span>
+            {tr("canceled")}{" "}</span>
         )}
         {compact && (
           <span
@@ -370,7 +370,7 @@ const ToolImpl = ({
           type="button"
           onClick={onStop}
           disabled={stopState === "stopping"}
-          title="Stop this command"
+          title={tr("Stop this command")}
           className="mr-2 flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-70"
         >
           <HugeiconsIcon icon={StopIcon} size={10} strokeWidth={2} />
@@ -435,21 +435,21 @@ export const Tool = memo(ToolImpl, (a, b) => {
 });
 
 function ToolInput({ toolName, input }: { toolName: string; input: unknown }) {
+  const tr = useT();
   if (input == null) return null;
   const preview = renderInputPreview(toolName, input);
   if (preview) {
     return (
       <div className="space-y-1">
         <div className="text-[10px] font-medium text-muted-foreground">
-          Input
-        </div>
+          {tr("Input")}{" "}</div>
         {preview}
       </div>
     );
   }
   return (
     <div className="space-y-1">
-      <div className="text-[10px] font-medium text-muted-foreground">Input</div>
+      <div className="text-[10px] font-medium text-muted-foreground">{tr("Input")}</div>
       <CodeBlockMini
         code={
           typeof input === "string" ? input : JSON.stringify(input, null, 2)
@@ -633,10 +633,11 @@ function ToolOutput({
   output: unknown;
   errorText?: string;
 }) {
+  const tr = useT();
   if (errorText) {
     return (
       <div className="space-y-1">
-        <div className="text-[10px] font-medium text-destructive">Error</div>
+        <div className="text-[10px] font-medium text-destructive">{tr("Error")}</div>
         <div className="rounded bg-destructive/10 px-2 py-1.5 font-mono text-[11px] text-destructive whitespace-pre-wrap">
           {errorText}
         </div>
@@ -645,7 +646,7 @@ function ToolOutput({
   }
   if (output === undefined || output === null) return null;
 
-  const custom = renderToolOutput(toolName, output);
+  const custom = renderToolOutput(toolName, output, tr);
   if (custom) return custom;
 
   let body: ReactNode;
@@ -675,8 +676,7 @@ function ToolOutput({
   return (
     <div className="space-y-1">
       <div className="text-[10px] font-medium text-muted-foreground">
-        Output
-      </div>
+        {tr("Output")}{" "}</div>
       {body}
     </div>
   );
@@ -719,7 +719,11 @@ function formatToolOutput(o: unknown): { code: string; language: string } {
   return { code: out, language: "text" };
 }
 
-function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
+function renderToolOutput(
+  toolName: string,
+  output: unknown,
+  tr: (key: string) => string,
+): ReactNode | null {
   if (!output || typeof output !== "object") return null;
   const o = output as Record<string, unknown>;
 
@@ -784,7 +788,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
     return (
       <div className="flex items-center gap-1.5 font-mono text-[11px]">
         <span className="text-emerald-600 dark:text-emerald-400">✓</span>
-        <span className="text-foreground">read</span>
+        <span className="text-foreground">{tr("read")}</span>
         {path ? <span className="text-muted-foreground">· {path}</span> : null}
         {lines != null ? (
           <span className="text-muted-foreground">
@@ -808,7 +812,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
     return (
       <div className="flex items-center gap-1.5 font-mono text-[11px]">
         <span className="text-emerald-600 dark:text-emerald-400">✓</span>
-        <span className="text-foreground">displayed in terminal</span>
+        <span className="text-foreground">{tr("displayed in terminal")}</span>
         {size != null ? (
           <span className="text-muted-foreground">({formatBytes(size)})</span>
         ) : null}
@@ -836,7 +840,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
     return (
       <div className="flex items-center gap-1.5 font-mono text-[11px]">
         <span className="text-emerald-600 dark:text-emerald-400">✓</span>
-        <span className="text-foreground">video poster in terminal</span>
+        <span className="text-foreground">{tr("video poster in terminal")}</span>
         {label ? <span className="text-muted-foreground">· {label}</span> : null}
         {source ? (
           <span className="truncate text-muted-foreground">({source})</span>
@@ -886,7 +890,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
       : [];
     if (entries.length === 0) {
       return (
-        <div className="text-[11px] italic text-muted-foreground">empty</div>
+        <div className="text-[11px] italic text-muted-foreground">{tr("empty")}</div>
       );
     }
     const dirs = entries.filter(
@@ -958,7 +962,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
     if (hits.length === 0) {
       return (
         <div className="text-[11px] italic text-muted-foreground">
-          no matches
+          {tr("no matches")}
           {filesScanned != null ? ` · ${filesScanned} files scanned` : ""}
         </div>
       );
@@ -1005,7 +1009,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
     if (matches.length === 0) {
       return (
         <div className="text-[11px] italic text-muted-foreground">
-          no matches
+          {tr("no matches")}
         </div>
       );
     }
@@ -1086,7 +1090,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
         <div className="flex items-center gap-1.5">
           <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
           {handle ? <span className="text-foreground">{handle}</span> : null}
-          <span className="text-muted-foreground">running</span>
+          <span className="text-muted-foreground">{tr("running")}</span>
         </div>
         {cmd ? (
           <div className="truncate text-muted-foreground">{cmd}</div>
@@ -1099,6 +1103,7 @@ function renderToolOutput(toolName: string, output: unknown): ReactNode | null {
 }
 
 function BashRunOutput({ data }: { data: Record<string, unknown> }) {
+  const tr = useT();
   const stdout = typeof data.stdout === "string" ? data.stdout : "";
   const stderr = typeof data.stderr === "string" ? data.stderr : "";
   const exit = typeof data.exit_code === "number" ? data.exit_code : null;
@@ -1153,18 +1158,16 @@ function BashRunOutput({ data }: { data: Record<string, unknown> }) {
                 : "bg-destructive/15 text-destructive",
             )}
           >
-            exit {exit}
+            {tr("exit")}{" "}{exit}
           </span>
         ) : null}
         {timedOut ? (
           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-400">
-            timed out
-          </span>
+            {tr("timed out")}{" "}</span>
         ) : null}
         {truncated ? (
           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-400">
-            truncated
-          </span>
+            {tr("truncated")}{" "}</span>
         ) : null}
       </div>
       <pre className="max-h-72 overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
@@ -1172,7 +1175,7 @@ function BashRunOutput({ data }: { data: Record<string, unknown> }) {
       </pre>
       {cwdAfter ? (
         <div className="font-mono text-[10px] text-muted-foreground">
-          cwd → {cwdAfter}
+          {tr("cwd →")}{" "}{cwdAfter}
         </div>
       ) : null}
     </div>
@@ -1226,6 +1229,7 @@ function SuggestCommandCard({
   command: string;
   explanation: string | null;
 }) {
+  const tr = useT();
   const [inserted, setInserted] = useState(false);
   const onInsert = () => {
     const ok = useChatStore
@@ -1253,7 +1257,7 @@ function SuggestCommandCard({
             "disabled:opacity-60 disabled:cursor-default disabled:hover:bg-transparent",
             "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
           )}
-          aria-label="Insert into active terminal"
+          aria-label={tr("Insert into active terminal")}
         >
           <HugeiconsIcon
             icon={inserted ? TerminalIcon : ArrowRight01Icon}

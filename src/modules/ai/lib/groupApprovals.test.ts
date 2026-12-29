@@ -205,7 +205,7 @@ describe("source pins - unified surface wiring", () => {
   it("proxy cards never offer edit (foreground injection safety)", () => {
     const card = read("../components/AiToolApproval.tsx");
     expect(card).toContain("const isEditable = !proxy && (isShell || isMemory);");
-    expect(card).toContain("requested by <span");
+    expect(card).toMatch(/requested by(?: <span|"\)\}\{\" \"\}<span)/);
   });
 
   it("queue chips mirror the regular chat for multi-approval steps", () => {

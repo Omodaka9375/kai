@@ -34,6 +34,7 @@ import {
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { ProviderIcon } from "./ProviderIcon";
 
+import { useT } from "@/modules/theme/locales";
 type Props = {
   /** Selected model id — `null` follows the app's default model. */
   value: string | null;
@@ -66,6 +67,7 @@ function currentSelection(value: string | null, defaultModelId: ModelId): {
  * default model.
  */
 export function SearchableModelPicker({ value, onChange, disabled }: Props) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const [keys, setKeys] = useState<ProviderKeys | null>(null);
   const [cliInstalled, setCliInstalled] = useState<Record<string, boolean>>({});
@@ -151,9 +153,9 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} className="w-96 p-0">
         <Command>
-          <CommandInput placeholder="Search models…" />
+          <CommandInput placeholder={tr("Search models…")} />
           <CommandList>
-            <CommandEmpty>No models found.</CommandEmpty>
+            <CommandEmpty>{tr("No models found.")}</CommandEmpty>
             <CommandGroup heading="Default">
               <CommandItem
                 value="default"
@@ -169,10 +171,9 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
                 )}
               >
                 <span className="flex flex-1 flex-col">
-                  <span>Follow default — {defaultModel.label}</span>
+                  <span>{tr("Follow default —")}{" "}{defaultModel.label}</span>
                   <span className="text-[10px] text-muted-foreground">
-                    Whatever Settings → Models → Default model is set to.
-                  </span>
+                    {tr("Whatever Settings → Models → Default model is set to.")}{" "}</span>
                 </span>
               </CommandItem>
             </CommandGroup>

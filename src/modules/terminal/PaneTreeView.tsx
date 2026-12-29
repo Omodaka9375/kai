@@ -10,6 +10,7 @@ import type { SearchAddon } from "@xterm/addon-search";
 import { TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
 import type { PaneNode } from "./lib/panes";
 
+import { useT } from "@/modules/theme/locales";
 type LeafBundle = {
   setRef: (h: TerminalPaneHandle | null) => void;
   onSearch: (addon: SearchAddon) => void;
@@ -36,6 +37,7 @@ export function PaneTreeView({
   onCloseLeaf,
   getBundle,
 }: Props) {
+  const tr = useT();
   if (node.kind === "leaf") {
     const focused = node.id === activeLeafId;
     const b = getBundle(node.id);
@@ -65,7 +67,7 @@ export function PaneTreeView({
             type="button"
             onClick={() => onCloseLeaf(node.id)}
             className="absolute top-1 right-1 z-10 flex size-5 items-center justify-center rounded-md bg-card/80 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover/pane:opacity-100"
-            title="Close pane"
+            title={tr("Close pane")}
           >
             <HugeiconsIcon icon={Cancel01Icon} size={10} strokeWidth={2} />
           </button>

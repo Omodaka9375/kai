@@ -68,9 +68,11 @@ import { ProviderKeyCard } from "../components/ProviderKeyCard";
 import { SectionHeader } from "../components/SectionHeader";
 import { FitCheckDialog } from "../components/FitCheckDialog";
 
+import { useT } from "@/modules/theme/locales";
 type KeysMap = Record<string, string | null>;
 
 export function ModelsSection() {
+  const tr = useT();
   const [keys, setKeys] = useState<KeysMap | null>(null);
   const [fitOpen, setFitOpen] = useState(false);
   const defaultModel = usePreferencesStore((s) => s.defaultModelId);
@@ -95,7 +97,7 @@ export function ModelsSection() {
   };
 
   if (!keys) {
-    return <div className="text-[12px] text-muted-foreground">Loading…</div>;
+    return <div className="text-[12px] text-muted-foreground">{tr("Loading…")}</div>;
   }
 
   const cloudProviders = PROVIDERS.filter(
@@ -108,8 +110,8 @@ export function ModelsSection() {
   return (
     <div className="flex flex-col gap-7">
       <SectionHeader
-        title="Models"
-        description="Bring your own keys. They live in your OS keychain and are used only by Kai."
+        title={tr("Models")}
+        description={tr("Bring your own keys. They live in your OS keychain and are used only by Kai.")}
       />
 
       <DefaultModelBlock
@@ -121,10 +123,9 @@ export function ModelsSection() {
 
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between">
-          <Label>Cloud providers</Label>
+          <Label>{tr("Cloud providers")}</Label>
           <span className="text-[10.5px] text-muted-foreground">
-            {configuredCount} of {cloudProviders.length} configured
-          </span>
+            {configuredCount} {tr("of")}{" "}{cloudProviders.length} {tr("configured")}{" "}</span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {cloudProviders.map((p) => (
@@ -145,7 +146,7 @@ export function ModelsSection() {
           which is the custom-endpoint fallback. */}
       {cliProviders.length > 0 && (
         <div className="flex flex-col gap-2">
-          <Label>Subscription CLIs</Label>
+          <Label>{tr("Subscription CLIs")}</Label>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {cliProviders.map((p) => (
               <CliProviderStatusCard key={p.id} provider={p} />
@@ -188,6 +189,7 @@ function DefaultModelBlock({
   openaiCompatModelId: string;
   onTest: () => void;
 }) {
+  const tr = useT();
   const m = getModel(defaultModel);
   const [open, setOpen] = useState(false);
   // Fit check builds a LanguageModel and runs KAI tool missions - CLI models
@@ -205,14 +207,13 @@ function DefaultModelBlock({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <Label>Default model</Label>
+        <Label>{tr("Default model")}</Label>
         {cliModel ? (
           <span
             className="text-[10.5px] text-muted-foreground"
-            title="Subscription-CLI models run the CLI's own tools and loop - there is no KAI fit check for them."
+            title={tr("Subscription-CLI models run the CLI's own tools and loop - there is no KAI fit check for them.")}
           >
-            runs via the CLI
-          </span>
+            {tr("runs via the CLI")}{" "}</span>
         ) : (
           <Button
             type="button"
@@ -222,8 +223,7 @@ function DefaultModelBlock({
             onClick={onTest}
           >
             <HugeiconsIcon icon={TestTubeIcon} size={13} strokeWidth={1.75} />
-            Test model
-          </Button>
+            {tr("Test model")}{" "}</Button>
         )}
       </div>
       {/* SEARCHABLE (2026-11-16 report): this was the one model picker with
@@ -254,9 +254,9 @@ function DefaultModelBlock({
         </PopoverTrigger>
         <PopoverContent align="start" sideOffset={6} className="w-96 p-0">
           <Command>
-            <CommandInput placeholder="Search models… (try: local, custom, ollama)" />
+            <CommandInput placeholder={tr("Search models… (try: local, custom, ollama)")} />
             <CommandList>
-              <CommandEmpty>No models found.</CommandEmpty>
+              <CommandEmpty>{tr("No models found.")}</CommandEmpty>
               {PROVIDERS.map((p) => {
                 const models = MODELS.filter((x) => x.provider === p.id);
                 if (models.length === 0) return null;
@@ -296,16 +296,14 @@ function DefaultModelBlock({
                           </span>
                           {!available ? (
                             <span className="shrink-0 pt-0.5 text-[9.5px] text-muted-foreground/70">
-                              no key
-                            </span>
+                              {tr("no key")}{" "}</span>
                           ) : null}
                         </CommandItem>
                       );
                     })}
                     {!hasKey ? (
                       <div className="px-2 pb-1 text-[9.5px] text-muted-foreground/60">
-                        no key
-                      </div>
+                        {tr("no key")}{" "}</div>
                     ) : null}
                   </CommandGroup>
                 );
@@ -332,6 +330,7 @@ function ModelIdWithFetch({
   baseUrl: string;
   placeholder: string;
 }) {
+  const tr = useT();
   const [models, setModels] = useState<string[]>([]);
   const [fetching, setFetching] = useState(false);
   const [open, setOpen] = useState(false);
@@ -393,8 +392,7 @@ function ModelIdWithFetch({
         >
           {models.length === 0 ? (
             <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
-              No models found
-            </div>
+              {tr("No models found")}{" "}</div>
           ) : (
             models.map((m) => (
               <DropdownMenuItem
@@ -437,6 +435,7 @@ const LOCAL_SERVER_PRESETS = [
  *  separate picker entry, so several local/LAN servers can run side by side.
  *  Shared vision/thinking/context prefs above apply to all of them. */
 function LocalCompatEndpointsBlock() {
+  const tr = useT();
   const endpoints = usePreferencesStore((s) => s.localCompatEndpoints);
   const [draft, setDraft] = useState<LocalCompatEndpoint | null>(null);
 
@@ -474,17 +473,14 @@ function LocalCompatEndpointsBlock() {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <Label>More endpoints</Label>
+        <Label>{tr("More endpoints")}</Label>
         <Button type="button" variant="outline" size="sm" onClick={startAdd}>
-          + Endpoint
-        </Button>
+          {tr("+ Endpoint")}{" "}</Button>
       </div>
 
       {endpoints.length === 0 && !draft && (
         <p className="text-xs text-muted-foreground">
-          Run more than one local or LAN server? Add each as its own endpoint;
-          every entry shows up as its own model in the picker.
-        </p>
+          {tr("Run more than one local or LAN server? Add each as its own endpoint; every entry shows up as its own model in the picker.")}{" "}</p>
       )}
 
       {endpoints.map((ep) => (
@@ -493,21 +489,21 @@ function LocalCompatEndpointsBlock() {
           className="grid grid-cols-1 gap-2 rounded-lg border border-border/70 p-2 sm:grid-cols-[1fr_2fr_1fr_auto]"
         >
           <Input
-            aria-label="Name"
+            aria-label={tr("Name")}
             value={ep.name}
-            placeholder="Name"
+            placeholder={tr("Name")}
             onChange={(e) => void saveRow(ep.id, { name: e.target.value })}
           />
           <Input
-            aria-label="Base URL"
+            aria-label={tr("Base URL")}
             value={ep.baseURL}
             placeholder="http://host:port/v1"
             onChange={(e) => void saveRow(ep.id, { baseURL: e.target.value })}
           />
           <Input
-            aria-label="Model id"
+            aria-label={tr("Model id")}
             value={ep.modelId}
-            placeholder="model id"
+            placeholder={tr("model id")}
             onChange={(e) => void saveRow(ep.id, { modelId: e.target.value })}
           />
           <Button
@@ -516,43 +512,40 @@ function LocalCompatEndpointsBlock() {
             size="sm"
             onClick={() => void removeRow(ep.id)}
           >
-            Remove
-          </Button>
+            {tr("Remove")}{" "}</Button>
         </div>
       ))}
 
       {draft && (
         <div className="grid grid-cols-1 gap-2 rounded-lg border border-border p-2 sm:grid-cols-[1fr_2fr_1fr_auto]">
           <Input
-            aria-label="Name"
+            aria-label={tr("Name")}
             value={draft.name}
-            placeholder="Name (e.g. LM Studio)"
+            placeholder={tr("Name (e.g. LM Studio)")}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           />
           <Input
-            aria-label="Base URL"
+            aria-label={tr("Base URL")}
             value={draft.baseURL}
             placeholder="http://host:port/v1"
             onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })}
           />
           <Input
-            aria-label="Model id"
+            aria-label={tr("Model id")}
             value={draft.modelId}
-            placeholder="model id"
+            placeholder={tr("model id")}
             onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
           />
           <div className="flex gap-1">
             <Button type="button" size="sm" onClick={() => void saveDraft()}>
-              Add
-            </Button>
+              {tr("Add")}{" "}</Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => setDraft(null)}
             >
-              Cancel
-            </Button>
+              {tr("Cancel")}{" "}</Button>
           </div>
         </div>
       )}
@@ -569,6 +562,7 @@ function OpenAICompatibleBlock({
   onSaveKey: (v: string) => Promise<void>;
   onClearKey: () => Promise<void>;
 }) {
+  const tr = useT();
   const baseURL = usePreferencesStore((s) => s.openaiCompatibleBaseURL);
   const modelId = usePreferencesStore((s) => s.openaiCompatibleModelId);
   const thinkingMode = usePreferencesStore((s) => s.openaiCompatibleThinkingMode);
@@ -608,11 +602,11 @@ function OpenAICompatibleBlock({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
-        <Label>Local / LAN — OpenAI-compatible endpoint</Label>
+        <Label>{tr("Local / LAN — OpenAI-compatible endpoint")}</Label>
       </div>
 
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
-        <FieldRow label="Base URL">
+        <FieldRow label={tr("Base URL")}>
           <div className="flex flex-1 gap-1.5">
             <Input
               value={urlDraft}
@@ -632,16 +626,14 @@ function OpenAICompatibleBlock({
               disabled={!urlDraft.trim()}
               className="h-8 px-3 text-[11px]"
             >
-              Test
-            </Button>
+              {tr("Test")}{" "}</Button>
             <Button
               size="sm"
               onClick={() => void save()}
               disabled={!dirty}
               className="h-8 px-3 text-[11px]"
             >
-              Save
-            </Button>
+              {tr("Save")}{" "}</Button>
           </div>
           <div className="flex flex-wrap gap-1 pt-1">
             {LOCAL_SERVER_PRESETS.map((preset) => (
@@ -664,17 +656,17 @@ function OpenAICompatibleBlock({
           </div>
         </FieldRow>
 
-        <FieldRow label="Model ID">
+        <FieldRow label={tr("Model ID")}>
           <ModelIdWithFetch
             value={modelDraft}
             onChange={setModelDraft}
             onBlur={(v) => { if (v !== modelId) void setOpenaiCompatibleModelId(v); }}
             baseUrl={urlDraft}
-            placeholder="llama3.1:8b, qwen2.5-coder-7b-instruct, gpt-5.5, …"
+            placeholder={tr("llama3.1:8b, qwen2.5-coder-7b-instruct, gpt-5.5, …")}
           />
         </FieldRow>
 
-        <FieldRow label="API key">
+        <FieldRow label={tr("API key")}>
           {compatKey ? (
             <div className="flex flex-1 items-center gap-1.5">
               <code className="flex-1 truncate rounded bg-muted/40 px-2 py-1 font-mono text-[11px] text-muted-foreground">
@@ -684,7 +676,7 @@ function OpenAICompatibleBlock({
                 size="icon"
                 variant="ghost"
                 onClick={() => void onClearKey()}
-                title="Remove"
+                title={tr("Remove")}
                 className="size-7 text-muted-foreground hover:text-destructive"
               >
                 <HugeiconsIcon
@@ -700,7 +692,7 @@ function OpenAICompatibleBlock({
                 type="password"
                 value={keyDraft}
                 onChange={(e) => setKeyDraft(e.target.value)}
-                placeholder="Optional — leave empty for unauthenticated endpoints"
+                placeholder={tr("Optional — leave empty for unauthenticated endpoints")}
                 spellCheck={false}
                 className="h-8 flex-1 font-mono text-[11.5px]"
               />
@@ -715,20 +707,19 @@ function OpenAICompatibleBlock({
                 disabled={!keyDraft.trim()}
                 className="h-8 px-3 text-[11px]"
               >
-                Save
-              </Button>
+                {tr("Save")}{" "}</Button>
             </div>
           )}
         </FieldRow>
 
-        <FieldRow label="Context (tokens)">
+        <FieldRow label={tr("Context (tokens)")}>
           <ContextSizeRow
             value={ctxSize}
             onCommit={(v) => void setOpenaiCompatibleContextSize(v)}
           />
         </FieldRow>
 
-        <FieldRow label="Reasoning">
+        <FieldRow label={tr("Reasoning")}>
           <div className="flex items-center gap-0.5">
             {(["off", "low", "medium", "high", "xhigh"] as ThinkingMode[]).map((mode) => (
               <Button
@@ -743,8 +734,7 @@ function OpenAICompatibleBlock({
             ))}
           </div>
           <span className="text-[10px] text-muted-foreground">
-            Sends reasoning_effort — vLLM, Ollama, Z.AI, Fireworks, etc.
-          </span>
+            {tr("Sends reasoning_effort — vLLM, Ollama, Z.AI, Fireworks, etc.")}{" "}</span>
         </FieldRow>
 
         <VisionRow
@@ -797,6 +787,7 @@ function ContextSizeRow({
   value: number;
   onCommit: (v: number) => void;
 }) {
+  const tr = useT();
   const [draft, setDraft] = useState(value ? String(value) : "");
   useEffect(() => setDraft(value ? String(value) : ""), [value]);
   const commit = (raw: string) => {
@@ -816,7 +807,7 @@ function ContextSizeRow({
             e.currentTarget.blur();
           }
         }}
-        placeholder="auto"
+        placeholder={tr("auto")}
         className="h-8 w-24 font-mono text-[11.5px]"
       />
       <div className="flex flex-wrap items-center gap-1">
@@ -851,8 +842,9 @@ function VisionRow({
   value: VisionOverride;
   onChange: (v: VisionOverride) => void;
 }) {
+  const tr = useT();
   return (
-    <FieldRow label="Vision">
+    <FieldRow label={tr("Vision")}>
       <div className="flex items-center gap-0.5">
         {(["auto", "on", "off"] as VisionOverride[]).map((mode) => (
           <Button
@@ -867,8 +859,7 @@ function VisionRow({
         ))}
       </div>
       <span className="text-[10px] text-muted-foreground">
-        Auto detects from the name — set On/Off to force.
-      </span>
+        {tr("Auto detects from the name — set On/Off to force.")}{" "}</span>
     </FieldRow>
   );
 }
@@ -878,24 +869,23 @@ function StatusLine({
 }: {
   status: "idle" | "testing" | "ok" | "fail";
 }) {
+  const tr = useT();
   if (status === "idle") return null;
   if (status === "testing") {
     return (
-      <span className="text-[10.5px] text-muted-foreground">Testing…</span>
+      <span className="text-[10.5px] text-muted-foreground">{tr("Testing…")}</span>
     );
   }
   if (status === "ok") {
     return (
       <span className="flex items-center gap-1 text-[10.5px] text-emerald-600 dark:text-emerald-400">
         <HugeiconsIcon icon={CheckmarkCircle02Icon} size={11} strokeWidth={2} />
-        Reachable — server responded.
-      </span>
+        {tr("Reachable — server responded.")}{" "}</span>
     );
   }
   return (
     <span className="text-[10.5px] text-destructive">
-      Could not reach the server.
-    </span>
+      {tr("Could not reach the server.")}{" "}</span>
   );
 }
 
@@ -919,6 +909,7 @@ const MEMOCHAIN_CEILING_PRESETS = [
 ] as const;
 
 function MemoChainBlock() {
+  const tr = useT();
   const enabled = usePreferencesStore((s) => s.memoChainEnabled);
   const ceiling = usePreferencesStore((s) => s.memoChainHotCeiling);
   const [ceilingDraft, setCeilingDraft] = useState(String(ceiling));
@@ -951,27 +942,22 @@ function MemoChainBlock() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
-        <Label>Durable memory (MemoChain)</Label>
+        <Label>{tr("Durable memory (MemoChain)")}</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          Fold overflowing chat history into a verifiable in-app memory capsule
-          (hot window + locally-derived fact sheet + recalled verbatim turns)
-          instead of local summarization. Model-agnostic — toggle per session
-          from the context ring or with /memo. Works offline.
-        </span>
+          {tr("Fold overflowing chat history into a verifiable in-app memory capsule (hot window + locally-derived fact sheet + recalled verbatim turns) instead of local summarization. Model-agnostic — toggle per session from the context ring or with /memo. Works offline.")}{" "}</span>
       </div>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
-        <FieldRow label="Engine">
+        <FieldRow label={tr("Engine")}>
           <span className="flex-1 text-[11px] text-muted-foreground">
             {status ?? "…"}
           </span>
         </FieldRow>
-        <FieldRow label="Default">
+        <FieldRow label={tr("Default")}>
           <div className="flex flex-1 items-center justify-between gap-2">
             <span className="text-[11px] text-muted-foreground">
-              Enable MemoChain for sessions by default
-            </span>
+              {tr("Enable MemoChain for sessions by default")}{" "}</span>
             <Switch
-              aria-label="Enable MemoChain by default"
+              aria-label={tr("Enable MemoChain by default")}
               checked={enabled}
               onCheckedChange={(checked) => {
                 void setMemoChainEnabled(checked);
@@ -979,7 +965,7 @@ function MemoChainBlock() {
             />
           </div>
         </FieldRow>
-        <FieldRow label="Hot ceiling">
+        <FieldRow label={tr("Hot ceiling")}>
           <div className="flex flex-1 flex-col gap-1">
             <div className="flex items-center gap-2">
               <Input
@@ -1021,12 +1007,7 @@ function MemoChainBlock() {
               </div>
             </div>
             <span className="text-[10px] text-muted-foreground">
-              Absolute hot-window ceiling for the capped fold rules (local
-              models with a custom Context size, and cloud models whose prompt
-              cache has no discount). Fold fires at min(ceiling, 60% of the
-              model context). Default 125k — higher keeps more verbatim
-              context before folding (less forgetting), lower folds sooner.
-            </span>
+              {tr("Absolute hot-window ceiling for the capped fold rules (local models with a custom Context size, and cloud models whose prompt cache has no discount). Fold fires at min(ceiling, 60% of the model context). Default 125k — higher keeps more verbatim context before folding (less forgetting), lower folds sooner.")}{" "}</span>
           </div>
         </FieldRow>
       </div>
@@ -1038,27 +1019,22 @@ function MemoChainBlock() {
  *  and non-overridden sessions ship the ~20-tool coding core + slim prompt.
  *  Sessions override with /code or /code off. */
 function CodeModeBlock() {
+  const tr = useT();
   const enabled = usePreferencesStore((s) => s.codeModeEnabled);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
-        <Label>Code mode (token diet)</Label>
+        <Label>{tr("Code mode (token diet)")}</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          Run sessions on the reduced coding toolset by default (~20 tools
-          instead of ~75, slim system prompt) — a large cut of input-token
-          spend on every step of every turn. Sessions can override with
-          /code and /code off. MCP tools stay deferred behind mcp_use_server
-          either way.
-        </span>
+          {tr("Run sessions on the reduced coding toolset by default (~20 tools instead of ~75, slim system prompt) — a large cut of input-token spend on every step of every turn. Sessions can override with /code and /code off. MCP tools stay deferred behind mcp_use_server either way.")}{" "}</span>
       </div>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
-        <FieldRow label="Default">
+        <FieldRow label={tr("Default")}>
           <div className="flex flex-1 items-center justify-between gap-2">
             <span className="text-[11px] text-muted-foreground">
-              Enable Code mode for sessions by default
-            </span>
+              {tr("Enable Code mode for sessions by default")}{" "}</span>
             <Switch
-              aria-label="Enable Code mode by default"
+              aria-label={tr("Enable Code mode by default")}
               checked={enabled}
               onCheckedChange={(checked) => {
                 void setCodeModeEnabled(checked);
@@ -1098,6 +1074,7 @@ const SEGMENT_COLORS = [
 const LEDGER_READ_CAP = 60_000;
 
 function CostTrackerBlock() {
+  const tr = useT();
   const [report, setReport] = useState<CostReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Chart state - MUST sit ABOVE the early returns below: hooks after a
@@ -1137,9 +1114,9 @@ function CostTrackerBlock() {
   if (error) {
     return (
       <div className="flex flex-col gap-0.5">
-        <Label>Cost tracker</Label>
+        <Label>{tr("Cost tracker")}</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          Ledger unavailable: {error}
+          {tr("Ledger unavailable:")}{" "}{error}
         </span>
       </div>
     );
@@ -1148,8 +1125,8 @@ function CostTrackerBlock() {
   if (report === null) {
     return (
       <div className="flex flex-col gap-0.5">
-        <Label>Cost tracker</Label>
-        <span className="text-[11px] text-muted-foreground">Reading ledger…</span>
+        <Label>{tr("Cost tracker")}</Label>
+        <span className="text-[11px] text-muted-foreground">{tr("Reading ledger…")}</span>
       </div>
     );
   }
@@ -1264,43 +1241,34 @@ function CostTrackerBlock() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
-        <Label>Cost tracker</Label>
+        <Label>{tr("Cost tracker")}</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          Every finished agent request appends a content-free ledger row with
-          the price snapshot taken at request time. Totals never change when
-          prices change — each request is priced at request time, not today&apos;s.
-        </span>
+          {tr("Every finished agent request appends a content-free ledger row with the price snapshot taken at request time. Totals never change when prices change — each request is priced at request time, not today&apos;s.")}{" "}</span>
       </div>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
         {!hasData ? (
           <span className="text-[11px] italic text-muted-foreground">
-            No usage recorded yet — send a chat message and the first request
-            will appear here.
-          </span>
+            {tr("No usage recorded yet — send a chat message and the first request will appear here.")}{" "}</span>
         ) : (
           <>
             <div className="grid grid-cols-3 gap-2">
               <div className="flex flex-col gap-0.5">
                 <span className="text-[10.5px] text-muted-foreground">
-                  Spent
-                </span>
+                  {tr("Spent")}{" "}</span>
                 <span className="text-lg font-semibold tabular-nums">
                   {formatUsd(scopedTotals.spentUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  in the selected range
-                </span>
+                  {tr("in the selected range")}{" "}</span>
               </div>
               <div className="flex flex-col gap-0.5">
                 <span className="text-[10.5px] text-muted-foreground">
-                  Saved (MemoChain)
-                </span>
+                  {tr("Saved (MemoChain)")}{" "}</span>
                 <span className="text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                   {formatUsd(scopedTotals.savedUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  est. fold savings, selected range
-                </span>
+                  {tr("est. fold savings, selected range")}{" "}</span>
                 {topSaved && (
                   <span className="text-[10px] truncate text-muted-foreground" title={`${topSaved.modelId} saved ${formatUsd(topSaved.savedUsd)} in the selected range`}>
                     {topSavedShare >= 50
@@ -1311,22 +1279,19 @@ function CostTrackerBlock() {
               </div>
               <div className="flex flex-col gap-0.5">
                 <span className="text-[10.5px] text-muted-foreground">
-                  Without MemoChain
-                </span>
+                  {tr("Without MemoChain")}{" "}</span>
                 <span className="text-lg font-semibold tabular-nums">
                   {formatUsd(scopedWithoutMemoChainUsd)}
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  spent plus savings
-                </span>
+                  {tr("spent plus savings")}{" "}</span>
               </div>
             </div>
 
             {perModel.length > 0 && (
               <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-muted-foreground">
-                  By model (selected range)
-                </span>
+                  {tr("By model (selected range)")}{" "}</span>
                 <div className="flex flex-col gap-0.5">
                   {listModels.slice(0, 8).map((m) => (
                     <div
@@ -1344,14 +1309,13 @@ function CostTrackerBlock() {
                         {m.modelId}
                       </span>
                       <span className="shrink-0 tabular-nums text-muted-foreground">
-                        {formatTokens(m.tokens.input)} tokens
-                      </span>
+                        {formatTokens(m.tokens.input)} {tr("tokens")}{" "}</span>
                       {m.savedUsd > 0 && (
                         <span
                           className="shrink-0 text-right tabular-nums text-emerald-600 dark:text-emerald-400"
                           title={`MemoChain saved ${formatUsd(m.savedUsd)} on ${m.modelId} in the selected range`}
                         >
-                          saved {formatUsd(m.savedUsd)}
+                          {tr("saved")}{" "}{formatUsd(m.savedUsd)}
                         </span>
                       )}
                       <span
@@ -1376,8 +1340,7 @@ function CostTrackerBlock() {
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-muted-foreground">
-                    {metric === "usd" ? "Spend per day" : "Tokens per day"} · stacked by model
-                  </span>
+                    {metric === "usd" ? "Spend per day" : "Tokens per day"} {tr("· stacked by model")}{" "}</span>
                   <div className="flex items-center gap-1">
                     {(["usd", "tokens"] as const).map((m) => (
                       <button
@@ -1490,8 +1453,7 @@ function CostTrackerBlock() {
             )}
             <div className="flex items-center justify-between">
               <span className="text-[9.5px] text-muted-foreground/70">
-                ~/.kai/usage-ledger.jsonl · append-only
-              </span>
+                {tr("~/.kai/usage-ledger.jsonl · append-only")}{" "}</span>
               <div className="flex items-center gap-1">
                 <Button
                   variant="ghost"
@@ -1499,8 +1461,7 @@ function CostTrackerBlock() {
                   className="h-5 px-1.5 text-[10px] text-muted-foreground"
                   onClick={load}
                 >
-                  Refresh
-                </Button>
+                  {tr("Refresh")}{" "}</Button>
                 <Button
                   variant="ghost"
                   size="xs"
@@ -1528,8 +1489,7 @@ function CostTrackerBlock() {
                     }
                   }}
                 >
-                  Clear history
-                </Button>
+                  {tr("Clear history")}{" "}</Button>
               </div>
             </div>
           </>

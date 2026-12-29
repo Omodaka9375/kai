@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_LOCALE,
@@ -10,6 +11,31 @@ import {
   t,
 } from "./locales";
 
+describe("catalog parity", () => {
+  const source = readFileSync(new URL("./locales.ts", import.meta.url), "utf8");
+
+  it("has the same non-empty entries in every catalog", () => {
+    const entries = (LOCALE_IDS.filter((locale) => ["de", "fr", "ja", "zh"].includes(locale)) as ("de" | "fr" | "ja" | "zh")[]).map((locale) => {
+      const match = source.match(new RegExp(`const ${locale}: Catalog = \\{([\\s\\S]*?)\\n\\};`));
+      expect(match).not.toBeNull();
+      if (!match) return { locale, entries: [] };
+      return {
+        locale,
+        entries: [...match[1].matchAll(/^  "((?:[^"\\]|\\.)*)": "((?:[^"\\]|\\.)*)",$/gm)].map((entry) => ({
+          key: JSON.parse(`"${entry[1]}"`),
+          value: JSON.parse(`"${entry[2]}"`),
+        })),
+      };
+    });
+    const keys = entries[0].entries.map((entry) => entry.key);
+    expect(keys.length).toBeGreaterThan(1000);
+    for (const catalog of entries) {
+      expect(catalog.entries.map((entry) => entry.key).sort()).toEqual([...keys].sort());
+      for (const entry of catalog.entries) expect(entry.value, `${catalog.locale}: ${entry.key}`).not.toBe("");
+    }
+  });
+});
+
 describe("resolveLocale", () => {
   it("returns concrete prefs directly", () => {
     expect(resolveLocale("de")).toBe("de");
@@ -21,6 +47,10 @@ describe("resolveLocale", () => {
     expect(resolveLocale("system", ["en-US"])).toBe(DEFAULT_LOCALE);
     expect(resolveLocale("system", ["pt-BR", "en-US"])).toBe(DEFAULT_LOCALE); // unsupported base
     expect(resolveLocale("system", [])).toBe(DEFAULT_LOCALE);
+  });
+
+  it("keeps English first when the browser list starts with English", () => {
+    expect(resolveLocale("system", ["en-US", "de-DE"])).toBe(DEFAULT_LOCALE);
   });
 
   it("matches base language across regions", () => {

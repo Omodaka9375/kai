@@ -93,7 +93,7 @@ describe("group input @-mention targeting (2026-11-26: the MAIN input bar is the
     // mention picker rides the SAME anchored portal - never the anchorless
     // <Popover open> form that rendered unpositioned (2026-11-01 bug).
     expect(bar).toContain('role="listbox"');
-    expect(bar).toContain('aria-label="Mention picker"');
+    expect(bar).toMatch(/aria-label=(?:"Mention picker"|\{tr\("Mention picker"\)\})/);
     expect(bar).not.toContain("<Popover open={true}>");
   });
 
