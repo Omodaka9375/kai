@@ -181,6 +181,16 @@ fn run_ssh_with_timeout(
     validate_ssh_host(host)?;
     let ssh = ssh_binary()?;
     let mut cmd = std::process::Command::new(&ssh);
+    // CREATE_NO_WINDOW (2026-12-29): KAI is a GUI app (windows_subsystem
+    // = "windows"), so a console child spawned without this flag gets a
+    // fresh console window flashed for every ssh_check / ssh_exec — the
+    // "cmd/pwsh windows while running SSH" report. Matches every other
+    // Windows spawn in the codebase.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     cmd.arg("-o")
         .arg("BatchMode=yes")
         .arg("-o")
@@ -358,8 +368,15 @@ fn tailscale_binary() -> std::path::PathBuf {
 #[tauri::command]
 pub async fn tailscale_status() -> Result<TailscaleStatus, String> {
     let exe = tailscale_binary();
-    let out = std::process::Command::new(exe)
-        .args(["status", "--json"])
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["status", "--json"]);
+    // Same no-console-window guard as the ssh spawn above.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd
         .output()
         .map_err(|_| "tailscale CLI not found on PATH".to_string())?;
     if !out.status.success() {
