@@ -400,6 +400,9 @@ export function makeChatSync(
     },
     getSessionId: () => sessionId,
     getStackInfo: () => stackInfo,
+    // Step cap per turn (Settings → Agents → "Max steps per reply"). Read
+    // fresh per send so a Settings change applies to the very next turn.
+    getMaxSteps: () => usePreferencesStore.getState().mainMaxSteps,
     // Resolve the effective thinking mode for the *selected* model: a
     // per-model override wins, otherwise the global default applies.
     getThinkingMode: () => {

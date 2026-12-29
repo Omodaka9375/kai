@@ -26,7 +26,7 @@ import { getModel } from "@/modules/ai/config";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { SearchableModelPicker } from "../components/SearchableModelPicker";
 import { SettingRow } from "../components/SettingRow";
-import { setCustomInstructions, setReplyStyle, setSubagentMaxSteps } from "@/modules/settings/store";
+import { setCustomInstructions, setMainMaxSteps, setReplyStyle, setSubagentMaxSteps } from "@/modules/settings/store";
 import Add01Icon from "@hugeicons/core-free-icons/Add01Icon";
 import AiBrain02Icon from "@hugeicons/core-free-icons/AiBrain02Icon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
@@ -52,6 +52,7 @@ const ICON_OPTIONS: AgentIconId[] = [
 export function AgentsSection() {
   const customInstructions = usePreferencesStore((s) => s.customInstructions);
   const subagentMaxSteps = usePreferencesStore((s) => s.subagentMaxSteps);
+  const mainMaxSteps = usePreferencesStore((s) => s.mainMaxSteps);
   const replyStyle = usePreferencesStore((s) => s.replyStyle);
   const customAgents = useAgentsStore((s) => s.customAgents);
   const activeAgentId = useAgentsStore((s) => s.activeId);
@@ -85,6 +86,8 @@ export function AgentsSection() {
       <CustomInstructionsBlock value={customInstructions} />
 
       <ReplyStyleBlock value={replyStyle} />
+
+      <MainStepsBlock value={mainMaxSteps} />
 
       <SubagentStepsBlock value={subagentMaxSteps} />
 
@@ -576,6 +579,45 @@ function ReplyStyleBlock({ value }: { value: ReplyStyle }) {
             onCheckedChange={(v) => patch({ interruptOnlyWhenBlocked: v })}
           />
         </SettingRow>
+      </div>
+    </div>
+  );
+}
+
+function MainStepsBlock({ value }: { value: number }) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const n = parseInt(draft, 10);
+    if (Number.isFinite(n) && n >= 10) void setMainMaxSteps(n);
+    else setDraft(String(value));
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-0.5">
+          <Label>Max steps per reply</Label>
+          <span className="text-[10.5px] text-muted-foreground/70">
+            How many tool-call steps a single reply may take before it stops
+            with the Continue row. Raise it for long coding runs; 100 is the
+            default.
+          </span>
+        </div>
+        <input
+          type="number"
+          min={10}
+          max={1000}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && commit()}
+          className="h-7 w-16 rounded-md border border-border bg-card/60 px-2 text-center text-[12px] tabular-nums focus:outline-none focus:ring-1 focus:ring-ring"
+        />
       </div>
     </div>
   );

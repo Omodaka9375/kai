@@ -17,6 +17,7 @@ import {
   getSessionSteeringMessage,
   setSessionSteeringMessage,
   takePendingWatchWake,
+  flushPendingInjections,
   type AgentRunStatus,
 } from "../store/chatStore";
 import { verifyIfDirtyAtRunEnd } from "../lib/autoVerify";
@@ -863,6 +864,16 @@ function Bridge({
       // blip cannot fire here), and take() is atomic: exactly one wake per
       // armed fire, no double-send across effect re-runs. sendMessage() with
       // no args re-requests over history, which already ends with the fire.
+      // 4. DEFERRED MID-RUN INJECTIONS (2026-12-29 duplicate-tool-id fix):
+      // a watch / group / Telegram injection that landed while this run was
+      // busy was BUFFERED (chatStore injectMessage) instead of being pushed
+      // into chat.messages — a mid-stream insert made the SDK duplicate the
+      // in-flight assistant message (same toolCallIds) and local chat
+      // templates rejected every later request with 400 "Duplicate tool call
+      // id in tool results". The true-idle settle is the ONLY place they are
+      // appended: in arrival order, right before the deferred wake, so the
+      // re-request's history ends with them.
+      flushPendingInjections(sessionId);
       if (takePendingWatchWake(sessionId)) {
         void chat.sendMessage().catch((e) => {
           console.error("[kai] deferred watch wake failed:", e);
@@ -890,6 +901,10 @@ function Bridge({
         });
       }
       noteSessionIdle(sessionId);
+      // ERROR SETTLE: buffered injections stay in the buffer (they ride the
+      // next true idle — flushPendingInjections appends only there). No
+      // consume here: the bridge's single takePendingWatchWake site must
+      // stay inside the true-idle block.
     } else {
       noteSessionBusy(sessionId);
       // Causality boundary: snapshot the last assistant id BEFORE this run

@@ -522,6 +522,10 @@ export type RunAgentOptions = {
   onTextDelta?: (text: string) => void;
   onCompact?: (info: { droppedCount: number; kind?: "elide" | "memo-fold" }) => void;
   onFinishMeta?: (info: { hitStepCap: boolean; finishReason: string }) => void;
+  /** Step cap for THIS run. Absent = MAX_AGENT_STEPS (100). The Settings →
+   *  Agents "Max steps per reply" pref rides here so a long coding run is not
+   *  cut off with the "Hit the step limit" Continue row. */
+  maxSteps?: number;
   onLoopDetected?: (info: LoopDetectionResult) => void;
   openaiCompatibleBaseURL?: string;
   openaiCompatibleModelId?: string;
@@ -568,7 +572,7 @@ export type RunAgentOptions = {
  * This happens when the user stops the agent mid-tool-call, toggles
  * auto-approve off while a tool is pending, or when edit retries fail.
  */
-function stripIncompleteToolCalls(messages: UIMessage[]): UIMessage[] {
+export function stripIncompleteToolCalls(messages: UIMessage[]): UIMessage[] {
   if (messages.length === 0) return messages;
 
   const COMPLETE_STATES = new Set([
@@ -622,20 +626,79 @@ function stripIncompleteToolCalls(messages: UIMessage[]): UIMessage[] {
     return true;
   };
 
+  // BLOCK-LEVEL REASONING-ONLY (2026-12-29 fix): the message-level check
+  // above misses a reasoning-only BLOCK inside a longer assistant message.
+  // convertToModelMessages splits ONE UI assistant message into a separate
+  // model message at every `step-start` part (processBlock per block), so a
+  // step that died after emitting only reasoning (stall/abort/retry) becomes
+  // its own model message: content: null + reasoning_content, no text, no
+  // tool_calls — the exact 400 "Assistant message must have either content
+  // or tool_calls, but not none." on local/vLLM chat templates. 113 such
+  // blocks were found across persisted sessions. Drop the empty blocks.
+  const stripReasoningOnlyBlocks = (m: UIMessage): UIMessage => {
+    type AnyPart = { type?: string; text?: unknown; [k: string]: unknown };
+    const parts = m.parts as unknown as AnyPart[];
+    type Seg = { marker: boolean; items: AnyPart[] };
+    const segs: Seg[] = [];
+    let cur: Seg = { marker: false, items: [] };
+    for (const p of parts) {
+      if (p.type === "step-start") {
+        if (cur.marker || cur.items.length > 0) segs.push(cur);
+        cur = { marker: true, items: [] };
+        continue;
+      }
+      cur.items.push(p);
+    }
+    if (cur.marker || cur.items.length > 0) segs.push(cur);
+    let changed = false;
+    const outParts: AnyPart[] = [];
+    for (const seg of segs) {
+      const hasContent = seg.items.some((p) => {
+        const t = p.type ?? "";
+        if (t === "text") return String(p.text ?? "").length > 0;
+        if (t.startsWith("tool-") || t === "dynamic-tool") return true;
+        if (t === "file") return true;
+        return false;
+      });
+      if (hasContent) {
+        if (seg.marker) outParts.push({ type: "step-start" });
+        outParts.push(...seg.items);
+      } else {
+        changed = true; // reasoning-only (or marker-only) block — drop it
+      }
+    }
+    return changed
+      ? ({ ...m, parts: outParts } as unknown as UIMessage)
+      : m;
+  };
+
   // Scan ALL assistant messages, not just the last — failed edit retries
   // and dismissed approvals can leave orphaned tool calls anywhere.
-  const out = messages.filter((m) => {
-    if (m.role !== "assistant") return true;
-    if (hasMalformedToolPart(m)) return false;
-    if (isReasoningOnly(m)) return false;
+  const out: UIMessage[] = [];
+  for (const m of messages) {
+    if (m.role !== "assistant") {
+      out.push(m);
+      continue;
+    }
+    if (hasMalformedToolPart(m)) continue;
+    if (isReasoningOnly(m)) continue;
+    let keep = true;
     for (const p of m.parts) {
       const ptype = (p as { type?: string }).type ?? "";
       if (!ptype.startsWith("tool-") && ptype !== "dynamic-tool") continue;
       const state = (p as { state?: string }).state;
-      if (state == null || !COMPLETE_STATES.has(state)) return false;
+      if (state == null || !COMPLETE_STATES.has(state)) {
+        keep = false;
+        break;
+      }
     }
-    return true;
-  });
+    if (!keep) continue;
+    const blockCleaned = stripReasoningOnlyBlocks(m);
+    // A message whose ONLY block was reasoning-only now has no parts: it
+    // would convert to no model message at all, so drop it from history.
+    if (blockCleaned.parts.length === 0) continue;
+    out.push(blockCleaned);
+  }
   return out;
 }
 
@@ -814,7 +877,7 @@ function stripUnsupportedImageParts(messages: ModelMessage[]): ModelMessage[] {
  *     no matching result — nothing references them after their result is
  *     gone, and orphaned calls are rejected by every provider.
  */
-function sanitizeModelMessages(messages: ModelMessage[]): ModelMessage[] {
+export function sanitizeModelMessages(messages: ModelMessage[]): ModelMessage[] {
   type AnyPart = { type: string; input?: unknown; toolCallId?: unknown; [k: string]: unknown };
   const validId = (v: unknown): v is string =>
     typeof v === "string" && v.trim() !== "";
@@ -856,7 +919,7 @@ function sanitizeModelMessages(messages: ModelMessage[]): ModelMessage[] {
       }
     }
   }
-  return fixed.map((m): ModelMessage => {
+  const deduped = fixed.map((m): ModelMessage => {
     if (!Array.isArray(m.content)) return m;
     let touched = false;
     const content = (m.content as AnyPart[]).filter((part) => {
@@ -871,6 +934,58 @@ function sanitizeModelMessages(messages: ModelMessage[]): ModelMessage[] {
     });
     return touched ? ({ ...m, content } as ModelMessage) : m;
   });
+
+  // Pass 3 (2026-12-29 duplicate-tool-id fix): a mid-run injection used to
+  // duplicate an assistant message (SDK push-vs-replace) so its tool calls
+  // and results appeared TWICE. Local chat templates (nemochonk / mistral
+  // family) reject the whole request with 400 "Duplicate tool call id in
+  // tool results" (reproduced end to end against the live endpoint).
+  // Defense in depth: walk the converted history and keep the FIRST copy of
+  // every assistant tool call; a message whose calls are ALL duplicates is
+  // dropped, a mixed message keeps only its fresh calls, and duplicate
+  // tool-result parts are dropped. Also drop a second tool-result message
+  // that repeats an id already answered (same template rule).
+  const seenCallIds = new Set<string>();
+  const seenResultIds = new Set<string>();
+  const out: ModelMessage[] = [];
+  for (const m of deduped) {
+    if (m.role === "assistant" && Array.isArray(m.content)) {
+      const content = m.content as AnyPart[];
+      const calls = content.filter((p) => p.type === "tool-call");
+      if (calls.length === 0) {
+        out.push(m);
+        continue;
+      }
+      const fresh = calls.filter((p) => validId(p.toolCallId) && !seenCallIds.has(p.toolCallId));
+      for (const c of fresh) seenCallIds.add(c.toolCallId as string);
+      if (fresh.length === 0) continue; // exact duplicate copy — drop
+      if (fresh.length !== calls.length) {
+        const freshIds = new Set(fresh.map((p) => p.toolCallId));
+        const keptContent = content.filter(
+          (p) => p.type !== "tool-call" || freshIds.has(p.toolCallId),
+        );
+        out.push({ ...m, content: keptContent } as ModelMessage);
+      } else {
+        out.push(m);
+      }
+      continue;
+    }
+    if (m.role === "tool" && Array.isArray(m.content)) {
+      const content = m.content as AnyPart[];
+      const kept = content.filter((p) => {
+        if (p.type !== "tool-result") return true;
+        const id = p.toolCallId;
+        if (!validId(id) || seenResultIds.has(id)) return false;
+        seenResultIds.add(id);
+        return true;
+      });
+      if (kept.length === 0) continue;
+      out.push(kept.length === content.length ? m : ({ ...m, content: kept } as ModelMessage));
+      continue;
+    }
+    out.push(m);
+  }
+  return out;
 }
 
 export async function runAgentStream(opts: RunAgentOptions) {
@@ -1580,11 +1695,13 @@ const modelTags = getModel(modelId).tags;
     }),
   );
 
+  const stepCap =
+    opts.maxSteps && opts.maxSteps > 0 ? Math.round(opts.maxSteps) : MAX_AGENT_STEPS;
   return streamText({
     model: wrappedModel,
     messages: finalMessages,
     tools: fencedTools,
-    stopWhen: stepCountIs(MAX_AGENT_STEPS),
+    stopWhen: stepCountIs(stepCap),
     abortSignal: opts.abortSignal,
     // ANTHROPIC OUTPUT CAP (2026-11-20 wire check): the SDK's capability
     // table has no entries for claude-opus-5 / claude-fable-5 /
@@ -1942,7 +2059,7 @@ const modelTags = getModel(modelId).tags;
       const finishReason =
         (result as { finishReason?: string } | undefined)?.finishReason ?? "";
       opts.onFinishMeta?.({
-        hitStepCap: stepsSeen >= MAX_AGENT_STEPS,
+        hitStepCap: stepsSeen >= stepCap,
         finishReason,
       });
       // COST-TRACKER LEDGER: ONE content-free row per run with the price

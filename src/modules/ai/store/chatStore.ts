@@ -2255,6 +2255,7 @@ export const useChatStore = create<StoreState>((set, get) => ({
     const remaining = get().sessions.filter((s) => s.id !== id);
     abortRunController(id);
     clearSessionStopped(id);
+    clearPendingInjections(id);
     chats.get(id)?.stop();
     chats.delete(id);
     seedMessages.delete(id);
@@ -2563,55 +2564,43 @@ export const useChatStore = create<StoreState>((set, get) => ({
     // recreate an orphaned Chat after its owning watch was stopped.
     if (shouldDeliver && !shouldDeliver()) return;
     const chat = getOrCreateChat(id);
-    // Push a system-originated user message into the chat's message array.
-    chat.messages = [
-      ...chat.messages,
-      {
-        id: `watch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        role: "user",
-        parts: [{ type: "text" as const, text }],
-        metadata: { kind: "watch" },
-      } as UIMessage,
-    ];
-    // Force a Zustand re-render so the UI shows the injected message.
-    set({ _tick: Date.now() });
-    // ── Wake the agent. Appending via the bare `messages` setter does NOT
-    // trigger a run (only sendMessage/addToolResult consult
-    // sendAutomaticallyWhen), so a fired watch used to land in the
-    // transcript and the model never reacted. Call sendMessage() with no
-    // args: it makes a request over the current history — which now ends
-    // with the watch message.
-    //
-    // Mid-conversation fires are PASSIVE: if the agent is mid-run
-    // (streaming/submitted) or paused on an approval card, the injected fire
-    // lands in history but does NOT start (or queue) its own turn — the
-    // in-flight run already snapshotted its messages (invisible to it), and
-    // a self-initiated wake right after the run settles used to hijack the
-    // user's conversation with an unsolicited narrated response ("it fires in
-    // the middle of my conversation and messes everything up"). Instead the
-    // fire rides along: every LATER request — the user's next message, a
-    // continuation, anything — carries the full history, fire included, and
-    // the model reacts within the user's own thread.
-    //
-    // Idle fires (agent ready, nothing in flight) keep the proactive wake —
-    // that's the monitoring contract: watch the deploy while I'm away, act
-    // when it lands.
+    const injected = {
+      id: `watch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      role: "user",
+      parts: [{ type: "text" as const, text }],
+      metadata: { kind: "watch" },
+    } as UIMessage;
+    // ── MID-RUN DEFERRAL (2026-12-29 duplicate-tool-id fix) ──────────────
+    // NEVER insert into chat.messages while a run is in flight. The AI SDK
+    // Chat decides replace-vs-append by comparing the streaming message id
+    // with LAST message id (ai/src/ui/chat.ts write()): a user message
+    // wedged after the in-flight assistant message makes the next stream
+    // write PUSH the same assistant message a second time — same id, same
+    // toolCallIds, same results. Local chat templates (nemochonk / mistral
+    // family) then reject every later request with 400 "Duplicate tool call
+    // id in tool results" (reproduced end to end 2026-12-29). A busy chat
+    // BUFFERS the message instead; AgentRunBridge's true-idle block appends
+    // it (flushPendingInjections) and sends the deferred wake.
     if (
       chat.status === "streaming" ||
       chat.status === "submitted" ||
       hasPendingApprovals(chat)
     ) {
-      // Passive ride-along: no wake, no queue. The message is already in
-      // chat.messages (appended above) and will be in the next request's
-      // history snapshot.
-      // PENDING-WAKE ARM (2026-11-17 audit): the deferred wake used to be
-      // deferred FOREVER — nothing re-checked after the run settled, so a
-      // fire during the last streaming phase of a long run sat unseen until
-      // the user's next message. Arm the marker; the bridge's true-idle
-      // path (runStatus idle AND no pending approvals — the run has really
-      // ended) takes it and sends the wake then.
+      queuePendingInjection(id, injected, shouldDeliver);
+      // PENDING-WAKE ARM (2026-11-17 audit): the bridge's true-idle path
+      // (runStatus idle AND no pending approvals — the run has really
+      // ended) flushes the buffer and sends the wake then.
       notePendingWatchWake(id);
-    } else if (!shouldDeliver || shouldDeliver()) {
+      return;
+    }
+    // Idle: append now and wake inline (the monitoring contract: watch the
+    // deploy while I'm away, act when it lands). Appending via the bare
+    // `messages` setter does NOT trigger a run, so the explicit send is
+    // needed.
+    chat.messages = [...chat.messages, injected];
+    // Force a Zustand re-render so the UI shows the injected message.
+    set({ _tick: Date.now() });
+    if (!shouldDeliver || shouldDeliver()) {
       // Starting a run must not suspend polling until the model finishes.
       // The appended event remains in history if the provider request fails.
       void chat.sendMessage().catch((e) => {
@@ -2956,6 +2945,62 @@ export async function sendMessage(text: string): Promise<boolean> {
 // the wake the passive fire deferred. Consume-once semantics (take = read
 // + clear) make double-wakes impossible: only ONE bridge effect flips it.
 const pendingWatchWake = new Set<string>();
+
+// ── Deferred mid-run injections ──────────────────────────────────────────
+// A watch / group / Telegram injection that lands while the chat is busy is
+// BUFFERED here instead of being pushed into chat.messages (see the
+// duplicate-tool-id note in injectMessage). The bridge's true-idle block
+// appends the buffer in arrival order and sends the deferred wake. Entries
+// keep the original shouldDeliver guard so a dead watch/session drops out.
+type PendingInjection = {
+  message: UIMessage;
+  shouldDeliver?: () => boolean;
+};
+const pendingInjections = new Map<string, PendingInjection[]>();
+
+/** Buffer an injection for a busy chat (arrival order). */
+function queuePendingInjection(
+  sessionId: string,
+  message: UIMessage,
+  shouldDeliver?: () => boolean,
+): void {
+  const list = pendingInjections.get(sessionId) ?? [];
+  list.push({ message, shouldDeliver });
+  pendingInjections.set(sessionId, list);
+}
+
+/**
+ * True when the session has buffered injections waiting for the run to
+ * settle. Cheap read; the bridge's true-idle block consumes via
+ * flushPendingInjections.
+ */
+export function hasPendingInjections(sessionId: string): boolean {
+  return (pendingInjections.get(sessionId)?.length ?? 0) > 0;
+}
+
+/**
+ * Drop every buffered injection for a session and return the messages that
+ * still pass their shouldDeliver guard, in arrival order. Called ONLY at the
+ * run's true settle (idle + no pending approvals) right BEFORE the deferred
+ * wake's sendMessage, so the model's history ends with the flushed messages.
+ */
+export function flushPendingInjections(sessionId: string): UIMessage[] {
+  const list = pendingInjections.get(sessionId);
+  if (!list || list.length === 0) return [];
+  pendingInjections.delete(sessionId);
+  const keep = list.filter((e) => !e.shouldDeliver || e.shouldDeliver());
+  if (keep.length === 0) return [];
+  const chat = chats.get(sessionId);
+  if (!chat) return keep.map((e) => e.message);
+  chat.messages = [...chat.messages, ...keep.map((e) => e.message)];
+  useChatStore.setState({ _tick: Date.now() });
+  return keep.map((e) => e.message);
+}
+
+/** Session teardown: drop buffered injections (delete/close). */
+function clearPendingInjections(sessionId: string): void {
+  pendingInjections.delete(sessionId);
+}
 
 /** Record that a passive (ride-along) watch fire is waiting for the run to
  *  settle. Fire-and-forget; cleared by takePendingWatchWake. */

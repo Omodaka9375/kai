@@ -50,6 +50,7 @@ import {
   setDefaultShell,
   setEditorTheme,
   setEditorWordWrap,
+  setMainMaxSteps,
   setShowHidden,
   setSubagentMaxSteps,
   setTerminalFontSize,
@@ -110,6 +111,7 @@ function currentSettings() {
     defaultModelId: p.defaultModelId,
     thinkingMode: p.thinkingMode,
     subagentMaxSteps: p.subagentMaxSteps,
+    mainMaxSteps: p.mainMaxSteps,
     // Read-only context the agent benefits from knowing (its own fence).
     networkPolicy: p.networkPolicy,
   };
@@ -332,6 +334,10 @@ export function buildSettingsTools(_ctx: ToolContext) {
           .number()
           .describe("Max steps a subagent may take (1-200).")
           .optional(),
+        mainMaxSteps: z
+          .number()
+          .describe("Max steps a main agent reply may take (10-1000; default 100).")
+          .optional(),
       }),
       execute: async (input) => {
         const changed: string[] = [];
@@ -392,6 +398,14 @@ export function buildSettingsTools(_ctx: ToolContext) {
           const v = clampNumber(input.subagentMaxSteps, 1, 200, 24);
           await setSubagentMaxSteps(v);
           changed.push(`subagentMaxSteps=${v}`);
+        }
+        if (
+          input.mainMaxSteps !== undefined &&
+          input.mainMaxSteps !== p.mainMaxSteps
+        ) {
+          const v = clampNumber(input.mainMaxSteps, 10, 1000, 100);
+          await setMainMaxSteps(v);
+          changed.push(`mainMaxSteps=${v}`);
         }
 
         if (changed.length > 0) {

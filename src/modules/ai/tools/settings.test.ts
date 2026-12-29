@@ -38,6 +38,7 @@ vi.mock("@/modules/settings/store", () => ({
   setEditorWordWrap: vi.fn(async () => undefined),
   setRestoreWindowState: vi.fn(async () => undefined),
   setShowHidden: vi.fn(async () => undefined),
+  setMainMaxSteps: vi.fn(async () => undefined),
   setSubagentMaxSteps: vi.fn(async () => undefined),
   setTerminalFontSize: vi.fn(async () => undefined),
   setTerminalScrollback: vi.fn(async () => undefined),
@@ -74,6 +75,7 @@ vi.mock("@/modules/settings/preferences", () => ({
       defaultModelId: "anthropic/claude-4.5-sonnet",
       thinkingMode: "off",
       subagentMaxSteps: 24,
+      mainMaxSteps: 100,
       networkPolicy: "full",
     }),
   },
@@ -267,6 +269,16 @@ describe("settings_update_restricted - behavioral, approval-gated", () => {
       subagentMaxSteps: 5000,
     });
     expect(vi.mocked(store.setSubagentMaxSteps)).toHaveBeenCalledWith(200);
+  });
+
+  it("clamps mainMaxSteps to 10-1000 and accepts a usable value", async () => {
+    const store = await import("@/modules/settings/store");
+    const tools = buildSettingsTools({} as never);
+    await execLoose(tools.settings_update_restricted, { mainMaxSteps: 99999 });
+    expect(vi.mocked(store.setMainMaxSteps)).toHaveBeenCalledWith(1000);
+    vi.mocked(store.setMainMaxSteps).mockClear();
+    await execLoose(tools.settings_update_restricted, { mainMaxSteps: 250 });
+    expect(vi.mocked(store.setMainMaxSteps)).toHaveBeenCalledWith(250);
   });
 });
 

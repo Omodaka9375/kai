@@ -112,6 +112,10 @@ export type Preferences = {
   projectModelIds: Record<string, string>;
   /** Max steps a subagent may take before it is stopped. Default 24. */
   subagentMaxSteps: number;
+  /** Max steps a main agent turn may take before it stops with the
+   *  "Hit the step limit" Continue row. Default 100 (the historical
+   *  MAX_AGENT_STEPS). Long coding runs raise this. */
+  mainMaxSteps: number;
   /** Extended thinking / reasoning mode. Applies to models tagged "reasoning". */
   thinkingMode: ThinkingMode;
   /** Per-model thinking overrides, keyed by ModelId. A model with no entry
@@ -249,6 +253,7 @@ const KEY_UI_THEME = "uiThemeId";
 const KEY_CUSTOM_UI_THEMES = "customUiThemes";
 const KEY_UI_LANGUAGE = "uiLanguage";
 const KEY_SUBAGENT_MAX_STEPS = "subagentMaxSteps";
+const KEY_MAIN_MAX_STEPS = "mainMaxSteps";
 const KEY_THINKING_MODE = "thinkingMode";
 const KEY_MODEL_THINKING_MODES = "modelThinkingModes";
 const KEY_COMMIT_SIGNING_ENABLED = "commitSigningEnabled";
@@ -387,6 +392,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   gridLayoutShape: "auto",
   projectModelIds: {},
   subagentMaxSteps: 24,
+  mainMaxSteps: 100,
   thinkingMode: "off" as ThinkingMode,
   modelThinkingModes: {},
   commitSigningEnabled: false,
@@ -536,6 +542,8 @@ export async function loadPreferences(): Promise<Preferences> {
       get<Record<string, string>>("projectModelIds") ?? DEFAULT_PREFERENCES.projectModelIds,
     subagentMaxSteps:
       get<number>(KEY_SUBAGENT_MAX_STEPS) ?? DEFAULT_PREFERENCES.subagentMaxSteps,
+    mainMaxSteps:
+      get<number>(KEY_MAIN_MAX_STEPS) ?? DEFAULT_PREFERENCES.mainMaxSteps,
     thinkingMode:
       get<ThinkingMode>(KEY_THINKING_MODE) ?? DEFAULT_PREFERENCES.thinkingMode,
     modelThinkingModes:
@@ -1072,6 +1080,11 @@ export async function setSubagentMaxSteps(value: number): Promise<void> {
   await writePref(KEY_SUBAGENT_MAX_STEPS, clamped);
 }
 
+export async function setMainMaxSteps(value: number): Promise<void> {
+  const clamped = Math.max(10, Math.min(1000, Math.round(value)));
+  await writePref(KEY_MAIN_MAX_STEPS, clamped);
+}
+
 export async function setThinkingMode(value: ThinkingMode): Promise<void> {
   await writePref(KEY_THINKING_MODE, value);
 }
@@ -1195,6 +1208,7 @@ export async function onPreferencesChange(
     [KEY_UI_LANGUAGE]: "uiLanguage",
     projectModelIds: "projectModelIds",
     [KEY_SUBAGENT_MAX_STEPS]: "subagentMaxSteps",
+    [KEY_MAIN_MAX_STEPS]: "mainMaxSteps",
     [KEY_THINKING_MODE]: "thinkingMode",
     [KEY_MODEL_THINKING_MODES]: "modelThinkingModes",
     [KEY_COMMIT_SIGNING_ENABLED]: "commitSigningEnabled",

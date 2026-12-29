@@ -1061,3 +1061,71 @@ describe("session binding races (2026-12-10 switch corruption)", () => {
     expect(getProjectActiveSession(rt.id)).toBe("hydration-picked");
   });
 });
+
+describe("deferred mid-run injections (2026-12-29 duplicate-tool-id fix)", () => {
+  let mod: typeof import("./chatStore");
+  beforeAll(async () => {
+    mod = await import("./chatStore");
+  }, 30_000);
+
+  it("buffers an injection while the chat is streaming instead of pushing it into chat.messages", async () => {
+    const sessionId = "inject-busy-session";
+    const chat = mod.getOrCreateChat(sessionId);
+    // Simulate an in-flight run: the SDK status is streaming.
+    (chat as unknown as { state: { status: string } }).state.status = "streaming";
+    const before = chat.messages;
+
+    await mod.useChatStore.getState().injectMessage(sessionId, "watch fired mid-run");
+
+    // The injection is buffered, NOT appended: appending mid-stream makes
+    // the SDK push a duplicate of the in-flight assistant message (same
+    // toolCallIds) -> local 400 "Duplicate tool call id in tool results".
+    expect(chat.messages).toBe(before);
+    expect(chat.messages).toHaveLength(0);
+    expect(mod.hasPendingInjections(sessionId)).toBe(true);
+
+    // True-idle settle: the buffer flushes into history in order.
+    (chat as unknown as { state: { status: string } }).state.status = "ready";
+    const flushed = mod.flushPendingInjections(sessionId);
+    expect(flushed).toHaveLength(1);
+    expect(mod.hasPendingInjections(sessionId)).toBe(false);
+    expect(chat.messages).toHaveLength(1);
+    expect(chat.messages[0]!.role).toBe("user");
+    expect((chat.messages[0]!.parts[0] as { text?: string }).text).toBe(
+      "watch fired mid-run",
+    );
+  });
+
+  it("appends immediately when the chat is idle", async () => {
+    const sessionId = "inject-idle-session";
+    const chat = mod.getOrCreateChat(sessionId);
+    (chat as unknown as { state: { status: string } }).state.status = "ready";
+    // The idle branch wakes inline via chat.sendMessage(); stub the network
+    // send so the test stays hermetic (the append + wake are the contract).
+    const send = vi.fn(async () => undefined);
+    (chat as unknown as { sendMessage: typeof send }).sendMessage = send;
+
+    await mod.useChatStore.getState().injectMessage(sessionId, "idle fire");
+
+    expect(mod.hasPendingInjections(sessionId)).toBe(false);
+    expect(chat.messages.some((m) => m.role === "user" && (m.parts[0] as { text?: string }).text === "idle fire")).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("flush preserves arrival order and drops entries whose shouldDeliver gate turned false", async () => {
+    const sessionId = "inject-order-session";
+    const chat = mod.getOrCreateChat(sessionId);
+    (chat as unknown as { state: { status: string } }).state.status = "streaming";
+
+    let alive = true;
+    await mod.useChatStore.getState().injectMessage(sessionId, "first", () => true);
+    await mod.useChatStore.getState().injectMessage(sessionId, "second", () => alive);
+    alive = false;
+    await mod.useChatStore.getState().injectMessage(sessionId, "third", () => alive);
+
+    (chat as unknown as { state: { status: string } }).state.status = "ready";
+    const flushed = mod.flushPendingInjections(sessionId);
+    expect(flushed.map((m) => (m.parts[0] as { text?: string }).text)).toEqual(["first"]);
+    expect(chat.messages).toHaveLength(1);
+  });
+});

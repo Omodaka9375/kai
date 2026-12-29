@@ -148,6 +148,8 @@ type Deps = {
   getSessionId?: () => string | null;
   getStackInfo?: () => StackInfo | null;
   getThinkingMode?: () => string;
+  /** Per-run step cap (Settings -> Agents, mainMaxSteps). Absent = 100. */
+  getMaxSteps?: () => number | undefined;
 };
 
 type SendOptions = {
@@ -458,6 +460,7 @@ export function createContextAwareTransport(deps: Deps) {
       projectMemory: effectiveMemory,
       stackInfo: deps.getStackInfo?.(),
       thinkingMode: deps.getThinkingMode?.() ?? "off",
+      maxSteps: deps.getMaxSteps?.(),
       uiMessages: messagesForRun,
       abortSignal: effectiveSignal,
       autoApprove,
