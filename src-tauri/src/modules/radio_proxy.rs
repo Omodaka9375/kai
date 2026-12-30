@@ -81,17 +81,21 @@ pub fn stop() {
 
 async fn serve(mut sock: TcpStream, url: String) {
     // Drain the request head (the media element sends a minimal GET; we do
-    // not care about its content — single read is enough for well-formed
-    // clients, loop until the head end to be safe).
-    let mut head = vec![0u8; 1024];
-    let mut head_len = 0usize;
-    while head_len < 16 * 1024 {
-        match sock.read(&mut head).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => head_len += n,
-        }
-        if head[..head_len].windows(4).any(|w| w == b"\r\n\r\n") {
+    // not care about its content — we only need to consume it before
+    // responding). APPEND into a growing buffer: a fixed-size buffer with an
+    // accumulating cursor panics (or misses the terminator) once the head
+    // spans more than one read, which killed every connection when the
+    // WebView2 media request head crossed 1 KB — the element then sat in
+    // NETWORK_LOADING forever ("connecting" state, no error event).
+    let mut head = Vec::with_capacity(2048);
+    let mut piece = [0u8; 1024];
+    loop {
+        if head.windows(4).any(|w| w == b"\r\n\r\n") || head.len() >= 16 * 1024 {
             break;
+        }
+        match sock.read(&mut piece).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => head.extend_from_slice(&piece[..n]),
         }
     }
 
@@ -109,10 +113,20 @@ async fn serve(mut sock: TcpStream, url: String) {
         .await
     {
         Ok(r) => r,
-        Err(_) => return,
+        Err(_) => {
+            // Answer the element with a real error status instead of closing
+            // silently — a bare close leaves it in NETWORK_LOADING forever.
+            let _ = sock
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            return;
+        }
     };
     let status = resp.status();
     if !status.is_success() {
+        let _ = sock
+            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
         return;
     }
     let ct = resp
