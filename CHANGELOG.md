@@ -4,6 +4,28 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.7.0]
+
+- macOS local voice: local STT and TTS now work on Apple - whisper.cpp runs in-process with Metal (model-only download) and Piper neural TTS runs in-process through ONNX Runtime. Installs are atomic, the voice config file is verified, transcription has a hard timeout, and the Settings copy is platform-aware.
+- Issue tracking: T3-style provider adapters (GitHub, GitLab, Forgejo, Linear, Azure DevOps, Jira, GitCafe, TanStack) with per-host keychain credentials, SSRF-guarded requests, real pagination cursors, issue agent tools and an IssuePanel in source control.
+- Pull requests: multi-host in-app PR create, review, comment and merge (GitHub/GitLab/Forgejo/Azure/GitCafe/TanStack), with a head-moved merge guard.
+- Providers: the ACP bridge is now generalized and five keyless subscription CLIs join Claude Code, Codex and Antigravity - OpenCode, Copilot, Kiro, Pi and Muse - each with its own conversation-id resume.
+- AI: mid-run steering (a message sent while a tool runs steers the live run instead of killing it) and provider-dependent mid-thread model switching; duplicate-tool-id and reasoning-only-block 400s fixed; step cap is configurable.
+- Automation: scheduled tasks (interval / daily prompt-on-timer) and a local webhook receiver that routes deliveries into a bound session.
+- Remote: SSH host discovery from `~/.ssh/config`, BatchMode connectivity probe, approval-gated remote exec and Tailscale peer discovery.
+- Custom themes: user-authored palettes with sanitized custom CSS, VS Code theme import/export, and a UI localization seam (en/de/fr/ja/zh) wired into the visible chrome.
+- Editor: T3-style document and media previews.
+- CLI: a `kai` CLI over the local control socket plus a new `app.version` action.
+- Skills: `install_skill` approval-gated agent tool, standard YAML frontmatter, and quick install from a URL.
+- Fix: Online Radio stuck on "connecting" forever - the Rust stream proxy panicked on request heads larger than 1 KB; upstream failures now return a real 502 instead of a silent close.
+- Fix: macOS microphone permission - the app now carries the `com.apple.security.device.audio-input` entitlement so the hardened runtime allows the TCC prompt instead of rejecting capture silently.
+- Fix: boot no longer stalls behind serial CLI install probes (single-flight probes, probe on picker open, awaited one-shot shells).
+- Fix: session archive/freeze - streaming replies are no longer archived every 300 ms, legacy media blobs are stripped during the store migration, and a fresher sent entry cancels a stale held tail.
+- Fix: no console window flash on Windows for ssh and tailscale spawns.
+- Fix: code review follow-ups across automation, providers, i18n, theme, remote, issues and voice.
+
+---
+
 ## [4.6.8]
 
 - Fix: the CLI providers (Claude Code, Codex, Antigravity) were wrongly flagged as text-only. All their model rows are now tagged vision-capable, so attaching an image no longer shows the false "will receive extracted text" warning — the CLIs send the picture natively.
