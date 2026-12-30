@@ -164,6 +164,135 @@ describe("parseSkillMd / serializeSkillMd", () => {
     expect(parsed.name).toBe("community-skill");
     expect(parsed.body).toBe("body");
   });
+
+  // ── Standard YAML frontmatter (2026-12-30) ────────────────────────────────
+  // Community skills (Taste Skill, Claude/Codex skills) use folded scalars,
+  // quoted values, block lists and nested maps. KAI must read them unchanged.
+
+  it("reads a folded description (`>-`) like Taste Skill", () => {
+    const text = [
+      "---",
+      "name: design-taste-frontend",
+      "description: >-",
+      "  Design, build or critique distinctive websites, landing pages, product pages,",
+      "  portfolios and working web dashboards. Use for new frontend work.",
+      "---",
+      "",
+      "# Taste Skill",
+    ].join("\n");
+    const parsed = parseSkillMd(text)!;
+    expect(parsed.name).toBe("design-taste-frontend");
+    expect(parsed.description).toBe(
+      "Design, build or critique distinctive websites, landing pages, product pages, portfolios and working web dashboards. Use for new frontend work.",
+    );
+    expect(parsed.body).toContain("# Taste Skill");
+  });
+
+  it("reads a literal description (`|`) preserving line breaks", () => {
+    const text = [
+      "---",
+      "name: literal-skill",
+      "description: |",
+      "  line one",
+      "  line two",
+      "---",
+      "body",
+    ].join("\n");
+    expect(parseSkillMd(text)!.description).toBe("line one\nline two");
+  });
+
+  it("reads a multi-line plain scalar (no indicator)", () => {
+    const text = [
+      "---",
+      "name: plain-skill",
+      "description: first part",
+      "  second part",
+      "  third part",
+      "---",
+      "body",
+    ].join("\n");
+    expect(parseSkillMd(text)!.description).toBe("first part second part third part");
+  });
+
+  it("unquotes quoted values", () => {
+    const text = [
+      "---",
+      'name: "quoted-skill"',
+      "description: 'It''s quoted'",
+      "---",
+      "body",
+    ].join("\n");
+    const parsed = parseSkillMd(text)!;
+    expect(parsed.name).toBe("quoted-skill");
+    expect(parsed.description).toBe("It's quoted");
+  });
+
+  it("reads block lists for mcp-servers and handles quoted inline lists", () => {
+    const block = [
+      "---",
+      "name: list-skill",
+      "description: d",
+      "mcp-servers:",
+      "  - linear",
+      "  - github",
+      "---",
+      "body",
+    ].join("\n");
+    expect(parseSkillMd(block)!.mcpServers).toEqual(["linear", "github"]);
+    const inline = [
+      "---",
+      "name: list-skill",
+      "description: d",
+      'mcp-servers: ["server, one", two]',
+      "---",
+      "body",
+    ].join("\n");
+    expect(parseSkillMd(inline)!.mcpServers).toEqual(["server, one", "two"]);
+  });
+
+  it("keeps unknown frontmatter blocks verbatim (hooks, license, allowed-tools)", () => {
+    const text = [
+      "---",
+      "name: hook-skill",
+      "description: d",
+      "license: MIT",
+      "allowed-tools: [Read, Bash]",
+      "hooks:",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: 'node gate.mjs'",
+      "---",
+      "",
+      "body",
+    ].join("\n");
+    const parsed = parseSkillMd(text)!;
+    expect(parsed.extraFrontmatter).toEqual([
+      "license: MIT",
+      "allowed-tools: [Read, Bash]",
+      "hooks:",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: 'node gate.mjs'",
+    ]);
+    // KAI-owned keys are not duplicated into the extra block.
+    expect(parsed.extraFrontmatter.join("\n")).not.toContain("name:");
+  });
+
+  it("re-emits unknown blocks on serialize (a Settings edit never drops them)", () => {
+    const text = serializeSkillMd({
+      name: "hook-skill",
+      description: "d",
+      content: "b",
+      extraFrontmatter: ["license: MIT", "hooks:", "  Stop:", "    - type: command"],
+    });
+    expect(text).toContain("license: MIT");
+    expect(text).toContain("hooks:\n  Stop:\n    - type: command");
+    const parsed = parseSkillMd(text)!;
+    expect(parsed.name).toBe("hook-skill");
+    expect(parsed.extraFrontmatter).toContain("license: MIT");
+  });
 });
 
 // ── #handle expansion (the plug-and-play contract) ──────────────────────────

@@ -15,6 +15,7 @@ import {
   normalizeHandle,
   type Skill,
 } from "@/modules/ai/lib/skills";
+import type { SkillInstallResult } from "@/modules/ai/lib/skillInstall";
 import { useMcpStore } from "@/modules/ai/store/mcpStore";
 import { useSkillsStore } from "@/modules/ai/store/skillsStore";
 import Add01Icon from "@hugeicons/core-free-icons/Add01Icon";
@@ -56,6 +57,7 @@ export function SkillsSection() {
   }, [hydrateSkills, hydrateMcp]);
 
   const [editing, setEditing] = useState<Skill | null>(null);
+  const [installing, setInstalling] = useState(false);
 
   return (
     <div className="flex flex-col gap-7">
@@ -76,26 +78,35 @@ export function SkillsSection() {
               <code className="font-mono">{tr("~/.kai/skills")}</code> {tr("— every project sees them. Project skills live in")}{" "}
               <code className="font-mono">{tr(".kai/skills")}</code> {tr("in the repo.")}{" "}</span>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 gap-1.5 px-2 text-[11px]"
-            onClick={() =>
-              setEditing({
-                name: "",
-                handle: "",
-                description: "",
-                content: "",
-                mcpServers: [],
-                agentHidden: false,
-                scope: "global",
-                dir: "",
-                skillMdPath: "",
-              })
-            }
-          >
-            <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={1.75} />
-            {tr("New skill")}{" "}</Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 px-2 text-[11px]"
+              onClick={() => setInstalling(true)}
+            >
+              {tr("Install from URL")}{" "}</Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 px-2 text-[11px]"
+              onClick={() =>
+                setEditing({
+                  name: "",
+                  handle: "",
+                  description: "",
+                  content: "",
+                  mcpServers: [],
+                  agentHidden: false,
+                  scope: "global",
+                  dir: "",
+                  skillMdPath: "",
+                })
+              }
+            >
+              <HugeiconsIcon icon={Add01Icon} size={12} strokeWidth={1.75} />
+              {tr("New skill")}{" "}</Button>
+          </div>
         </div>
 
         {skills.length === 0 ? (
@@ -160,6 +171,11 @@ export function SkillsSection() {
           </ul>
         )}
       </section>
+
+      <SkillInstallDialog
+        open={installing}
+        onClose={() => setInstalling(false)}
+      />
 
       <SkillEditorDialog
         skill={editing}
@@ -345,6 +361,127 @@ function SkillEditorDialog({
             {tr("Cancel")}{" "}</Button>
           <Button size="sm" disabled={!canSave} onClick={() => onSave(draft)}>
             {tr("Save")}{" "}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Quick install: drop an existing skill folder (Anthropic Agent Skills
+ * layout) into the global skills root from a ZIP or GitHub repo URL.
+ * The archive is unpacked in memory and written through the normal fs
+ * commands — see lib/skillInstall.ts for the safety rules.
+ */
+function SkillInstallDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const tr = useT();
+  const installSkill = useSkillsStore((s) => s.install);
+  const [url, setUrl] = useState("");
+  const [sha256, setSha256] = useState("");
+  const [overwrite, setOverwrite] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<SkillInstallResult | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setUrl("");
+    setSha256("");
+    setOverwrite(false);
+    setBusy(false);
+    setError(null);
+    setResult(null);
+  }, [open]);
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const r = await installSkill(url, "global", null, {
+        sha256: sha256.trim() || undefined,
+        overwrite,
+      });
+      setResult(r);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="text-[14px]">
+            {tr("Install skill from URL")}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <Label>{tr("Skill URL")}</Label>
+            <Input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://github.com/owner/repo"
+              className="h-8 font-mono text-[11.5px]"
+            />
+            <span className="text-[10px] text-muted-foreground">
+              {tr(
+                "A GitHub repo, a GitHub tree URL, or a direct .zip link. The skill folder is installed unchanged.",
+              )}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label>{tr("SHA-256 (optional)")}</Label>
+            <Input
+              value={sha256}
+              onChange={(e) => setSha256(e.target.value)}
+              placeholder={tr("Verify the archive before installing")}
+              className="h-8 font-mono text-[11.5px]"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={overwrite}
+              onChange={(e) => setOverwrite(e.target.checked)}
+              className="size-3.5 accent-foreground"
+            />
+            {tr("Replace an existing skill with the same name")}
+          </label>
+          {error ? (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+              {error}
+            </div>
+          ) : null}
+          {result ? (
+            <div className="flex flex-col gap-1 rounded-md border border-border/60 bg-card/50 px-2.5 py-1.5 text-[11px]">
+              {result.installed.map((s) => (
+                <span key={s.name}>
+                  {tr("Installed")} #{s.handle} ({s.files} {tr("files")})
+                </span>
+              ))}
+              {result.skipped.map((s) => (
+                <span key={s.source} className="text-muted-foreground">
+                  {tr("Skipped")} {s.source}: {s.reason}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            {tr("Close")}{" "}</Button>
+          <Button size="sm" disabled={busy || !url.trim()} onClick={() => void run()}>
+            {busy ? tr("Installing...") : tr("Install")}{" "}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

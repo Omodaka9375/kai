@@ -32,6 +32,10 @@ import {
   type Skill,
   type SkillDraft,
 } from "../lib/skills";
+import {
+  installSkillsFromUrl,
+  type SkillInstallResult,
+} from "../lib/skillInstall";
 
 const CHANGED_EVENT = "Kai://ai-skills-changed";
 const LEGACY_SNIPPETS_STORE = "kai-snippets.json";
@@ -48,6 +52,13 @@ type State = {
   projectSkills: (projectRoot: string | null | undefined) => Skill[];
   upsert: (draft: SkillDraft, scope: "global" | "project", projectRoot?: string | null) => Promise<void>;
   remove: (name: string, scope: "global" | "project", projectRoot?: string | null) => Promise<void>;
+  /** Install skill folder(s) from a ZIP URL or GitHub repo URL. */
+  install: (
+    url: string,
+    scope: "global" | "project",
+    projectRoot?: string | null,
+    opts?: { sha256?: string; overwrite?: boolean },
+  ) => Promise<SkillInstallResult>;
 };
 
 /** One-shot migration guard (module scope — one run per process). */
@@ -203,6 +214,31 @@ export const useSkillsStore = create<State>((set, get) => ({
       projectCache.set(projectRoot, skills);
     }
     await emit(CHANGED_EVENT);
+  },
+  install: async (url, scope, projectRoot, opts) => {
+    const root = scope === "global"
+      ? await globalSkillsRoot()
+      : projectRoot
+        ? projectSkillsRoot(projectRoot)
+        : null;
+    if (!root) throw new Error("project scope needs a project root");
+    const workspace = scope === "global" ? null : currentWorkspaceEnv();
+    await invokeCreateDir(root);
+    const result = await installSkillsFromUrl(url, {
+      root,
+      workspace,
+      sha256: opts?.sha256,
+      overwrite: opts?.overwrite,
+    });
+    if (scope === "global") {
+      const g = await scanSkills(await globalSkillsRoot(), "global", null);
+      set({ globalSkills: g });
+    } else if (projectRoot) {
+      const skills = await scanSkills(projectSkillsRoot(projectRoot), "project", currentWorkspaceEnv());
+      projectCache.set(projectRoot, skills);
+    }
+    await emit(CHANGED_EVENT);
+    return result;
   },
 }));
 

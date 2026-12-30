@@ -70,6 +70,8 @@ export type Skill = {
    *  Settings UI and hand-authored files carry nothing. Absence = user OR
    *  predates the field — never infer "user" from a missing tag. */
   createdBy?: AgentAuthorship;
+  /** Unknown frontmatter blocks carried verbatim from the source file. */
+  extraFrontmatter?: string[];
 };
 
 /** Draft shape for creating/writing a skill (no fs coordinates). */
@@ -81,6 +83,8 @@ export type SkillDraft = {
   mcpServers?: string[];
   agentHidden?: boolean;
   createdBy?: AgentAuthorship;
+  /** Unknown frontmatter blocks to re-emit verbatim on write. */
+  extraFrontmatter?: string[];
 };
 
 // ── Handle helpers (unchanged contract from the legacy snippet system) ─────
@@ -115,12 +119,182 @@ export type ParsedFrontmatter = {
   mcpServers: string[];
   agentHidden: boolean;
   createdBy: AgentAuthorship | null;
+  /** Unknown top-level frontmatter blocks kept VERBATIM (key line + its
+   *  indented continuation lines). Community skills carry `license`,
+   *  `version`, `allowed-tools`, Claude `hooks:` trees and more; a KAI
+   *  rewrite must not silently drop them. */
+  extraFrontmatter: string[];
   body: string;
 };
 
+/** One top-level `key:` block of the frontmatter fence. */
+type FrontmatterBlock = {
+  key: string;
+  /** Text after `key:` on the same line (trimmed). */
+  inline: string;
+  /** Continuation lines (indented, blank, or column-0 `- item` sequence rows). */
+  lines: string[];
+  /** The block's original lines, verbatim. */
+  raw: string[];
+};
+
 /**
- * Parse a SKILL.md. Tolerant subset: `key: value` lines inside a leading
- * `---` fence; `mcp-servers: [a, b]` inline lists; unknown keys ignored
+ * Split the frontmatter fence into top-level `key:` blocks.
+ *
+ * YAML-subset rules: a block starts at an unindented `key:` line; every
+ * following indented or blank line belongs to it (so folded `>-` scalars,
+ * `|` literals, nested maps and `hooks:` trees all stay intact). A column-0
+ * `- item` row also belongs to the open block when its key had no inline
+ * value (block sequences).
+ */
+function splitFrontmatterBlocks(raw: string): FrontmatterBlock[] {
+  const blocks: FrontmatterBlock[] = [];
+  let cur: FrontmatterBlock | null = null;
+  for (const line of raw.split(/\r?\n/)) {
+    const kv = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/.exec(line);
+    if (kv) {
+      cur = {
+        key: kv[1]!.toLowerCase(),
+        inline: kv[2]!.trim(),
+        lines: [],
+        raw: [line],
+      };
+      blocks.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    const indented = /^\s/.test(line);
+    const blank = line.trim() === "";
+    const seqRow = cur.inline === "" && /^-\s/.test(line);
+    if (indented || blank || seqRow) {
+      cur.lines.push(line);
+      cur.raw.push(line);
+    }
+  }
+  return blocks;
+}
+
+/** Strip the common leading indent from a block's continuation lines. */
+function dedentBlock(lines: string[]): string[] {
+  const indents = lines
+    .filter((l) => l.trim() !== "")
+    .map((l) => /^\s*/.exec(l)![0].length);
+  const min = indents.length > 0 ? Math.min(...indents) : 0;
+  return lines.map((l) => (l.trim() === "" ? "" : l.slice(min)));
+}
+
+/** Decode one YAML scalar token (quoted or plain). */
+function unquoteScalar(value: string): string {
+  const t = value.trim();
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+    return t
+      .slice(1, -1)
+      .replace(/\\n/g, "\n")
+      .replace(/\\t/g, "\t")
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, "\\");
+  }
+  if (t.length >= 2 && t.startsWith("'") && t.endsWith("'")) {
+    return t.slice(1, -1).replace(/''/g, "'");
+  }
+  return t;
+}
+
+/** `>` folded / `|` literal block scalar, with `-`/`+` chomping. */
+function decodeBlockScalar(header: string, lines: string[]): string {
+  const literal = header.startsWith("|");
+  const strip = header.includes("-");
+  const body = dedentBlock(lines);
+  while (body.length > 0 && body[0]!.trim() === "") body.shift();
+  while (body.length > 0 && body[body.length - 1]!.trim() === "") body.pop();
+  let text: string;
+  if (literal) {
+    text = body.join("\n");
+  } else {
+    // Folded: a single newline becomes a space, a blank line a newline.
+    let out = "";
+    for (const line of body) {
+      const t = line.trim();
+      if (t === "") {
+        out += "\n";
+        continue;
+      }
+      if (out !== "" && !out.endsWith("\n")) out += " ";
+      out += t;
+    }
+    text = out;
+  }
+  return strip ? text.replace(/\n+$/, "") : text;
+}
+
+/** Plain scalar: the inline text plus any continuation lines, folded. */
+function decodePlain(inline: string, lines: string[]): string {
+  const parts = [inline, ...dedentBlock(lines)]
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  return parts.join(" ").trim();
+}
+
+/** Split an inline YAML flow list (`[a, "b, c", d]`). */
+function splitInlineList(inner: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote: string | null = null;
+  for (const ch of inner) {
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ",") {
+      out.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  out.push(cur);
+  return out.map((s) => unquoteScalar(s)).filter(Boolean);
+}
+
+/** String list: inline `[a, b]` or block `- a` rows. */
+function decodeList(inline: string, lines: string[]): string[] {
+  if (inline.startsWith("[") && inline.endsWith("]")) {
+    return splitInlineList(inline.slice(1, -1));
+  }
+  const items: string[] = [];
+  for (const line of dedentBlock(lines)) {
+    const m = /^\s*-\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const v = unquoteScalar(m[1] ?? "");
+    if (v) items.push(v);
+  }
+  if (items.length > 0) return items;
+  return inline ? splitInlineList(inline) : [];
+}
+
+/** Keys KAI itself owns (never duplicated from extraFrontmatter). */
+const KNOWN_FRONTMATTER_KEYS = new Set([
+  "name",
+  "description",
+  "handle",
+  "agent",
+  "mcp-servers",
+  "mcp_servers",
+  "mcpservers",
+  "created-by",
+]);
+
+/**
+ * Parse a SKILL.md. Tolerant YAML subset: `key: value` lines inside a leading
+ * `---` fence, folded (`>-`) and literal (`|`) block scalars, multi-line plain
+ * scalars, quoted strings, inline `[a, b]` and block `- a` lists. Unknown
+ * keys are ignored for behaviour but kept verbatim in `extraFrontmatter`
  * (forward compatibility with community skills carrying extra fields).
  * Returns null when there is no frontmatter fence at all.
  */
@@ -135,28 +309,30 @@ export function parseSkillMd(text: string): ParsedFrontmatter | null {
   let mcpServers: string[] = [];
   let agentHidden = false;
   let createdBy: AgentAuthorship | null = null;
-  for (const line of raw.split(/\r?\n/)) {
-    const kv = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/.exec(line);
-    if (!kv) continue;
-    const key = kv[1]!.toLowerCase();
-    const value = kv[2]!.trim();
-    if (key === "name") name = value || null;
-    else if (key === "description") description = value || null;
-    else if (key === "handle") handle = value || null;
-    else if (key === "agent") agentHidden = /^(false|no|hidden)$/i.test(value);
-    else if (key === "mcp-servers" || key === "mcp_servers" || key === "mcpServers") {
-      const inner = /^\[(.*)\]$/.exec(value);
-      const list = (inner ? inner[1]! : value)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      mcpServers = list;
+  const extraFrontmatter: string[] = [];
+
+  for (const block of splitFrontmatterBlocks(raw)) {
+    const { key, inline, lines, raw: rawLines } = block;
+    const scalar = (): string => {
+      if (/^[>|][0-9+-]*$/.test(inline)) return decodeBlockScalar(inline, lines);
+      return decodePlain(inline, lines);
+    };
+    if (key === "name") {
+      name = unquoteScalar(scalar()) || null;
+    } else if (key === "description") {
+      description = unquoteScalar(scalar()) || null;
+    } else if (key === "handle") {
+      handle = unquoteScalar(scalar()) || null;
+    } else if (key === "agent") {
+      agentHidden = /^(false|no|hidden)$/i.test(unquoteScalar(scalar()));
+    } else if (key === "mcp-servers" || key === "mcp_servers" || key === "mcpservers") {
+      mcpServers = decodeList(inline, lines);
     } else if (key === "created-by") {
       // Subset format: `created-by: { by: agent, via: Coder, at: 1730000000000 }`.
       // Values must not contain commas (via = persona display name; a name
       // with a comma simply drops the via hint, never the tag). Malformed →
       // treated as absent (community skills with an unknown key stay valid).
-      const pairs = /^\{(.*)\}$/.exec(value);
+      const pairs = /^\{(.*)\}$/.exec(inline);
       if (pairs) {
         const fields = new Map<string, string>();
         for (const part of pairs[1]!.split(",")) {
@@ -172,9 +348,20 @@ export function parseSkillMd(text: string): ParsedFrontmatter | null {
           };
         }
       }
+    } else {
+      extraFrontmatter.push(...rawLines);
     }
   }
-  return { name, description, handle, mcpServers, agentHidden, createdBy, body };
+  return {
+    name,
+    description,
+    handle,
+    mcpServers,
+    agentHidden,
+    createdBy,
+    extraFrontmatter,
+    body,
+  };
 }
 
 /** Serialize a draft to full SKILL.md text (mirror of parseSkillMd). */
@@ -192,6 +379,13 @@ export function serializeSkillMd(draft: SkillDraft): string {
     const c = draft.createdBy;
     const via = c.via && !c.via.includes(",") ? ` via: ${c.via},` : "";
     lines.push(`created-by: { by: agent,${via} at: ${c.at} }`);
+  }
+  // Community/unknown blocks ride along verbatim (never duplicated over a
+  // KAI-owned key).
+  if (draft.extraFrontmatter && draft.extraFrontmatter.length > 0) {
+    for (const block of splitFrontmatterBlocks(draft.extraFrontmatter.join("\n"))) {
+      if (!KNOWN_FRONTMATTER_KEYS.has(block.key)) lines.push(...block.raw);
+    }
   }
   lines.push("---", "");
   return `${lines.join("\n")}\n${draft.content.trim()}\n`;
@@ -350,6 +544,9 @@ export async function scanSkills(
       dir,
       skillMdPath,
       ...(parsed.createdBy ? { createdBy: parsed.createdBy } : {}),
+      ...(parsed.extraFrontmatter.length > 0
+        ? { extraFrontmatter: parsed.extraFrontmatter }
+        : {}),
     });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
@@ -384,11 +581,18 @@ export async function writeSkill(
   // silently drop the attribution, and attribution that disappears on an
   // unrelated edit is worse than none — it reads as "user made this".
   let toSerialize = draft;
-  if (!draft.createdBy) {
+  if (!draft.createdBy || !draft.extraFrontmatter) {
     const prev = await ioReadFile(`${root}/${draft.name}/SKILL.md`, workspace);
     if (prev != null) {
-      const priorTag = parseSkillMd(prev)?.createdBy;
-      if (priorTag) toSerialize = { ...draft, createdBy: priorTag };
+      const prior = parseSkillMd(prev);
+      if (!draft.createdBy && prior?.createdBy) {
+        toSerialize = { ...toSerialize, createdBy: prior.createdBy };
+      }
+      // Community fields (license, hooks, allowed-tools, ...) survive a
+      // Settings edit of an imported skill.
+      if (!draft.extraFrontmatter && prior && prior.extraFrontmatter.length > 0) {
+        toSerialize = { ...toSerialize, extraFrontmatter: prior.extraFrontmatter };
+      }
     }
   }
   draft = toSerialize;
@@ -421,23 +625,10 @@ export async function deleteSkill(
   name: string,
   workspace: WorkspaceEnv | null,
 ): Promise<void> {
-  const dir = `${root}/${name}`;
-  const entries = await ioReadDir(dir, workspace);
-  if (entries) {
-    for (const e of entries) {
-      if (e.kind === "dir") {
-        const sub = await ioReadDir(`${dir}/${e.name}`, workspace);
-        if (sub) {
-          for (const s of sub) {
-            if (s.kind === "file") await ioDelete(`${dir}/${e.name}/${s.name}`, workspace);
-          }
-        }
-      } else if (e.kind === "file") {
-        await ioDelete(`${dir}/${e.name}`, workspace);
-      }
-    }
-  }
-  await ioDelete(`${dir}/SKILL.md`, workspace);
+  // fs_delete removes a directory tree recursively, so one call clears the
+  // whole skill folder (including the deep references/scripts/assets trees
+  // an installed community skill carries).
+  await ioDelete(`${root}/${name}`, workspace);
 }
 
 // ── Composer expansion (#handle — the legacy snippet contract) ─────────────
