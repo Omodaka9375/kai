@@ -53,6 +53,24 @@ pub const SCRUBBED_ENV: &[&str] = &[
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
+    // 2026-12-30 review: the new ACP CLIs (opencode/pi/kiro/...) route
+    // "auto" models through MANY providers. Any of these keys in the env
+    // would make the CLI bill the API instead of the subscription login.
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "XAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "GROQ_API_KEY",
+    "MISTRAL_API_KEY",
+    "CEREBRAS_API_KEY",
+    "ZAI_API_KEY",
+    "ASSEMBLYAI_API_KEY",
+    // Kiro bills via IAM Identity / Builder-ID - AWS creds would switch it
+    // to a raw AWS account.
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_PROFILE",
 ];
 
 /// Hard cap on one protocol line (JSONL lines can carry tool output / images).
@@ -85,6 +103,28 @@ struct CliChild {
     /// Windows: kill-on-close Job holding the child AND its descendants.
     #[cfg(windows)]
     _job: Option<crate::modules::shell::job::KillJob>,
+}
+
+/// Terminate a child tree. Windows: the Job Object when it was assigned,
+/// otherwise a `taskkill /T /F` fallback (a failed Job setup must not make
+/// kill a no-op). Unix: the process group.
+fn kill_child_tree(child: &CliChild) {
+    #[cfg(windows)]
+    {
+        if let Some(job) = child._job.as_ref() {
+            job.terminate();
+            return;
+        }
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.pid as libc::pid_t), libc::SIGKILL);
+    }
 }
 
 #[derive(Default)]
@@ -417,16 +457,7 @@ pub fn cli_agent_kill(state: tauri::State<CliAgentState>, id: u32) -> Result<(),
     if let Ok(mut guard) = child.stdin.lock() {
         *guard = None;
     }
-    #[cfg(windows)]
-    if let Some(job) = child._job.as_ref() {
-        job.terminate();
-    }
-    #[cfg(unix)]
-    unsafe {
-        libc::kill(-(child.pid as libc::pid_t), libc::SIGKILL);
-    }
-    #[cfg(windows)]
-    let _ = child.pid;
+    kill_child_tree(&child);
     Ok(())
 }
 
@@ -438,14 +469,7 @@ pub fn kill_all(state: &CliAgentState) {
         if let Ok(mut guard) = child.stdin.lock() {
             *guard = None;
         }
-        #[cfg(windows)]
-        if let Some(job) = child._job.as_ref() {
-            job.terminate();
-        }
-        #[cfg(unix)]
-        unsafe {
-            libc::kill(-(child.pid as libc::pid_t), libc::SIGKILL);
-        }
+        kill_child_tree(&child);
     }
 }
 
@@ -460,6 +484,18 @@ mod tests {
             "CLAUDE_CODE_OAUTH_TOKEN",
             "OPENAI_API_KEY",
             "CODEX_API_KEY",
+            // 2026-12-30 review: the ACP CLIs route auto models through
+            // these providers - an inherited key would bill the API.
+            "OPENROUTER_API_KEY",
+            "XAI_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "GROQ_API_KEY",
+            "MISTRAL_API_KEY",
+            "CEREBRAS_API_KEY",
+            "GOOGLE_GENERATIVE_AI_API_KEY",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_PROFILE",
         ] {
             assert!(is_scrubbed_env_key(key), "{key} must be scrubbed");
             assert!(is_scrubbed_env_key(&key.to_lowercase()), "case-insensitive");
@@ -473,6 +509,12 @@ mod tests {
         assert_eq!(program_for("claude-cli").unwrap(), "claude");
         assert_eq!(program_for("codex-cli").unwrap(), "codex");
         assert_eq!(program_for("antigravity-cli").unwrap(), "agy");
+        // 2026-12-30 review: the five new ACP CLI arms were untested.
+        assert_eq!(program_for("opencode-cli").unwrap(), "opencode");
+        assert_eq!(program_for("copilot-cli").unwrap(), "copilot");
+        assert_eq!(program_for("kiro-cli").unwrap(), "kiro-cli");
+        assert_eq!(program_for("pi-cli").unwrap(), "pi");
+        assert_eq!(program_for("muse-cli").unwrap(), "muse");
         assert!(program_for("openai").is_err());
     }
 

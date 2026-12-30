@@ -415,8 +415,16 @@ const REGISTRY: Record<string, ToolPresentation> = {
     label: "Install skill",
     approvalLabel: "Install skill",
     status: (a) => `Installing skill from ${str(a, "url") ?? ""}`.trim(),
+    // overwrite and sha256 MUST be visible on the card: overwrite silently
+    // replaces an existing skill, and a pinned checksum is a security
+    // property the user should be able to verify at approval time.
     summary: (a) =>
-      [str(a, "url"), str(a, "scope") ? `(${str(a, "scope")})` : null]
+      [
+        str(a, "url"),
+        str(a, "scope") ? `(${str(a, "scope")})` : null,
+        a.overwrite === true ? "OVERWRITE existing" : null,
+        typeof a.sha256 === "string" ? `sha256 ${a.sha256.slice(0, 12)}…` : null,
+      ]
         .filter(Boolean)
         .join(" "),
     effect: "COMMITTED",
@@ -918,13 +926,16 @@ const REGISTRY: Record<string, ToolPresentation> = {
     summary: (a) => `${str(a, "host")} ${str(a, "command")}`,
     effect: "COMMITTED",
     fence: true,
-    remoteSurface: false,
+    // Remote stdout/stderr is attacker-influenceable → mark the session
+    // injection-exposed, like web tools.
+    remoteSurface: true,
   },
   tailscale_status: {
     label: "Tailscale status",
     effect: "NONE",
     fence: true,
-    remoteSurface: false,
+    // Peer list comes from the tailnet (device names are user-set).
+    remoteSurface: true,
   },
   schedule_task: {
     label: "Schedule task",

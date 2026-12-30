@@ -38,7 +38,22 @@ vi.mock("@tauri-apps/plugin-store", () => ({
  *  covers the dynamic import too (same module registry). */
 const injectMessage = vi.hoisted(() => vi.fn());
 vi.mock("@/modules/ai/store/chatStore", () => ({
-  useChatStore: { getState: () => ({ injectMessage }) },
+  useChatStore: {
+    getState: () => ({
+      injectMessage,
+      sessions: [
+        { id: "s-1" },
+        { id: "s-busy" },
+        { id: "s-away" },
+        { id: "s-wake" },
+        { id: "s-hook" },
+        { id: "s-slow" },
+        { id: "s-off" },
+        { id: "s" },
+        { id: "s-x" },
+      ],
+    }),
+  },
 }));
 
 /** Webhook delivery fences the payload with the session's tool nonce - the
@@ -291,5 +306,33 @@ describe("webhook delivery (2026-12-28 review fix)", () => {
     injectMessage.mockClear();
     await deliverWebhookEvent("{}", "d-2");
     expect(injectMessage).not.toHaveBeenCalled();
+  });
+
+  it("drops the delivery while the bound session is busy (no queue stacking)", async () => {
+    await hookTask();
+    setTaskSessionBusyProbe(() => true);
+    try {
+      injectMessage.mockClear();
+      await deliverWebhookEvent("{}", "d-busy");
+      expect(injectMessage).not.toHaveBeenCalled();
+    } finally {
+      setTaskSessionBusyProbe(() => false);
+    }
+  });
+
+  it("removes a webhook task whose session no longer exists (phantom-session burn)", async () => {
+    // beforeEach reset makes this the ONLY webhook task, so
+    // deliverWebhookEvent's find() cannot target some other task.
+    const created = await createTask({
+      prompt: "[webhook] handler",
+      schedule: { kind: "interval", everyMinutes: 60 },
+      sessionId: "s-gone",
+      webhook: true,
+    });
+    injectMessage.mockClear();
+    await deliverWebhookEvent("{}", "d-gone");
+    expect(injectMessage).not.toHaveBeenCalled();
+    const remaining = await loadTasks();
+    expect(remaining.some((t) => t.id === created.id)).toBe(false);
   });
 });

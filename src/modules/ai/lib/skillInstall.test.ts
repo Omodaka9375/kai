@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest";
  */
 
 const files = new Map<string, Uint8Array>();
+const deleted: Array<{ cmd: string; path: string }> = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string, args: { path?: string; bytes?: number[] }) => {
@@ -23,6 +24,19 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "fs_read_file") {
       if (!files.has(p)) throw new Error("ENOENT");
       return { kind: "text", content: new TextDecoder().decode(files.get(p)) };
+    }
+    if (cmd === "fs_canonicalize") {
+      // Existing paths canonicalize to themselves; missing paths throw
+      // (fs_canonicalize fails on ENOENT - ioExists relies on that).
+      if (!files.has(p)) throw new Error("ENOENT");
+      return p;
+    }
+    if (cmd === "fs_delete") {
+      deleted.push({ cmd, path: p });
+      for (const key of [...files.keys()]) {
+        if (key === p || key.startsWith(p + "/")) files.delete(key);
+      }
+      return undefined;
     }
     throw new Error(`unmocked invoke: ${cmd}`);
   }),
@@ -144,6 +158,34 @@ describe("installSkillsFromZip", () => {
     await expect(
       installSkillsFromZip(bytes, { root: ROOT, workspace: null }),
     ).rejects.toThrow("No SKILL.md");
+  });
+
+  it("rejects an archive whose declared uncompressed total exceeds the cap (bomb guard)", async () => {
+    files.clear();
+    // jszip records the real uncompressed size, so craft a genuinely large
+    // entry: 17 MB of zeros in one file beats MAX_FILE_BYTES at the
+    // declared-size check without allocating anywhere near a real bomb.
+    const big = "0".repeat(17 * 1024 * 1024);
+    const bytes = await zipBytes({ "big/SKILL.md": SKILL_MD, "big/blob.bin": big });
+    await expect(
+      installSkillsFromZip(bytes, { root: ROOT, workspace: null }),
+    ).rejects.toThrow("uncompressed");
+  });
+
+  it("overwrite=replace removes a stale file from the previous version", async () => {
+    files.clear();
+    deleted.length = 0;
+    // The frontmatter NAME (not the zip folder name) decides the install id.
+    const demoMd = "---\nname: demo\ndescription: d\n---\nbody\n";
+    const v1 = await zipBytes({ "demo/SKILL.md": demoMd, "demo/old.txt": "stale" });
+    await installSkillsFromZip(v1, { root: ROOT, workspace: null });
+    // NOTE: files is NOT cleared between installs - the mock FS must keep
+    // the v1 files so the overwrite path sees the existing SKILL.md.
+    const v2 = await zipBytes({ "demo/SKILL.md": demoMd });
+    await installSkillsFromZip(v2, { root: ROOT, workspace: null, overwrite: true });
+    const names = [...files.keys()].join("\n");
+    expect(names).not.toContain("old.txt");
+    expect(deleted.some((d) => d.path === `${ROOT}/demo`)).toBe(true);
   });
 });
 

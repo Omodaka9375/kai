@@ -53,6 +53,10 @@ const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_FILES = 2000;
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+/** Worst-case inflated size across ALL skill folders. Without an archive-
+ *  wide cap, MAX_TOTAL_BYTES is per-skill and a 2000-entry archive of 64 MB
+ *  skills inflates ~2 GB into memory before any check runs. */
+const MAX_ARCHIVE_TOTAL_BYTES = 128 * 1024 * 1024;
 
 const SKIP_SEGMENTS = new Set(["__MACOSX", "node_modules"]);
 
@@ -293,6 +297,24 @@ export async function installSkillsFromZip(
   if (files.size > MAX_FILES) {
     throw new Error(`Archive has too many files (max ${MAX_FILES})`);
   }
+  // Pre-inflate bomb guard: declared uncompressed sizes (per entry and
+  // summed) bound the memory `async("uint8array")` can spend. Declared
+  // sizes can lie small (caught post-inflate by MAX_FILE_BYTES) but never
+  // large.
+  let declaredTotal = 0;
+  for (const entry of files.values()) {
+    // JSZip exposes the declared uncompressed size on the private _data
+    // object only (verified: the public JSZipObject has no such field).
+    const declared =
+      ((entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize) ?? 0;
+    if (declared > MAX_FILE_BYTES) {
+      throw new Error(`Archive entry declares more than ${MAX_FILE_BYTES} bytes uncompressed`);
+    }
+    declaredTotal += declared;
+  }
+  if (declaredTotal > MAX_ARCHIVE_TOTAL_BYTES) {
+    throw new Error("Archive inflates beyond the 128 MB limit");
+  }
 
   // 2. Find skill folders (folders holding a SKILL.md).
   const candidates: Array<{ dir: string; mdPath: string }> = [];
@@ -373,14 +395,31 @@ export async function installSkillsFromZip(
       continue;
     }
 
+    // overwrite = REPLACE, not merge: leaving stale files behind keeps a
+    // removed script alive after an upgrade. Delete the existing folder
+    // BEFORE writing (the pre-existing symlink guard runs first).
+    if (opts.overwrite && (await ioExists(`${target}/SKILL.md`, opts.workspace))) {
+      try {
+        await invoke<void>("fs_delete", { path: target, workspace: opts.workspace });
+      } catch {
+        // fs_delete refuses or fails: fall through and merge-overwrite.
+      }
+    }
+
     await ioCreateDir(target, opts.workspace);
     await assertInsideRoot(opts.root, target, opts.workspace);
+    // Nested-dir symlink guard: assertInsideRoot covers the skill folder
+    // itself, but a pre-placed symlink at `<root>/<name>/scripts` would
+    // redirect every file write below it. Check each created directory too.
     const dirs = new Set<string>();
     for (const w of writes) {
       const slash = w.path.lastIndexOf("/");
       if (slash > 0) dirs.add(w.path.slice(0, slash));
     }
-    for (const d of dirs) await ioCreateDir(d, opts.workspace);
+    for (const d of dirs) {
+      await ioCreateDir(d, opts.workspace);
+      await assertInsideRoot(opts.root, d, opts.workspace);
+    }
     for (const w of writes) await ioWriteBytes(w.path, w.bytes, opts.workspace);
 
     result.installed.push({

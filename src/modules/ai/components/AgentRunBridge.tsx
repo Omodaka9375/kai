@@ -45,6 +45,7 @@ import {
   getPendingSteers,
   hasExecutingTool,
   spliceSteerMessages,
+  peekConsumedSteers,
   takeConsumedSteers,
   takePendingSteers,
   type SteerPart,
@@ -530,11 +531,15 @@ function Bridge({
     // IDLE. Splice first: the steers the finished run injected belong INSIDE
     // its assistant message at the recorded step boundary, and a new send
     // below would push a fresh message on top (making the tail a user turn).
-    const consumed = takeConsumedSteers(sessionId);
-    if (consumed.length > 0) {
-      const msgs = chat.messages;
-      const last = msgs[msgs.length - 1];
-      if (last && last.role === "assistant") {
+    // PEEK before taking: takeConsumedSteers deletes them, and when the last
+    // message is not an assistant turn (race with a store compaction or a
+    // user delete) the taken steers would be silently lost.
+    const msgs = chat.messages;
+    const last = msgs[msgs.length - 1];
+    const peeked = peekConsumedSteers(sessionId);
+    if (peeked.length > 0 && last && last.role === "assistant") {
+      const consumed = takeConsumedSteers(sessionId);
+      if (consumed.length > 0) {
         const spliced = spliceSteerMessages(last, consumed, () =>
           `steer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
         );

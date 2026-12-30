@@ -217,14 +217,36 @@ fn compact_archive_if_bloated(path: &PathBuf) -> bool {
         let _ = std::fs::remove_file(&tmp);
         return false;
     }
-    let renamed = std::fs::rename(&tmp, path).is_ok() || {
-        let _ = std::fs::remove_file(path);
+    // Atomic-ish replace with a recovery path (2026-12-30 review): the old
+    // code removed the ORIGINAL before the retry rename - if that second
+    // rename failed too, the transcript was gone. Keep a backup copy of the
+    // original until the new file is in place; restore it if the retry
+    // fails. Data loss must not be possible from a failed compaction.
+    let backup = path.with_file_name(format!(
+        "{}.{}.compact.bak",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("archive.jsonl"),
+        std::process::id()
+    ));
+    let have_backup = std::fs::rename(path, &backup).is_ok();
+    let renamed = if have_backup {
+        std::fs::rename(&tmp, path).is_ok()
+    } else {
+        // Could not move the original away (locked?): fall back to the old
+        // try-replace dance, minus the destructive pre-delete when the first
+        // rename already told us the target is problematic.
         std::fs::rename(&tmp, path).is_ok()
     };
+    if !renamed && have_backup {
+        // Restore the original transcript.
+        let _ = std::fs::rename(&backup, path);
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
     if !renamed {
         let _ = std::fs::remove_file(&tmp);
         return false;
     }
+    let _ = std::fs::remove_file(&backup);
     forget_seen_map(path);
     true
 }
@@ -240,7 +262,9 @@ pub fn compact_bloated_archives() {
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
-    let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
+    // 2026-12-30 review: lock PER FILE, not for the whole sweep. Holding
+    // ARCHIVE_LOCK across every archive blocks all session appends for the
+    // entire boot sweep - the very freeze compaction was written to fix.
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
@@ -252,7 +276,11 @@ pub fn compact_bloated_archives() {
         if meta.len() < COMPACT_THRESHOLD_BYTES {
             continue;
         }
-        if compact_archive_if_bloated(&path) {
+        let compacted = {
+            let _guard = crate::modules::lock::mutex_lock(&ARCHIVE_LOCK);
+            compact_archive_if_bloated(&path)
+        };
+        if compacted {
             log::info!(
                 "session archive: compacted {} ({} -> {} bytes)",
                 path.display(),

@@ -127,6 +127,11 @@ export function noteConsumedSteers(
   consumedSteers.set(sessionId, list);
 }
 
+/** Read the consumed steers WITHOUT consuming them (pre-splice check). */
+export function peekConsumedSteers(sessionId: string): ConsumedSteer[] {
+  return consumedSteers.get(sessionId) ?? [];
+}
+
 /** Take the consumed steers to splice into the finished assistant message. */
 export function takeConsumedSteers(sessionId: string): ConsumedSteer[] {
   const list = consumedSteers.get(sessionId);

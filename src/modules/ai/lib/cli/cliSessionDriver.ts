@@ -21,7 +21,6 @@ import {
   cancelPendingCliApprovals,
   registerCliApproval,
 } from "./cliApprovals";
-import { isApprovalDenied } from "@/modules/ai/lib/approvalLatch";
 import { isAcpCliProvider } from "@/modules/ai/config";
 import type { CliImageInput } from "./cliInput";
 import { acpSessionIdFor, type CliConversationIds } from "./cliSessionStore";
@@ -54,6 +53,18 @@ export type CliProviderKind =
   | "kiro-cli"
   | "pi-cli"
   | "muse-cli";
+
+/** Short human label for a CLI provider (approval card suffix). */
+const CLI_PROVIDER_LABELS: Record<CliProviderKind, string> = {
+  "claude-cli": "Claude Code",
+  "codex-cli": "Codex",
+  "antigravity-cli": "Antigravity",
+  "opencode-cli": "OpenCode",
+  "copilot-cli": "GitHub Copilot",
+  "kiro-cli": "Kiro",
+  "pi-cli": "Pi",
+  "muse-cli": "Muse",
+};
 
 export interface CliSessionDriverOptions {
   sessionId: string;
@@ -242,7 +253,13 @@ export class CliSessionDriver {
               denialCount: result.denialCount,
             });
           },
-          onError: (message) => driver.sinks.handleError(message),
+          onError: (message) => {
+            // Clear the running flag before settling: handleError settles the
+            // stream but does not reset `running`, and cliTurnInFlight() would
+            // then stay true forever (every later message silently no-ops).
+            driver.running = false;
+            driver.sinks.handleError(message);
+          },
         },
       });
       await driver.antigravity.start();
@@ -304,7 +321,7 @@ export class CliSessionDriver {
       await this.codex.send(text, images);
       return;
     }
-    if (this.antigravity) {
+    if (this.antigravity && !this.antigravity.isDead) {
       this.running = true;
       await this.antigravity.sendTurn(text, images);
       return;
@@ -390,19 +407,18 @@ export class CliSessionDriver {
   /** Antigravity ACP permission -> KAI approval card (same sink as claude/codex). */
   private antigravityCardApproval(req: AcpPermissionRequest, respond: (decision: AntigravityDecision) => void): void {
     const { label, detail } = acpPermissionLabel(req);
+    const providerLabel = CLI_PROVIDER_LABELS[this.opts.provider];
+    // The `agy-<kind>` tool name is the internal key the approval renderer
+    // (cliToolNames.ts / tool.tsx icons) matches on - keep it stable.
     const toolName = `agy-${req.toolCall.kind ?? "tool"}`;
     const protocolRespond = (approved: boolean, reason?: string): void => {
       void reason;
-      if (!approved || isApprovalDenied(req.toolCall.toolCallId)) {
-        respond("reject_once");
-        return;
-      }
-      respond("allow_once");
+      respond(approved ? "allow_once" : "reject_once");
     };
     if (this.opts.shouldAutoApprove()) {
       registerCliApproval({
         sessionId: this.opts.sessionId,
-        label: `${label} (Antigravity CLI)`,
+        label: `${label} (${providerLabel})`,
         detail,
         toolName,
         respond: protocolRespond,
@@ -411,7 +427,7 @@ export class CliSessionDriver {
       return;
     }
     this.emitApproval({
-      label: `${label} (Antigravity CLI)`,
+      label: `${label} (${providerLabel})`,
       detail,
       toolName,
       respond: protocolRespond,

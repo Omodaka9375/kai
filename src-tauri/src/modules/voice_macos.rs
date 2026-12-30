@@ -59,6 +59,14 @@ fn transcribe_inner(wav_base64: &str, model_path: &Path) -> Result<String, Strin
     if samples.is_empty() {
         return Err("recording is empty".into());
     }
+    // 2026-12-30 review: bound the decode input. A pathological WAV (hours of
+    // samples) holds WHISPER_DECODE for the whole decode - every later
+    // transcription queues behind it. 5 minutes of 16 kHz mono is far past
+    // any voice-note use case.
+    const MAX_SAMPLES: usize = 16_000 * 300;
+    if samples.len() > MAX_SAMPLES {
+        return Err("recording is longer than 5 minutes".into());
+    }
     let mut audio = vec![0.0_f32; samples.len()];
     whisper_rs::convert_integer_to_float_audio(&samples, &mut audio)
         .map_err(|e| format!("WAV conversion failed: {e}"))?;

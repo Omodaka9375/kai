@@ -128,12 +128,21 @@ function allowedHost(provider: PullRequestProvider, host: string | undefined): s
 
 async function tokenOf(provider: PullRequestProvider, host?: string): Promise<string | undefined> {
   const normalized = normalizeHost(host, provider);
-  return (
+  const tok =
     (await invoke<string | null>("secrets_get", {
       service: "kai",
       account: `issue-tracker-${provider}${normalized ? `-${normalized}` : ""}`,
-    })) ?? undefined
-  );
+    })) ?? undefined;
+  // Azure DevOps PATs authenticate with Basic `:` + PAT (issues module
+  // contract). The `Basic:` prefix is unwrapped in request() so every call
+  // site can keep passing `token: tok` unchanged.
+  if (tok && provider === "azure") {
+    const bytes = new TextEncoder().encode(`:${tok}`);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return `Basic:${btoa(binary)}`;
+  }
+  return tok;
 }
 
 async function request(
@@ -141,14 +150,17 @@ async function request(
   options: { method?: string; token?: string; body?: unknown } = {},
 ): Promise<unknown> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  if (options.token?.startsWith("Basic:")) headers.Authorization = options.token.slice("Basic:".length);
+  else if (options.token) headers.Authorization = `Bearer ${options.token}`;
   const encoded = options.body === undefined ? null : Array.from(new TextEncoder().encode(JSON.stringify(options.body)));
+  // net::ai_http_request has no contentType param - the header must ride
+  // `headers` or POST/PUT bodies arrive without a media type.
+  if (encoded) headers["Content-Type"] = "application/json";
   const response = await invoke<{ status: number; body: number[] }>("ai_http_request", {
     url,
     method: options.method ?? "GET",
     headers,
     body: encoded,
-    contentType: encoded ? "application/json" : null,
     allowPrivateNetwork: false,
   });
   if (response.status >= 400) {
@@ -203,7 +215,15 @@ function keyOf(input: { key: string }): number {
 export async function listPullRequests(input: PullRequestListInput): Promise<PullRequestListPage> {
   const host = allowedHost(input.provider, input.host);
   const tok = await tokenOf(input.provider, host);
-  const page = parsePage(input.cursor);
+  // parsePage AFTER the provider switch would still run for opaque-cursor
+  // providers - only the offset-paged arms below may run it. gitcafe/tanstack
+  // page numerically but hand back an opaque `next` cursor: when the cursor
+  // is not a plain integer (a `next` token), fall back to page 1 rather than
+  // throwing - the `next` cursor cannot be reconstructed as an offset.
+  const page =
+    OFFSET_PAGED.has(input.provider) || ((input.provider === "gitcafe" || input.provider === "tanstack") && /^\d+$/.test(input.cursor ?? ""))
+      ? parsePage(input.cursor)
+      : 1;
   const limit = input.limit ?? 30;
   const scope = repoScope(input);
   const state = input.state === "all" ? "all" : input.state === "closed" ? "closed" : "open";
@@ -370,7 +390,7 @@ export async function getPullRequest(input: PullRequestRef): Promise<PullRequest
       return {
         ...summary,
         body: rawPr.body ?? rawPr.description ?? "",
-        mergeable: rawPr.mergeable ?? true,
+        mergeable: rawPr.mergeable ?? false,
         mergeState: rawPr.mergeable_state ?? "unknown",
         headSha: rawPr.head?.sha,
         files: z.array(z.unknown()).parse(filesRaw).map(normalizeFile),
@@ -537,6 +557,13 @@ export async function commentOnPullRequest(input: PullRequestCommentInput): Prom
 // Merge / actions
 // ---------------------------------------------------------------------------
 
+/** Providers whose PR detail endpoint is `/repos/{scope}/pulls/{n}` and
+ *  reports `head.sha`/`head.ref` - the head-moved guard reads that shape. */
+const GITHUB_STYLE_PROVIDERS: PullRequestProvider[] = ["github", "forgejo", "gitcafe", "tanstack"];
+
+/** Providers whose list cursor is a plain integer page offset. */
+const OFFSET_PAGED = new Set<PullRequestProvider>(["github", "gitlab", "forgejo"]);
+
 export async function mergePullRequest(input: PullRequestMergeInput): Promise<void> {
   const host = allowedHost(input.provider, input.host);
   const tok = await tokenOf(input.provider, host);
@@ -545,9 +572,12 @@ export async function mergePullRequest(input: PullRequestMergeInput): Promise<vo
   const base = apiBase(input.provider, host);
 
   // Head-moved guard (T3 parity: refuse merges if the PR changed since read).
-  if (input.expectedHeadSha) {
-    const current = prSchema.parse(await request(`${base}/repos/${scope}/pulls/${number}`, { token: tok }));
-    if (input.provider === "github" && current.head?.sha && current.head.sha !== input.expectedHeadSha) {
+  // GitHub-style detail endpoints only (detail beyond the summary is not
+  // wired for the other providers yet); the merge arms below keep their own
+  // provider-specific behavior.
+  if (input.expectedHeadSha && GITHUB_STYLE_PROVIDERS.includes(input.provider)) {
+    const raw = prSchema.parse(await request(`${base}/repos/${scope}/pulls/${number}`, { token: tok }));
+    if (raw.head?.sha && raw.head.sha !== input.expectedHeadSha) {
       throw new Error("Pull request head moved since it was last read — re-read it before merging");
     }
   }
@@ -557,9 +587,22 @@ export async function mergePullRequest(input: PullRequestMergeInput): Promise<vo
       const body: Record<string, unknown> = { merge_method: input.method ?? "merge" };
       await request(`${base}/repos/${scope}/pulls/${number}/merge`, { method: "PUT", token: tok, body });
       if (input.deleteSourceBranch) {
-        await request(`${base}/repos/${scope}/git/refs/heads/${encodeURIComponent(
-          prSchema.parse(await request(`${base}/repos/${scope}/pulls/${number}`, { token: tok })).head?.ref ?? "",
-        )}`, { method: "DELETE", token: tok }).catch(() => undefined);
+        const raw = prSchema.parse(await request(`${base}/repos/${scope}/pulls/${number}`, { token: tok }));
+        // Fork-safe: only delete when the head ref lives in the SAME repo as
+        // the PR (`owner:branch` in head.ref means the fork's repo) and the
+        // branch is not a base-like name. Deleting `main` on the base repo
+        // after a same-repo PR is never what the user means.
+        const headRef = raw.head?.ref ?? "";
+        if (
+          headRef &&
+          !headRef.includes(":") &&
+          !["main", "master", "develop", "development", "trunk"].includes(headRef)
+        ) {
+          await request(`${base}/repos/${scope}/git/refs/heads/${encodeURIComponent(headRef)}`, {
+            method: "DELETE",
+            token: tok,
+          }).catch(() => undefined);
+        }
       }
       return;
     }

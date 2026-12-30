@@ -2059,7 +2059,13 @@ const modelTags = getModel(modelId).tags;
       const finishReason =
         (result as { finishReason?: string } | undefined)?.finishReason ?? "";
       opts.onFinishMeta?.({
-        hitStepCap: stepsSeen >= stepCap,
+        // 2026-12-30 review: reaching the cap is not the same as being
+        // STOPPED by it. A run that ends naturally on its last allowed step
+        // reported a false "hit cap" (and a stray Continue affordance). Only
+        // count it when the model was still calling tools - the step-count
+        // stopWhen fires with a tool-calls finish, a natural stop is "stop".
+        hitStepCap:
+          stepsSeen >= stepCap && (finishReason === "" || finishReason === "tool-calls" || finishReason === "unknown"),
         finishReason,
       });
       // COST-TRACKER LEDGER: ONE content-free row per run with the price

@@ -68,6 +68,11 @@ export const STANDING_AUTHORITY_TOOLS: ReadonlySet<string> = new Set([
   "watch_create",
   "delete_persona",
   "save_memory",
+  // Scheduled tasks fire prompts into a session on a timer (or on ANY
+  // webhook delivery) with no human at the keyboard - strictly stronger
+  // standing authority than watch_create, which only polls and reports.
+  "schedule_task",
+  "cancel_task",
 ]);
 
 /**

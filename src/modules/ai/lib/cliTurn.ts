@@ -264,6 +264,7 @@ export async function runCliTurnStream(
   // Per-turn queue for chunks emitted outside the text flow (approval cards).
   const pending: CliChunk[] = [];
   let flush: (() => void) | null = null;
+  let onAbort: (() => void) | null = null;
 
   const emit: (chunk: CliChunk) => void = (chunk) => {
     pending.push(chunk);
@@ -291,9 +292,6 @@ export async function runCliTurnStream(
           );
         }
       };
-      // Assigned right before the abort listener is attached (declared early
-      // so settle can detach it). See the STOP PATH block below.
-      let onAbort: (() => void) | null = null;
       const settle = (finishReason: "stop" | "error") => {
         if (finished) return;
         finished = true;
@@ -349,8 +347,22 @@ export async function runCliTurnStream(
         // Any ACP CLI (antigravity + opencode/copilot/kiro/pi/muse): the
         // persisted id is per provider (2026-12-28 review fix).
         (isAcpCliProvider(providerKind) && !!acpSessionIdFor(resume, providerKind));
+      // SWITCH-BACK HANDOFF (2026-12-30 review): a persisted id for THIS
+      // provider does not mean its thread is current - another provider may
+      // have run in between (the ids are never invalidated on switch). A
+      // resumed thread that missed those turns would silently lose them, so
+      // only treat the thread as live when no OTHER provider has an id.
+      const otherProviderHasThread = !!resume
+        ? (providerKind !== "claude-cli" && !!resume.claudeSessionId) ||
+          (providerKind !== "codex-cli" && !!resume.codexThreadId) ||
+          ACP_CLI_PROVIDERS.some(
+            (p) => p !== providerKind && !!acpSessionIdFor(resume, p),
+          )
+        : false;
       const handoff =
-        !driver && !hasCliThread ? buildCliHandoffContext(messages) : null;
+        !driver && (!hasCliThread || otherProviderHasThread)
+          ? buildCliHandoffContext(messages)
+          : null;
       const driverOpts: CliSessionDriverOptions = {
         sessionId: deps.sessionId,
         provider: providerKind,
@@ -414,8 +426,10 @@ export async function runCliTurnStream(
           if (finished) return;
           const approvalId = newCliApprovalId();
           // Card as a NATIVE tool part so AiToolApproval renders it and the
-          // SDK's approval state machine tracks the response.
-          const toolCallId = `cli-call-${Date.now().toString(36)}`;
+          // SDK's approval state machine tracks the response. The toolCallId
+          // must be unique per request: parallel permission requests in one
+          // tick would otherwise collide on the millisecond timestamp.
+          const toolCallId = `cli-call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
           emit({ type: "tool-input-available", toolCallId, toolName: info.toolName ?? "cli", input: { label: info.label, detail: info.detail } } as CliChunk);
           emit({ type: "tool-approval-request", approvalId, toolCallId } as CliChunk);
           registerCliApproval({
@@ -483,6 +497,8 @@ export async function runCliTurnStream(
     },
     cancel() {
       flush = null;
+      // Detach the abort listener (kill() reuses it) and stop the turn.
+      if (onAbort) deps.abortSignal?.removeEventListener("abort", onAbort);
       void stopCliTurn(deps.sessionId);
     },
   });

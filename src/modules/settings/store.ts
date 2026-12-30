@@ -730,6 +730,8 @@ const STANDING_AUTHORITY_TOOL_IDS: ReadonlySet<string> = new Set([
   "watch_create",
   "delete_persona",
   "save_memory",
+  "schedule_task",
+  "cancel_task",
 ]);
 
 export async function setStandingAuthorityAlwaysAllowed(
@@ -1031,6 +1033,11 @@ function sanitizeThemeVars(
   for (const [key, value] of Object.entries(raw)) {
     if (!key.startsWith("--") || key.length > 64) continue;
     if (typeof value !== "string" || value.length > 200) continue;
+    // 2026-12-30 review: a palette var is a CSS VALUE that lands in
+    // CSSOM verbatim. url()/image-set/@import inside a var would fetch
+    // remote resources when the var is consumed (background: var(--x)) -
+    // same fail-closed gate as sanitizeCustomCss.
+    if (/[@\\]|\burl\s*\(|image-set\s*\(|cross-fade\s*\(/i.test(value)) continue;
     out[key] = value;
   }
   return Object.keys(out).length > 0 ? out : undefined;

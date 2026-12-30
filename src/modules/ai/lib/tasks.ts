@@ -219,13 +219,17 @@ export async function taskTick(now = new Date()): Promise<number> {
         changed = true;
         continue;
       }
+      // Persist BEFORE firing (reminders do the same): a crash between the
+      // fire and the persist would re-read the stale nextFireAt on boot and
+      // double-fire. At-most-once is the safe direction for a prompt loop.
+      task.nextFireAt = computeNextFire(task.schedule, now).toISOString();
       try {
+        await persist();
         await fireTask(task);
         fired++;
       } catch {
-        /* session gone - re-arm so one dead session cannot stall the rest */
+        /* session gone - already re-armed, one dead session cannot stall the rest */
       }
-      task.nextFireAt = computeNextFire(task.schedule, now).toISOString();
       changed = true;
     }
     // Write ONLY when this tick changed state - the heartbeat ticks every
@@ -280,6 +284,20 @@ export async function deliverWebhookEvent(payload: string, deliveryId?: string |
   const sessionId = target?.sessionId;
   if (!sessionId) return;
   if (deliveryId && !noteDelivery(deliveryId)) return; // duplicate retry
+  // BUSY sessions do not receive deliveries: a webhook can fire many times
+  // during a long run and every delivery would queue another turn (the
+  // busy-ride contract would interleave them mid-run). Drop while busy -
+  // GitHub retries with the same delivery id, and a dedup cap means a
+  // dropped burst is not silently replayed either.
+  if (sessionBusyProbe?.(sessionId)) return;
+  // Deleted session: the task outlived its chat. Drop the task so it does
+  // not keep consuming deliveries forever (the phantom-session burn).
+  const { useChatStore: store1 } = await import("@/modules/ai/store/chatStore");
+  if (!store1.getState().sessions.some((s) => s.id === sessionId)) {
+    cache = tasks.filter((t) => t.id !== target.id);
+    await persist();
+    return;
+  }
 
   const capped = payload.length > 60_000 ? `${payload.slice(0, 60_000)}…` : payload;
   const { fence } = await import("@/modules/ai/lib/fence");

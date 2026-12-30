@@ -41,9 +41,18 @@ static WRITE_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
 
 fn session_lock(path: &Path) -> Arc<Mutex<()>> {
     let mut map = WRITE_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
-    map.entry(path.to_path_buf())
+    let lock = map
+        .entry(path.to_path_buf())
         .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone()
+        .clone();
+    // 2026-12-30 review: entries are never removed, so deleted sessions leak
+    // one empty Mutex each, forever. Sweep when the map grows large: an
+    // entry is only reachable from this lookup and the Arc clones held by
+    // live callers, so strong_count > 1 means "in use - keep".
+    if map.len() > 512 {
+        map.retain(|_, v| Arc::strong_count(v) > 1);
+    }
+    lock
 }
 
 fn messages_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -364,12 +373,34 @@ pub fn sweep_legacy_store_blobs(app: &tauri::AppHandle) {
                 std::fs::write(&tmp, out.as_bytes())
                     .map_err(|e| e.to_string())
                     .and_then(|_| {
-                        std::fs::rename(&tmp, &path)
-                            .or_else(|_| {
-                                let _ = std::fs::remove_file(&path);
-                                std::fs::rename(&tmp, &path)
-                            })
-                            .map_err(|e| e.to_string())
+                        // 2026-12-30 review: never delete the original before
+                        // the replacement is in place - a failed second rename
+                        // would destroy the shared store. Move the original
+                        // aside as a backup, then swap in the tmp; restore on
+                        // failure.
+                        let backup = path.with_extension("json.bak");
+                        if std::fs::rename(&path, &backup).is_ok() {
+                            match std::fs::rename(&tmp, &path) {
+                                Ok(()) => {
+                                    let _ = std::fs::remove_file(&backup);
+                                    Ok(())
+                                }
+                                Err(e) => {
+                                    let _ = std::fs::rename(&backup, &path);
+                                    let _ = std::fs::remove_file(&tmp);
+                                    Err(e.to_string())
+                                }
+                            }
+                        } else {
+                            // Could not move the original (locked): old dance,
+                            // but only AFTER the plain rename refused.
+                            std::fs::rename(&tmp, &path)
+                                .or_else(|_| {
+                                    let _ = std::fs::remove_file(&path);
+                                    std::fs::rename(&tmp, &path)
+                                })
+                                .map_err(|e| e.to_string())
+                        }
                     })
             });
         if ok.is_ok() {

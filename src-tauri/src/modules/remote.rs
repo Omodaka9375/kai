@@ -22,7 +22,11 @@ use std::time::{Duration, Instant};
 
 const OUTPUT_CAP: usize = 256 * 1024;
 
+/// All command payloads serialize camelCase (TS contract: `latencyMs`,
+/// `exitCode`, `dnsName`, ...). Missing `rename_all` leaves them snake_case
+/// and every TS field reads undefined.
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SshHost {
     /// Config Host alias (what the user types after `ssh`).
     pub name: String,
@@ -32,6 +36,7 @@ pub struct SshHost {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SshCheckResult {
     pub ok: bool,
     pub latency_ms: Option<u128>,
@@ -39,6 +44,7 @@ pub struct SshCheckResult {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SshExecResult {
     pub stdout: String,
     pub stderr: String,
@@ -47,6 +53,7 @@ pub struct SshExecResult {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TailscalePeer {
     pub hostname: String,
     pub dns_name: Option<String>,
@@ -55,6 +62,7 @@ pub struct TailscalePeer {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TailscaleStatus {
     pub self_hostname: String,
     pub peers: Vec<TailscalePeer>,
@@ -210,39 +218,68 @@ fn run_ssh_with_timeout(
     } else {
         cmd.arg("true");
     }
+    // stdin null: ssh in BatchMode never reads stdin, but a child inheriting
+    // the GUI process's console stdin can wedge on some Windows setups.
+    cmd.stdin(std::process::Stdio::null());
     let mut child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("Cannot start ssh: {e}"))?;
 
-    let (tx, rx) = mpsc::channel();
+    // Dual reader threads (2026-12-30 review): a single reader reading
+    // stdout to EOF before touching stderr deadlocks on a chatty stderr
+    // (both pipes fill, ssh blocks on write, we block on read). Each pipe
+    // gets its own thread and its own bounded read.
+    // Cap-then-drain: `take(OUTPUT_CAP)` DROPS the pipe handle at the cap -
+    // ssh gets EPIPE, dies, and a truncation is reported as a command
+    // failure. Instead read up to the cap, then keep draining to EOF in
+    // 8 KB chunks (discarding) so the child never sees a broken pipe.
+    fn read_capped<R: Read>(mut r: R, tx: mpsc::Sender<Vec<u8>>) {
+        let mut kept = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match r.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if kept.len() < OUTPUT_CAP {
+                        let room = OUTPUT_CAP - kept.len();
+                        kept.extend_from_slice(&buf[..n.min(room)]);
+                    }
+                    // Past the cap: drain, discard.
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(kept);
+    }
+
+    // Separate channels per pipe: arrival order is not deterministic, so
+    // stdout/stderr must not share one channel.
+    let (out_tx, out_rx) = mpsc::channel();
+    let (err_tx, err_rx) = mpsc::channel();
     let stdout_handle = child.stdout.take();
     let stderr_handle = child.stderr.take();
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        if let Some(s) = stdout_handle {
-            let _ = s.take(OUTPUT_CAP as u64).read_to_end(&mut out);
-        }
-        let mut err = Vec::new();
-        if let Some(s) = stderr_handle {
-            let _ = s.take(OUTPUT_CAP as u64).read_to_end(&mut err);
-        }
-        let _ = tx.send((out, err));
-    });
+    if let Some(s) = stdout_handle {
+        std::thread::spawn(move || read_capped(s, out_tx));
+    }
+    if let Some(s) = stderr_handle {
+        std::thread::spawn(move || read_capped(s, err_tx));
+    }
 
     let start = Instant::now();
     let timed_out = loop {
-        match child.try_wait().map_err(|e| format!("ssh wait failed: {e}"))? {
-            Some(_) => break false,
-            None => {
+        match child.try_wait() {
+            Ok(Some(_)) => break false,
+            Ok(None) => {
                 if start.elapsed() >= Duration::from_secs(overall_timeout_secs) {
                     break true;
                 }
-                if rx.try_recv().is_ok() {
-                    // Pipes closed early; one more poll then kill-guard.
-                }
                 std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("ssh wait failed: {e}"));
             }
         }
     };
@@ -250,11 +287,17 @@ fn run_ssh_with_timeout(
         let _ = child.kill();
     }
     let status = child.wait().ok();
-    let (out, err) = rx.recv().unwrap_or_default();
+    // recv_timeout, not recv: a killed child can leave a reader thread
+    // blocked if its pipe never reaches EOF (Windows console children).
+    let out = out_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    let err = err_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    let exit_code = status
+        .and_then(|s| s.code())
+        .unwrap_or(if timed_out { -1 } else { 0 });
     Ok(SshExecResult {
         stdout: String::from_utf8_lossy(&out).to_string(),
         stderr: String::from_utf8_lossy(&err).to_string(),
-        exit_code: status.and_then(|s| s.code()).unwrap_or(if timed_out { -1 } else { 0 }),
+        exit_code,
         timed_out,
     })
 }
@@ -262,7 +305,12 @@ fn run_ssh_with_timeout(
 #[tauri::command]
 pub async fn ssh_check(host: String) -> Result<SshCheckResult, String> {
     let start = Instant::now();
-    let result = run_ssh_with_timeout(&host, None, 5, 20)?;
+    // spawn_blocking: run_ssh_with_timeout parks on std threads reading
+    // pipes - running it inline parks a tokio IPC worker (the same class of
+    // bug as the 2026-12-28 boot stall).
+    let result = tokio::task::spawn_blocking(move || run_ssh_with_timeout(&host, None, 5, 20))
+        .await
+        .map_err(|e| format!("ssh worker: {e}"))??;
     let latency_ms = if result.timed_out {
         None
     } else if result.exit_code == 0 {
@@ -294,7 +342,9 @@ pub async fn ssh_exec(
     if command.trim().is_empty() {
         return Err("Empty command".into());
     }
-    run_ssh_with_timeout(&host, Some(&command), 10, overall)
+    tokio::task::spawn_blocking(move || run_ssh_with_timeout(&host, Some(&command), 10, overall))
+        .await
+        .map_err(|e| format!("ssh worker: {e}"))?
 }
 
 /// Parse the subset of `tailscale status --json` KAI cares about.
@@ -368,17 +418,21 @@ fn tailscale_binary() -> std::path::PathBuf {
 #[tauri::command]
 pub async fn tailscale_status() -> Result<TailscaleStatus, String> {
     let exe = tailscale_binary();
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["status", "--json"]);
-    // Same no-console-window guard as the ssh spawn above.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let out = cmd
-        .output()
-        .map_err(|_| "tailscale CLI not found on PATH".to_string())?;
+    // spawn_blocking: .output() parks the thread on the child's pipes.
+    let out = tokio::task::spawn_blocking(move || {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(["status", "--json"]);
+        // Same no-console-window guard as the ssh spawn above.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.output()
+    })
+    .await
+    .map_err(|e| format!("tailscale worker: {e}"))?
+    .map_err(|_| "tailscale CLI not found on PATH".to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("tailscale status failed: {}", err.trim()));

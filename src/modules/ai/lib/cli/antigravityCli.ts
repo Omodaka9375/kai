@@ -274,29 +274,37 @@ export const ACP_PROVIDER_SPECS: Record<string, AcpProviderSpec> = {
   "opencode-cli": {
     provider: "opencode-cli",
     argv: ["acp"],
-    models: (alias) => alias.replace(/^opencode-cli-/, "") || null,
+    models: (alias) => acpAutoModel(alias, "opencode-cli-"),
   },
   "copilot-cli": {
     provider: "copilot-cli",
     argv: ["acp"],
-    models: (alias) => alias.replace(/^copilot-cli-/, "") || null,
+    models: (alias) => acpAutoModel(alias, "copilot-cli-"),
   },
   "kiro-cli": {
     provider: "kiro-cli",
     argv: ["acp"],
-    models: (alias) => alias.replace(/^kiro-cli-/, "") || null,
+    models: (alias) => acpAutoModel(alias, "kiro-cli-"),
   },
   "pi-cli": {
     provider: "pi-cli",
     argv: ["acp"],
-    models: (alias) => alias.replace(/^pi-cli-/, "") || null,
+    models: (alias) => acpAutoModel(alias, "pi-cli-"),
   },
   "muse-cli": {
     provider: "muse-cli",
     argv: ["acp"],
-    models: (alias) => alias.replace(/^muse-cli-/, "") || null,
+    models: (alias) => acpAutoModel(alias, "muse-cli-"),
   },
 };
+
+/** Resolve a CLI model alias: strip the provider prefix, and treat the
+ *  "auto" alias as "no explicit model" (null) - pinning the literal "auto"
+ *  via session/set_config_option is not a real model id. */
+function acpAutoModel(alias: string, prefix: string): string | null {
+  const m = alias.replace(new RegExp(`^${prefix}`), "");
+  return m && m !== "auto" ? m : null;
+}
 export function antigravityConfigFor(modelId: string): { model: string; thoughtLevel: "low" | "medium" | "high" } | null {
   const alias = cliModelAlias(modelId);
   if (!alias) return null;
@@ -314,11 +322,14 @@ export class AntigravityCliSession {
   private readonly opts: AntigravitySessionOpts;
   private readonly handlers: AntigravitySessionHandlers;
   private nextId = 1;
-  private pending = new Map<number, { resolve: (msg: AcpMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private pending = new Map<number, { resolve: (msg: AcpMessage) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> | null }>();
   private handle: number | null = null;
   private sessionId: string | null = null;
   private started = false;
   private dead = false;
+  /** Set by an intentional kill() so a rejected in-flight prompt does not
+   *  surface as an error line in the transcript. */
+  private stopping = false;
   private denialCount = 0;
   /** toolCallId -> display name (for potential diagnostics; not surfaced). */
   /** toolCallId -> { label, detail, toolName } captured at tool_call start. */
@@ -372,8 +383,15 @@ export class AntigravityCliSession {
       if (this.opts.resumeSessionId) {
         try {
           const loaded = await this.rpc("session/load", { sessionId: this.opts.resumeSessionId, cwd: this.opts.cwd });
-          if (loaded.result && typeof loaded.result.sessionId === "string") {
-            this.sessionId = loaded.result.sessionId;
+          // A non-error load means the thread resumed. The spec-shaped
+          // LoadSessionResponse carries no sessionId, so keep the requested
+          // id rather than falling through to session/new (which would
+          // overwrite the stored id and silently start a fresh thread).
+          if (!loaded.error) {
+            this.sessionId =
+              typeof loaded.result?.sessionId === "string"
+                ? loaded.result.sessionId
+                : this.opts.resumeSessionId;
             this.handlers.onSessionStarted?.(this.sessionId);
           }
         } catch {
@@ -395,10 +413,12 @@ export class AntigravityCliSession {
       const spec = ACP_PROVIDER_SPECS[this.acpProvider]!;
       const modelValue = config?.model ?? spec.models(this.opts.model) ?? undefined;
       if (modelValue) {
-        await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: modelValue }).catch(() => {});
+        // Best-effort with a short timeout: an ACP CLI that does not know
+        // this method must not block session start for the full RPC timeout.
+        await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: modelValue }, 5_000).catch(() => {});
       }
       if (config) {
-        await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: config.thoughtLevel }).catch(() => {});
+        await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: "thought_level", value: config.thoughtLevel }, 5_000).catch(() => {});
       }
     } catch (err) {
       this.dead = true;
@@ -409,13 +429,22 @@ export class AntigravityCliSession {
   }
 
   async sendTurn(text: string, images: CliImageInput[] = []): Promise<void> {
-    if (!this.sessionId || this.dead) return;
+    if (!this.sessionId || this.dead) {
+      // A dead session must still settle the turn, or the UI stays busy
+      // forever (the driver's running flag never clears).
+      if (!this.stopping) this.handlers.onError?.(`${this.acpProvider} session is not running`);
+      return;
+    }
+    this.denialCount = 0;
     const prompt: Array<Record<string, unknown>> = [{ type: "text", text }];
     for (const image of images) {
       prompt.push({ type: "image", data: image.data, mimeType: image.mediaType });
     }
     try {
-      const res = await this.rpc("session/prompt", { sessionId: this.sessionId, prompt });
+      // No timeout on the prompt: an agentic turn can run for many minutes,
+      // and a frontend timeout would leave the agent still working while
+      // the next prompt hits ACP's "prompt already running" rejection.
+      const res = await this.rpc("session/prompt", { sessionId: this.sessionId, prompt }, 0);
       if (res.error) {
         this.handlers.onError?.(res.error.message ?? `${this.acpProvider} turn failed`);
         // Error response is not a completed turn - no handleTurnEnd, so the
@@ -430,7 +459,7 @@ export class AntigravityCliSession {
         });
       }
     } catch (err) {
-      this.handlers.onError?.(err instanceof Error ? err.message : String(err));
+      if (!this.stopping) this.handlers.onError?.(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -445,9 +474,10 @@ export class AntigravityCliSession {
   }
 
   async kill(): Promise<void> {
+    this.stopping = true;
     this.dead = true;
     for (const [, p] of this.pending) {
-      clearTimeout(p.timer);
+      if (p.timer) clearTimeout(p.timer);
       p.reject(new Error("agy session killed"));
     }
     this.pending.clear();
@@ -462,14 +492,17 @@ export class AntigravityCliSession {
     await this.kill();
   }
 
-  private async rpc(method: string, params: unknown): Promise<AcpMessage> {
+  private async rpc(method: string, params: unknown, timeoutMs = 300_000): Promise<AcpMessage> {
     if (!this.handle || this.dead) throw new Error("agy session not started");
     const id = this.nextId++;
     const promise = new Promise<AcpMessage>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`agy ${method} timed out`));
-      }, 300_000);
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              this.pending.delete(id);
+              reject(new Error(`agy ${method} timed out`));
+            }, timeoutMs)
+          : null;
       this.pending.set(id, { resolve, reject, timer });
     });
     await native.cliAgentWrite(this.handle, acpRequest(id, method, params));
@@ -491,14 +524,23 @@ export class AntigravityCliSession {
       this.dead = true;
       this.wakeApprovals();
       for (const [, p] of this.pending) {
-        clearTimeout(p.timer);
+        if (p.timer) clearTimeout(p.timer);
         p.reject(new Error("agy exited"));
       }
       this.pending.clear();
+      // Reap the exited child's handle so it does not linger in the Rust
+      // CliAgentState map (holding stdin + the Windows Job handle) until
+      // app exit.
+      if (this.handle) {
+        void native.cliAgentKill(this.handle).catch(() => {});
+        this.handle = null;
+      }
       return;
     }
     if (event.kind === "stderr") {
-      if (event.line.trim()) this.handlers.onError?.(event.line.trim());
+      // stderr is diagnostic only: the new ACP CLIs are Node/npm shims that
+      // routinely print warnings. Routing it to onError would settle the
+      // turn and wedge the session (the driver's running flag never clears).
       return;
     }
     const msg = parseAcpLine(event.line);
@@ -507,7 +549,7 @@ export class AntigravityCliSession {
       const p = this.pending.get(msg.id as number);
       if (p) {
         this.pending.delete(msg.id as number);
-        clearTimeout(p.timer);
+        if (p.timer) clearTimeout(p.timer);
         p.resolve(msg);
       }
       return;
@@ -518,6 +560,17 @@ export class AntigravityCliSession {
     }
     if (msg.method === "session/update") {
       this.handleUpdate(msg.params?.update as Record<string, unknown> | undefined);
+      return;
+    }
+    // Any other agent -> client request must be answered, or the agent
+    // blocks on it forever (its prompt never completes).
+    if (msg.id != null && msg.method && this.handle && !this.dead) {
+      void native
+        .cliAgentWrite(
+          this.handle,
+          JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } }),
+        )
+        .catch(() => {});
     }
   }
 

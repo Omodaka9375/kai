@@ -177,6 +177,11 @@ export const PERSONA_EXCLUDED_TOOLS: readonly string[] = [
   "watch_create",
   "watch_list",
   "watch_kill",
+  // tasks.ts - a persona has no desktop session to inject prompts into, and
+  // standing-authority tools must never reach headless personas anyway.
+  "schedule_task",
+  "cancel_task",
+  "list_tasks",
   // screen.ts - captures the user's whole display
   "look_at_screen",
   // radio.ts - status-bar music player

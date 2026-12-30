@@ -1,3 +1,6 @@
+// @vitest-environment happy-dom
+// (the applyCustomThemeCss block needs `document` - without this pragma the
+// whole file runs in the node environment and those tests silently SKIP)
 import { describe, expect, it } from "vitest";
 import {
   applyCustomThemeCss,
