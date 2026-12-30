@@ -726,6 +726,7 @@ const STANDING_AUTHORITY_TOOL_IDS: ReadonlySet<string> = new Set([
   "mcp_add_server",
   "create_skill",
   "update_skill",
+  "install_skill",
   "watch_create",
   "delete_persona",
   "save_memory",

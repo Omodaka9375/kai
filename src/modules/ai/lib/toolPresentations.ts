@@ -411,6 +411,18 @@ const REGISTRY: Record<string, ToolPresentation> = {
     fence: true,
     remoteSurface: false,
   },
+  install_skill: {
+    label: "Install skill",
+    approvalLabel: "Install skill",
+    status: (a) => `Installing skill from ${str(a, "url") ?? ""}`.trim(),
+    summary: (a) =>
+      [str(a, "url"), str(a, "scope") ? `(${str(a, "scope")})` : null]
+        .filter(Boolean)
+        .join(" "),
+    effect: "COMMITTED",
+    fence: true,
+    remoteSurface: false,
+  },
   list_skills: {
     label: "Skills",
     status: (a) =>

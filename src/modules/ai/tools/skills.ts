@@ -50,6 +50,7 @@ import {
 } from "../lib/skills";
 import { currentWorkspaceEnv } from "@/modules/workspace/env";
 import { agentAuthorship } from "../lib/authorship";
+import { installSkillsFromUrl } from "../lib/skillInstall";
 import { notifySkillsChanged } from "../store/skillsStore";
 
 /** Char cap for the instructions body — a SKILL.md is a procedure, not a book. */
@@ -195,6 +196,81 @@ export function buildSkillTools(ctx: ToolContext) {
             note:
               `Skill "${name}" created in the ${scope} scope. The user can now type #${draft.handle} in the composer.` +
               (scripts?.length ? ` ${scripts.length} script(s) saved under scripts/.` : ""),
+          };
+        } catch (e) {
+          return { error: e instanceof Error ? e.message : String(e) };
+        }
+      },
+    }),
+
+    install_skill: tool({
+      needsApproval: true,
+      description:
+        "Install an existing skill folder (Anthropic Agent Skills layout: a folder with SKILL.md) from a URL - a GitHub repo, a GitHub tree URL, or a direct .zip link. ONLY call this when the user explicitly gives you a URL and asks to install it as a skill. The archive is unpacked and written unchanged (no frontmatter rewrite); the user reviews the URL on the approval card.",
+      inputSchema: z.object({
+        url: z
+          .string()
+          .min(1)
+          .describe(
+            "GitHub repo URL (github.com/owner/repo), a GitHub tree URL, or a direct .zip link.",
+          ),
+        scope: z
+          .enum(["global", "project"])
+          .optional()
+          .describe(
+            "global = every project (~/.kai/skills). project = this repo only (.kai/skills). Default: global.",
+          ),
+        sha256: z
+          .string()
+          .optional()
+          .describe("Optional SHA-256 pin for the archive bytes (64 hex chars)."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace an existing skill with the same name. Default false."),
+      }),
+      execute: async ({ url, scope: scopeArg, sha256, overwrite }) => {
+        const scope = scopeArg ?? "global";
+        const { root, workspace } = await resolveRoot(scope);
+        if (!root) {
+          return { error: "No project open - use scope \"global\", or open the project first." };
+        }
+        try {
+          // Same security layer write_file uses (deny list + canonicalized
+          // re-check) before the installer writes anything into the root.
+          const safety = await checkWritableCanonical(
+            root,
+            native.canonicalize,
+            await sandboxOverrideForContext(ctx),
+          );
+          if (!safety.ok) return { error: safety.reason };
+          const result = await installSkillsFromUrl(url, {
+            root,
+            workspace,
+            sha256,
+            overwrite,
+          });
+          if (result.installed.length === 0) {
+            return {
+              ok: false,
+              skipped: result.skipped,
+              error:
+                "Nothing was installed. " +
+                (result.skipped.map((s) => `${s.source}: ${s.reason}`).join("; ") ||
+                  "No skill folder found in the archive."),
+            };
+          }
+          void notifySkillsChanged();
+          return {
+            ok: true,
+            scope,
+            installed: result.installed,
+            skipped: result.skipped,
+            note:
+              result.installed
+                .map((s) => `Installed #${s.handle} (${s.files} files) in the ${scope} scope.`)
+                .join(" ") +
+              " The user can now type #handle in the composer.",
           };
         } catch (e) {
           return { error: e instanceof Error ? e.message : String(e) };

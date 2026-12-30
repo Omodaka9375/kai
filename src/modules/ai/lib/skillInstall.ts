@@ -99,6 +99,38 @@ async function ioCreateDir(path: string, workspace: WorkspaceEnv | null): Promis
   }
 }
 
+async function ioCanonicalize(
+  path: string,
+  workspace: WorkspaceEnv | null,
+): Promise<string | null> {
+  try {
+    return await invoke<string>("fs_canonicalize", { path, workspace });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuse a target folder that resolves outside the skills root (a pre-placed
+ * symlink at `<root>/<name>` would otherwise redirect every write).
+ */
+async function assertInsideRoot(
+  root: string,
+  target: string,
+  workspace: WorkspaceEnv | null,
+): Promise<void> {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const rootN = norm(root);
+  const canon = await ioCanonicalize(target, workspace);
+  if (!canon) return;
+  const c = norm(canon);
+  if (c !== norm(target) && !c.startsWith(rootN + "/")) {
+    throw new Error(
+      `refusing to install into ${JSON.stringify(target)}: it resolves outside the skills root (symlink?)`,
+    );
+  }
+}
+
 async function ioWriteBytes(
   path: string,
   bytes: Uint8Array,
@@ -342,6 +374,7 @@ export async function installSkillsFromZip(
     }
 
     await ioCreateDir(target, opts.workspace);
+    await assertInsideRoot(opts.root, target, opts.workspace);
     const dirs = new Set<string>();
     for (const w of writes) {
       const slash = w.path.lastIndexOf("/");

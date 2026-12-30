@@ -115,6 +115,7 @@ describe("predictAutoApproval (the mirror)", () => {
     expect(STANDING_AUTHORITY_TOOLS.has("mcp_add_server")).toBe(true);
     expect(STANDING_AUTHORITY_TOOLS.has("create_skill")).toBe(true);
     expect(STANDING_AUTHORITY_TOOLS.has("update_skill")).toBe(true);
+    expect(STANDING_AUTHORITY_TOOLS.has("install_skill")).toBe(true);
     expect(STANDING_AUTHORITY_TOOLS.has("watch_create")).toBe(true);
     expect(STANDING_AUTHORITY_TOOLS.has("delete_persona")).toBe(true);
     // save_memory (2026-11-16): MEMORY.md rides into every future session's
@@ -206,6 +207,7 @@ describe("predictAutoApproval (the mirror)", () => {
       mcp_add_server: "../tools/mcpTools.ts",
       create_skill: "../tools/skills.ts",
       update_skill: "../tools/skills.ts",
+      install_skill: "../tools/skills.ts",
       watch_create: "../tools/watch.ts",
       delete_persona: "../tools/persona.ts",
       save_memory: "../tools/memory.ts",

@@ -122,6 +122,7 @@ describe("excluded tools - desktop-UI-bound + global user-surface", () => {
       // MEMORY.md which is injected into every future session.
       "create_skill",
       "update_skill",
+      "install_skill",
       "delete_persona",
       "save_memory",
     ]);

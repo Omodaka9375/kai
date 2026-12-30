@@ -217,6 +217,7 @@ export const PERSONA_EXCLUDED_TOOLS: readonly string[] = [
   // injected into every future session (save_memory).
   "create_skill",
   "update_skill",
+  "install_skill",
   "delete_persona",
   "save_memory",
 ];
