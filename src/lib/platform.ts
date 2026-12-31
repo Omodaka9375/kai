@@ -1,4 +1,4 @@
-import { platform } from "@tauri-apps/plugin-os";
+import { arch, platform } from "@tauri-apps/plugin-os";
 
 const PLATFORM = (() => {
   try {
@@ -8,7 +8,18 @@ const PLATFORM = (() => {
   }
 })();
 
+const ARCH = (() => {
+  try {
+    return arch();
+  } catch {
+    return "";
+  }
+})();
+
 export const IS_MAC = PLATFORM === "macos";
+/** Intel Mac: no ONNX Runtime prebuilt for x86_64-apple-darwin, so local
+ * Piper TTS is unavailable (piper-rs is linked on Apple Silicon only). */
+export const IS_MAC_INTEL = PLATFORM === "macos" && ARCH === "x86_64";
 export const IS_LINUX = PLATFORM === "linux";
 export const IS_WINDOWS = PLATFORM === "windows";
 

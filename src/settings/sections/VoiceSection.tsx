@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { IS_MAC } from "@/lib/platform";
+import { IS_MAC, IS_MAC_INTEL } from "@/lib/platform";
 import {
   native,
   type VoiceStatus,
@@ -461,10 +461,13 @@ export function VoiceSection() {
             active={ttsMode === "local"}
             title={tr("Local (Piper)")}
             description={
-              IS_MAC
-                ? "Piper neural TTS runs in-process with ONNX Runtime on macOS. Fully offline. Voice only (~60 MB)."
-                : "Piper neural TTS on your CPU. Fully offline. Engine (~22 MB) + voice (~60 MB)."
+              IS_MAC_INTEL
+                ? "Not available on Intel Macs (no ONNX Runtime build for x86_64 macOS). Use API TTS or Apple Silicon."
+                : IS_MAC
+                  ? "Piper neural TTS runs in-process with ONNX Runtime on macOS. Fully offline. Voice only (~60 MB)."
+                  : "Piper neural TTS on your CPU. Fully offline. Engine (~22 MB) + voice (~60 MB)."
             }
+            disabled={IS_MAC_INTEL}
             onClick={() => setTtsMode("local")}
           />
         </div>

@@ -11,6 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use base64::Engine as _;
+#[cfg(target_arch = "aarch64")]
 use piper_rs::Piper;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -116,6 +117,7 @@ fn transcribe_inner(wav_base64: &str, model_path: &Path) -> Result<String, Strin
         .to_string())
 }
 
+#[cfg(target_arch = "aarch64")]
 pub fn synthesize(text: &str, model_path: &Path, config_path: &Path) -> Result<String, String> {
     let mut piper = Piper::new(model_path, config_path)
         .map_err(|e| format!("failed to load Piper voice: {e}"))?;
@@ -129,6 +131,15 @@ pub fn synthesize(text: &str, model_path: &Path, config_path: &Path) -> Result<S
     Ok(base64::engine::general_purpose::STANDARD.encode(wav))
 }
 
+/// Intel macOS has no Piper backend: `piper-rs` pulls `ort-sys`, which ships
+/// no prebuilt ONNX Runtime for `x86_64-apple-darwin`, so the crate is only
+/// linked on aarch64 (see Cargo.toml). Local TTS stays Apple-Silicon-only.
+#[cfg(not(target_arch = "aarch64"))]
+pub fn synthesize(_text: &str, _model_path: &Path, _config_path: &Path) -> Result<String, String> {
+    Err("local TTS is not available on Intel macOS - use API TTS".into())
+}
+
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 fn encode_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     let data_size = (samples.len() * 2) as u32;
     let mut wav = Vec::with_capacity(44 + data_size as usize);

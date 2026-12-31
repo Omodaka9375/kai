@@ -6,7 +6,7 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ## [4.7.0]
 
-- macOS local voice: local STT and TTS now work on Apple - whisper.cpp runs in-process with Metal (model-only download) and Piper neural TTS runs in-process through ONNX Runtime. Installs are atomic, the voice config file is verified, transcription has a hard timeout, and the Settings copy is platform-aware.
+- macOS local voice: local STT and TTS now work on Apple - whisper.cpp runs in-process with Metal (model-only download) and Piper neural TTS runs in-process through ONNX Runtime. Installs are atomic, the voice config file is verified, transcription has a hard timeout, and the Settings copy is platform-aware. Local TTS is Apple Silicon only (ONNX Runtime has no prebuilt for Intel macOS); the Intel build keeps local STT and shows a clear message instead of failing to build.
 - Issue tracking: T3-style provider adapters (GitHub, GitLab, Forgejo, Linear, Azure DevOps, Jira, GitCafe, TanStack) with per-host keychain credentials, SSRF-guarded requests, real pagination cursors, issue agent tools and an IssuePanel in source control.
 - Pull requests: multi-host in-app PR create, review, comment and merge (GitHub/GitLab/Forgejo/Azure/GitCafe/TanStack), with a head-moved merge guard.
 - Providers: the ACP bridge is now generalized and five keyless subscription CLIs join Claude Code, Codex and Antigravity - OpenCode, Copilot, Kiro, Pi and Muse - each with its own conversation-id resume.

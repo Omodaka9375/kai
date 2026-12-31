@@ -133,10 +133,18 @@ fn voice_paths(dir: &Path, voice: &str) -> (PathBuf, PathBuf) {
 
 /// macOS runs the voice through piper-rs, which needs BOTH the ONNX model and
 /// its JSON config — a voice with only the model cannot be synthesized.
-#[cfg(target_os = "macos")]
+/// Apple Silicon ONLY: `piper-rs` pulls `ort-sys` (ONNX Runtime), which ships
+/// no prebuilt binaries for `x86_64-apple-darwin` (see Cargo.toml), so Intel
+/// macOS has no local TTS backend at all.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn voice_ready(dir: &Path, voice: &str) -> bool {
     let (onnx, json) = voice_paths(dir, voice);
     onnx.exists() && json.exists()
+}
+
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn voice_ready(_dir: &Path, _voice: &str) -> bool {
+    false
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -548,7 +556,12 @@ async fn setup_tts_inner(
     voice: &str,
     on_event: &Channel<VoiceSetupEvent>,
 ) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        let _ = (app, voice, on_event);
+        return Err("local TTS is not available on Intel macOS - use API TTS".into());
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         let (_, url, size) = TTS_VOICES
             .iter()

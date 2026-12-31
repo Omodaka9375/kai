@@ -80,11 +80,17 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
-piper-rs = "0.2"
 hound = "3.5"
 keyring = { version = "3.6", default-features = false, features = [
 	"apple-native",
 ] }
+
+# piper-rs pulls ort-sys (ONNX Runtime), which ships NO prebuilt binaries for
+# x86_64-apple-darwin (only aarch64-apple-darwin). Linking it on Intel macOS
+# fails the release build ("ort does not provide prebuilt binaries for the
+# target x86_64-apple-darwin"), so Piper TTS is Apple-Silicon-only.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+piper-rs = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # sync-secret-service = the D-Bus Secret Service backend (gnome-keyring /
