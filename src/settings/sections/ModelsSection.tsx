@@ -1224,7 +1224,7 @@ function MemoChainBlock() {
       <div className="flex flex-col gap-0.5">
         <Label>{tr("Durable memory (MemoChain)")}</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          {tr("Fold overflowing chat history into a verifiable in-app memory capsule (hot window + locally-derived fact sheet + recalled verbatim turns) instead of local summarization. Model-agnostic — toggle per session from the context ring or with /memo. Works offline.")}{" "}</span>
+          {tr("Folds long chat history into an in-app memory capsule instead of local summarization. Toggle per session with /memo. Works offline.")}{" "}</span>
       </div>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
         <FieldRow label={tr("Engine")}>
@@ -1287,7 +1287,7 @@ function MemoChainBlock() {
               </div>
             </div>
             <span className="text-[10px] text-muted-foreground">
-              {tr("Absolute hot-window ceiling for the capped fold rules (local models with a custom Context size, and cloud models whose prompt cache has no discount). Fold fires at min(ceiling, 60% of the model context). Default 125k — higher keeps more verbatim context before folding (less forgetting), lower folds sooner.")}{" "}</span>
+              {tr("Upper bound for the hot window before folding (fold fires at min(ceiling, 60% of the model context)). Default 125k: higher keeps more context, lower folds sooner.")}{" "}</span>
           </div>
         </FieldRow>
       </div>
@@ -1306,7 +1306,7 @@ function CodeModeBlock() {
       <div className="flex flex-col gap-0.5">
         <Label>{tr("Code mode (token diet)")}</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          {tr("Run sessions on the reduced coding toolset by default (~20 tools instead of ~75, slim system prompt) — a large cut of input-token spend on every step of every turn. Sessions can override with /code and /code off. MCP tools stay deferred behind mcp_use_server either way.")}{" "}</span>
+          {tr("Ships the slim coding toolset (~20 tools instead of ~75). Cuts input-token spend on every turn. Override with /code and /code off.")}{" "}</span>
       </div>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
         <FieldRow label={tr("Default")}>
@@ -1523,7 +1523,7 @@ function CostTrackerBlock() {
       <div className="flex flex-col gap-0.5">
         <Label>{tr("Cost tracker")}</Label>
         <span className="text-[10.5px] text-muted-foreground">
-          {tr("Every finished agent request appends a content-free ledger row with the price snapshot taken at request time. Totals never change when prices change — each request is priced at request time, not today&apos;s.")}{" "}</span>
+          {tr("Each finished request appends a price-snapshot ledger row. Past totals never change when prices change.")}{" "}</span>
       </div>
       <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
         {!hasData ? (
