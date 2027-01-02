@@ -40,7 +40,6 @@ import { GRID_CHAT_MAX } from "@/modules/ai/store/projectChatGrid";
 import { useProjectRailItems } from "@/app/projectsMenu";
 import SparklesIcon from "@hugeicons/core-free-icons/SparklesIcon";
 import Upload04Icon from "@hugeicons/core-free-icons/Upload04Icon";
-import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
 import UserMultiple02Icon from "@hugeicons/core-free-icons/UserMultiple02Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -402,7 +401,6 @@ export function FileMenu({
           <MenuTile icon={Shield01Icon} label={tr("Sandbox")} desc="Shadow mode" onSelect={() => void openSettingsWindow("sandbox")} />
           <MenuTile icon={LockKeyIcon} label={tr("Security")} desc="Approvals & audit" onSelect={() => void openSettingsWindow("security")} />
           <MenuTile icon={LockKeyIcon} label={tr("Vault")} desc="Credential secrets" onSelect={() => void openSettingsWindow("vault")} />
-          <MenuTile icon={UserGroupIcon} label={tr("Staff")} desc="Agents, skills & journals" onSelect={() => void openSettingsWindow("staff")} />
           <MenuTile icon={Mic01Icon} label={tr("Voice")} desc="Speech & TTS" onSelect={() => void openSettingsWindow("voice")} />
           <MenuTile icon={UserMultiple02Icon} label={tr("Social")} desc="Gmail & X access" onSelect={() => void openSettingsWindow("social")} />
           <MenuTile icon={GlobeIcon} label={tr("Assistant")} desc="Telegram channels" onSelect={() => void openSettingsWindow("assistant")} />

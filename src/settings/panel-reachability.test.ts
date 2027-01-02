@@ -52,7 +52,22 @@ describe("settings panel reachability", () => {
   });
 
   it("hamburger menu opens every registered panel", () => {
+    // Panels reached from another Settings section instead of the hamburger
+    // menu. Staff lives at the bottom of Security (it is an audit view, not
+    // a daily control — a menu tile for it wasted a row).
+    const secondaryOpener: Record<string, string> = {
+      staff: "sections/SecuritySection.tsx",
+    };
     for (const id of panelIds) {
+      const src = secondaryOpener[id] ?? null;
+      if (src) {
+        const file = readFileSync(new URL(`./${src}`, import.meta.url), "utf8");
+        expect(
+          file,
+          `${src} has no openSettingsWindow("${id}") — panel unreachable`,
+        ).toContain(`openSettingsWindow("${id}")`);
+        continue;
+      }
       expect(
         header,
         `Header.tsx has no openSettingsWindow("${id}") — panel unreachable`,

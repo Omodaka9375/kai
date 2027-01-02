@@ -35,6 +35,8 @@ import { SettingRow } from "../components/SettingRow";
 import { cn } from "@/lib/utils";
 
 import { useT } from "@/modules/theme/locales";
+import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
+import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
 /**
  * Security — the agent audit trail viewer.
  *
@@ -385,6 +387,25 @@ export function SecuritySection() {
           </div>
         )}
       </div>
+      {/* Staff panel launcher. The Staff inventory (personas, skills, MCP
+          servers, reminders, journals) lives in its own settings window; it
+          used to also be a hamburger-menu tile, which cost a whole row for
+          a panel that is an audit view, not a daily control. One button at
+          the bottom of Security keeps it one click away. */}
+      <SettingRow
+        title={tr("Staff")}
+        description={tr("Agents, skills & journals")}
+      >
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1.5 px-2.5 text-[11px]"
+          onClick={() => void openSettingsWindow("staff")}
+        >
+          <HugeiconsIcon icon={UserGroupIcon} size={12} strokeWidth={1.75} />
+          {tr("Staff")}{" "}
+        </Button>
+      </SettingRow>
     </div>
   );
 }
