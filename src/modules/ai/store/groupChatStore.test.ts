@@ -1123,6 +1123,22 @@ describe("persona participants", () => {
     );
     expect(agentsLib).toContain("modelId?: ModelId");
   });
+
+  it("ROUTE-TO-MODEL: a local-* persona pin routes to THAT endpoint's URL + model id", () => {
+    // 2027-01-02: runPersonaReply must resolve local-<id> the same way
+    // buildConfiguredLanguageModel does — endpoint baseURL/modelId wins over
+    // the legacy single-slot openaiCompatible* prefs. Two local models
+    // (Nemochnk, neutrino) pinned to different personas in one swarm.
+    const store = readFileSync(
+      new URL("./groupChatStore.ts", import.meta.url),
+      "utf8",
+    );
+    const localIdx = store.indexOf("getLocalCompatEndpointForModel(m.id)");
+    expect(localIdx).toBeGreaterThan(-1);
+    expect(store).toContain("resolved = localEp.modelId.trim();");
+    expect(store).toContain("openaiCompatibleBaseURL: localEp");
+    expect(localIdx).toBeLessThan(store.indexOf("buildLanguageModel(m.provider"));
+  });
 });
 
 

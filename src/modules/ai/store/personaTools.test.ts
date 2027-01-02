@@ -70,7 +70,7 @@ vi.mock("./agentsStore", async (importOriginal) => {
 });
 
 import { buildPersonaTools } from "../tools/persona";
-import { DEFAULT_MODEL_ID } from "../config";
+import { DEFAULT_MODEL_ID, localEndpointModelId, registerLocalEndpoints } from "../config";
 import { getSessionPreferences, removeSessionPreferences } from "./sessionPreferences";
 
 type PersonaTools = {
@@ -183,6 +183,42 @@ describe("create_persona", () => {
     expect(resNone.ok).toBe(true);
     const savedNone = shared.upsert.mock.calls[2]?.[0] as { modelId?: string };
     expect(savedNone.modelId).toBeUndefined();
+  });
+
+  it("ROUTE-TO-MODEL: a configured local-* endpoint id is a valid pin (two local models in one swarm)", async () => {
+    // 2027-01-02: local endpoints (local-<endpoint id>) are dynamic registry
+    // entries, not hardcoded MODELS rows — the old MODELS.some() gate dropped
+    // them, so a persona could never be pinned to Nemochnk/neutrino.
+    registerLocalEndpoints([
+      { id: "nemo", name: "Nemochnk", baseURL: "http://127.0.0.1:1234/v1", modelId: "nemochnk" },
+      { id: "neutrino", name: "neutrino", baseURL: "http://127.0.0.1:1235/v1", modelId: "neutrino" },
+    ]);
+    try {
+      const tools = buildPersonaTools(fgCtx) as unknown as {
+        create_persona: {
+          execute: (i: { name: string; instructions: string; model?: string }) => Promise<{ ok: boolean; id?: string }>;
+        };
+      };
+      const res = await tools.create_persona.execute({
+        name: "NemoCoder",
+        instructions: "x",
+        model: localEndpointModelId("nemo"),
+      });
+      expect(res.ok).toBe(true);
+      const saved = shared.upsert.mock.calls[0]?.[0] as { modelId?: string };
+      expect(saved.modelId).toBe("local-nemo");
+      // Unregistered local-* ids still drop (no silent dead routing).
+      const resGhost = await tools.create_persona.execute({
+        name: "Ghost",
+        instructions: "x",
+        model: "local-does-not-exist",
+      });
+      expect(resGhost.ok).toBe(true);
+      const savedGhost = shared.upsert.mock.calls[1]?.[0] as { modelId?: string };
+      expect(savedGhost.modelId).toBeUndefined();
+    } finally {
+      registerLocalEndpoints([]);
+    }
   });
 });
 

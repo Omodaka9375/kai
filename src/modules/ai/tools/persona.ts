@@ -9,7 +9,7 @@ import {
   type Agent,
   type AgentIconId,
 } from "../lib/agents";
-import { MODELS } from "../config";
+import { isKnownModelId } from "../config";
 import { agentAuthorship } from "../lib/authorship";
 
 /**
@@ -95,7 +95,7 @@ export function buildPersonaTools(ctx: ToolContext) {
           .string()
           .optional()
           .describe(
-            "OPTIONAL model id to pin this persona to (route-to-model). Must be an exact registry model id (e.g. \"anthropic/claude-sonnet-5\", \"google/gemini-3-pro\", \"openai-compatible-custom\"). Only set it when the user explicitly names a model for this persona — absent means the persona follows the app's selected model.",
+            "OPTIONAL model id to pin this persona to (route-to-model). Must be an exact registry model id (e.g. \"anthropic/claude-sonnet-5\", \"google/gemini-3-pro\", \"openai-compatible-custom\", or a configured local endpoint id like \"local-<endpoint id>\"). Only set it when the user explicitly names a model for this persona — absent means the persona follows the app's selected model.",
           ),
       }),
       needsApproval: false,
@@ -106,7 +106,7 @@ export function buildPersonaTools(ctx: ToolContext) {
         // string is dropped, not stored — a typo'd pin would silently route
         // the persona nowhere and the user would see no error).
         const pinnedModel =
-          model && MODELS.some((m) => m.id === model)
+          model && isKnownModelId(model)
             ? (model as Agent["modelId"])
             : undefined;
         const agent: Agent = {

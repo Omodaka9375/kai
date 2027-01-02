@@ -14,7 +14,12 @@ import {
 } from "./chatStore";
 import { useAgentsStore } from "./agentsStore";
 import { BUILTIN_AGENTS } from "../lib/agents";
-import { getModel, providerNeedsKey, type ModelId } from "../config";
+import {
+  getLocalCompatEndpointForModel,
+  getModel,
+  providerNeedsKey,
+  type ModelId,
+} from "../config";
 import { EMPTY_PROVIDER_KEYS, type ProviderKeys } from "../lib/keyring";
 import { native } from "../lib/native";
 import {
@@ -1340,8 +1345,21 @@ async function runPersonaReply(
       throw new Error(`no API key configured for ${m.provider}`);
     }
     const prefs = usePreferencesStore.getState();
+    // Route-to-model local endpoints (local-<endpoint id>, e.g. two local
+    // models like Nemochnk and neutrino pinned to different personas): the
+    // registry entry carries its own baseURL + modelId, which must win over
+    // the legacy single-slot openaiCompatible* prefs (same contract as
+    // buildConfiguredLanguageModel in lib/agent.ts).
+    const localEp = getLocalCompatEndpointForModel(m.id);
     let resolved = m.id;
-    if (
+    if (localEp) {
+      if (!localEp.baseURL.trim() || !localEp.modelId.trim()) {
+        throw new Error(
+          "OpenAI-compatible endpoint is incomplete. Open Settings → Models → More endpoints.",
+        );
+      }
+      resolved = localEp.modelId.trim();
+    } else if (
       m.id === "openai-compatible-custom" &&
       prefs.openaiCompatibleModelId?.trim()
     ) {
@@ -1357,7 +1375,9 @@ async function runPersonaReply(
         import("../lib/mcpManager"),
       ]);
     const model = await buildLanguageModel(m.provider, keys, resolved, {
-      openaiCompatibleBaseURL: prefs.openaiCompatibleBaseURL,
+      openaiCompatibleBaseURL: localEp
+        ? localEp.baseURL.trim()
+        : prefs.openaiCompatibleBaseURL,
       // x-session-id: the persona's group session — stable across the
       // group's turns so a memory-keyed endpoint keys one capsule per
       // persona+group, not per request.
