@@ -4,6 +4,15 @@ All notable changes to the KAI terminal emulator project are documented in this 
 
 ---
 
+## [4.7.1]
+
+- Settings: UI and text cleanup.
+- Menu: simplified.
+- Fix: radio, approvals and model pickers.
+- Removed an unused feature.
+
+---
+
 ## [4.7.0]
 
 - macOS local voice: local STT and TTS now work on Apple - whisper.cpp runs in-process with Metal (model-only download) and Piper neural TTS runs in-process through ONNX Runtime. Installs are atomic, the voice config file is verified, transcription has a hard timeout, and the Settings copy is platform-aware. Local TTS is Apple Silicon only (ONNX Runtime has no prebuilt for Intel macOS); the Intel build keeps local STT and shows a clear message instead of failing to build.
