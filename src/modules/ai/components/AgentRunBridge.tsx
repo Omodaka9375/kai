@@ -293,13 +293,28 @@ function Bridge({
         // later response a silent no-op - click did nothing, card pinned
         // forever. The helper flips the part in place on ANY message and
         // continues the run.
-        return applyApprovalResponseToChat(chat, id, approved);
+        if (applyApprovalResponseToChat(chat, id, approved)) return true;
+        // LRU-EVICTED CHAT (2027-01-02 "Workspaces card stuck on approve/
+        // deny" report): the responder closure captured THIS bridge's Chat
+        // instance at mount; chats.get(sessionId) may since have been
+        // evicted (cap 8 - a Workspaces grid re-creating N project chats)
+        // and re-created by another surface's getOrCreateChat, so the
+        // captured instance is a dead husk - the approval part lives on
+        // the NEW instance and the apply above returned false. The click
+        // then did NOTHING while this responder was registered (shadowing
+        // respondToApprovalStandalone's live-chat fallback). Resolve the
+        // CURRENT instance and apply there.
+        const live = getOrCreateChat(sessionId);
+        if (live !== chat) {
+          return applyApprovalResponseToChat(live, id, approved);
+        }
+        return false;
       } catch (e) {
         console.debug("[kai] stale approval ignored:", id, e);
         return false;
       }
     },
-    [chat],
+    [chat, sessionId],
   );
   useEffect(() => {
     setSessionResponder(sessionId, respond);

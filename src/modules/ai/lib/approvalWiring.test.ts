@@ -52,8 +52,12 @@ describe("approval responses flow through the denial latch", () => {
     // respond(id, true) instead of applying responses directly.
     const sdkCalls = bridge.match(/addToolApprovalResponse\(/g) ?? [];
     expect(sdkCalls.length).toBe(0);
+    // TWO call sites, both INSIDE the single latch-guarded respond()
+    // closure (2027-01-02): the captured Chat, then - when that instance
+    // was LRU-evicted and re-created by another surface - the live
+    // instance resolved via getOrCreateChat. Still one choke point.
     const helperCalls = bridge.match(/applyApprovalResponseToChat\(/g) ?? [];
-    expect(helperCalls.length).toBe(1);
+    expect(helperCalls.length).toBe(2);
     expect(bridge).toMatch(/if \(respond\(id, true\)\) \{/);
     // No persistent per-command grants: compound shell commands cannot
     // create an invisible bypass around per-call review.
