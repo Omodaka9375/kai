@@ -1052,6 +1052,21 @@ export function localCompatEndpointModelInfos(): ModelInfo[] {
   return [...localEndpoints.values()].map(localCompatEndpointModelInfo);
 }
 
+/** Row label for a picker model: the legacy custom-endpoint slot shows the
+ *  CONFIGURED MODEL ID (its "name") instead of the generic
+ *  "Custom endpoint" catalog label - the trigger already does this, the
+ *  dropdown row used to stay generic, hiding what the slot actually runs. */
+export function modelDisplayLabel(
+  model: Pick<ModelInfo, "id" | "label">,
+  compatModelId: string | undefined | null,
+): string {
+  if (model.id === LEGACY_COMPAT_MODEL_ID) {
+    const id = compatModelId?.trim();
+    if (id) return id;
+  }
+  return model.label;
+}
+
 /** Resolve the vision override for a picker model id: a per-ENDPOINT
  *  override wins; absent falls back to the shared OpenAI-compatible
  *  preference (the caller passes it - the config module stays

@@ -36,6 +36,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getModel,
   localCompatEndpointModelInfos,
+  modelDisplayLabel,
   providerNeedsKey,
   PROVIDERS,
   type ModelCapabilities,
@@ -656,6 +657,8 @@ function ModelRow({
   // Runtime enables thinking for reasoning-tagged models AND custom
   // endpoints. OpenAI-compatible has a dedicated preference, not the
   // per-model override map (mirrors chatRuntime.ts).
+  const compatModelId = usePreferencesStore((s) => s.openaiCompatibleModelId);
+  const rowLabel = modelDisplayLabel(model, compatModelId);
   const isReasoning =
     model.tags?.includes("reasoning") ||
     model.id === "openai-compatible-custom";
@@ -713,7 +716,7 @@ function ModelRow({
 
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
         <span className="shrink-0 text-[12px] font-medium leading-none">
-          {model.label}
+          {rowLabel}
         </span>
         {/* Provider disambiguator (2026-12-08): three registry entries can
             share a label ("GLM 5.3 Flash" exists as OpenRouter, Z.ai cloud,

@@ -20,6 +20,7 @@ import {
   PROVIDERS,
   getModel,
   localCompatEndpointModelInfos,
+  modelDisplayLabel,
   providerNeedsKey,
   type ModelId,
   type ModelInfo,
@@ -46,17 +47,29 @@ type Props = {
  *  the app default. Dynamic ids resolve through getModel() (registry +
  *  OpenRouter external lookup); a truly unknown id falls back to its
  *  synthetic entry - never crashes. */
-function currentSelection(value: string | null, defaultModelId: ModelId): {
+function currentSelection(
+  value: string | null,
+  defaultModelId: ModelId,
+  compatModelId: string,
+): {
   label: string;
   hint: string;
   provider: ProviderId;
 } {
   if (value == null) {
     const d = getModel(defaultModelId);
-    return { label: `Default — ${d.label}`, hint: d.hint, provider: d.provider };
+    return {
+      label: `Default - ${modelDisplayLabel(d, compatModelId)}`,
+      hint: d.hint,
+      provider: d.provider,
+    };
   }
   const m = getModel(value as ModelId);
-  return { label: m.label, hint: m.hint, provider: m.provider };
+  return {
+    label: modelDisplayLabel(m, compatModelId),
+    hint: m.hint,
+    provider: m.provider,
+  };
 }
 
 /**
@@ -127,7 +140,7 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
     return keys == null || !!keys[provider];
   };
 
-  const sel = currentSelection(value, defaultModelId);
+  const sel = currentSelection(value, defaultModelId, openaiCompatibleModelId);
   const defaultModel = getModel(defaultModelId);
 
   return (
@@ -171,7 +184,10 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
                 )}
               >
                 <span className="flex flex-1 flex-col">
-                  <span>{tr("Follow default —")}{" "}{defaultModel.label}</span>
+                  <span>
+                    {tr("Follow default -")}{" "}
+                    {modelDisplayLabel(defaultModel, openaiCompatibleModelId)}
+                  </span>
                   <span className="text-[10px] text-muted-foreground">
                     {tr("Whatever Settings → Models → Default model is set to.")}{" "}</span>
                 </span>
@@ -198,7 +214,9 @@ export function SearchableModelPicker({ value, onChange, disabled }: Props) {
                       )}
                     >
                       <span className="flex flex-1 flex-col">
-                        <span>{m.label}</span>
+                        <span>
+                          {modelDisplayLabel(m, openaiCompatibleModelId)}
+                        </span>
                         <span className="text-[10px] text-muted-foreground">
                           {m.description}
                         </span>

@@ -22,6 +22,7 @@ import {
   PROVIDERS,
   getModel,
   localCompatEndpointModelInfos,
+  modelDisplayLabel,
   providerNeedsKey,
   type ModelId,
   type ProviderId,
@@ -246,7 +247,9 @@ function DefaultModelBlock({
           >
             <span className="flex min-w-0 items-center gap-2">
               <ProviderIcon provider={m.provider} size={14} />
-              <span className="truncate">{m.label}</span>
+              <span className="truncate">
+                {modelDisplayLabel(m, openaiCompatModelId)}
+              </span>
               <span className="shrink-0 text-muted-foreground">· {m.hint}</span>
             </span>
             <HugeiconsIcon
@@ -303,7 +306,9 @@ function DefaultModelBlock({
                           )}
                         >
                           <span className="flex flex-1 flex-col">
-                            <span>{mod.label}</span>
+                            <span>
+                              {modelDisplayLabel(mod, openaiCompatModelId)}
+                            </span>
                             <span className="text-[10px] text-muted-foreground">
                               {mod.description}
                             </span>
@@ -344,6 +349,7 @@ function SwarmModelBlock({
   const [open, setOpen] = useState(false);
   const sel = swarmModel ? getModel(swarmModel) : null;
   const selProvider = sel?.provider ?? "openai-compatible";
+  const openaiCompatModelId = usePreferencesStore((s) => s.openaiCompatibleModelId);
   const isAvailable = (modelId: string, providerId: ProviderId): boolean => {
     if (modelId === "openai-compatible-custom")
       return true; // model name comes from the endpoint config
@@ -364,7 +370,9 @@ function SwarmModelBlock({
               {sel ? (
                 <>
                   <ProviderIcon provider={selProvider} size={14} />
-                  <span className="truncate">{sel.label}</span>
+                  <span className="truncate">
+                    {modelDisplayLabel(sel, openaiCompatModelId)}
+                  </span>
                   <span className="shrink-0 text-muted-foreground">
                     · {sel.hint}
                   </span>
@@ -449,7 +457,9 @@ function SwarmModelBlock({
                           )}
                         >
                           <span className="flex flex-1 flex-col">
-                            <span>{mod.label}</span>
+                            <span>
+                              {modelDisplayLabel(mod, openaiCompatModelId)}
+                            </span>
                             <span className="text-[10px] text-muted-foreground">
                               {mod.description}
                             </span>
