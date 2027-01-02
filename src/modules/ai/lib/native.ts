@@ -175,24 +175,6 @@ export type VoiceSetupEvent = {
   message: string | null;
 };
 
-export type ReflexStatus = {
-  installed: boolean;
-  running: boolean;
-  modelName: string;
-  version: string | null;
-  latestVersion: string | null;
-  updateAvailable: boolean;
-  installing: boolean;
-  port: number;
-};
-
-export type ReflexSetupEvent = {
-  phase: string;
-  downloaded: number;
-  total: number;
-  message: string | null;
-};
-
 // ── MemoChain (embedded verifiable memory handler, 2026-11-26) ──────────────
 
 export type MemoChainStatus = {
@@ -571,17 +553,6 @@ export function createNative(getEnv: () => WorkspaceEnv) {
     invoke<string>("voice_transcribe", { audioBase64 }),
   voiceTts: (text: string, voice?: string) =>
     invoke<string>("voice_tts", { text, voice: voice ?? null }),
-  // ── Local Reflex (kai-reflex on-device command classifier) ──
-  reflexStatus: () => invoke<ReflexStatus>("reflex_status"),
-  reflexSetup: (onEvent: unknown) =>
-    invoke<void>("reflex_setup", { onEvent }),
-  reflexRemove: () => invoke<void>("reflex_remove"),
-  reflexEnsureRunning: () => invoke<ReflexStatus>("reflex_ensure_running"),
-  reflexClassify: (prompt: string) =>
-    invoke<{
-      function_calls?: Array<{ name: string; arguments: Record<string, unknown> }>;
-      confidence?: number | null;
-    }>("reflex_classify", { prompt }),
   // ── MemoChain (embedded verifiable memory handler, 2026-11-26) ──
   memochainStatus: () => invoke<MemoChainStatus>("memochain_status"),
   memochainSessionInfo: (sessionId: string) =>

@@ -26,13 +26,6 @@ import {
 } from "../store/chatStore";
 import { isWorkspaceTrusted } from "@/modules/workspace/workspaceTrust";
 import { IS_WINDOWS, IS_MAC, IS_LINUX } from "@/lib/platform";
-import {
-  classifyWithEngine,
-  decideReflex,
-  reflexDisabled,
-  REFLEX_MAX_PROMPT_CHARS,
-} from "./localReflex";
-import { executeReflexCalls, reflexAssistantStream } from "./localReflexExecute";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { formatReplyStyleBlock } from "./replyStyle";
 
@@ -226,47 +219,9 @@ export function createContextAwareTransport(deps: Deps) {
     // ── CLI continuation no-op (claude-cli / codex-cli) ──────────────
     // An SDK continuation request fired while the CLI turn is still in
     // flight (a card was just answered) is a NO-OP: the CLI continues on
-    // its own once the permission response is sent. Runs BEFORE reflex so
-    // an in-flight CLI turn is never hijacked by a local classification.
+    // its own once the permission response is sent.
     if (cliTurnInFlight(sessionId)) {
       return cliNoopStream();
-    }
-    // ── LOCAL REFLEX fast path (kai-reflex on-device) ─────────────────────
-    // Short desktop-control prompts ("switch to dark mode", "play groove
-    // salad") are classified on-device before ANY model call - cloud API or
-    // a subscription CLI alike. Confident, grounded, auto-approve-safe calls
-    // execute locally with zero tokens; anything else falls through to the
-    // selected provider untouched.
-    if (
-      !reflexDisabled() &&
-      (options as { trigger?: string }).trigger !== "regenerate-message"
-    ) {
-      const rawReflexText = extractLastUserText(options.messages);
-      const reflexText = rawReflexText
-        ? stripContextBlock(rawReflexText).trim()
-        : null;
-      const reflexEligible =
-        !!reflexText &&
-        reflexText.length <= REFLEX_MAX_PROMPT_CHARS &&
-        lastUserMessageIsTextOnly(options.messages);
-      if (reflexEligible && reflexText) {
-        const reply = await classifyWithEngine(reflexText);
-        const decision = decideReflex(reflexText, reply);
-        if (decision.action === "execute") {
-          const exec = await executeReflexCalls(decision.calls, deps.toolContext);
-          if (exec.ok || exec.partial) {
-            deps.onStep?.("local");
-            // Compact execution summary with a small inline provenance label.
-            // INLINE (2026-12-01 ask): the label rides the LAST line, same
-            // sentence - the old "\n\n" prefix rendered it as its own
-            // markdown paragraph, two rows below what it describes.
-            // On partial multi-call execution, return what already ran + the
-            // error instead of falling through and double-firing call 1.
-            const summary = `${exec.lines.join("\n")} *(local)*`;
-            return reflexAssistantStream(summary);
-          }
-        }
-      }
     }
 
     // ── SUBSCRIPTION-CLI turn path (claude-cli / codex-cli) ──────────
@@ -277,10 +232,7 @@ export function createContextAwareTransport(deps: Deps) {
     // flight (a card was just answered) is a NO-OP: the CLI continues on
     // its own once the permission response is sent.
     // The `cliTurnInFlight` guard runs first (a continuation must never be
-    // re-sent), while the model-is-CLI spawn sits AFTER the reflex block:
-    // short desktop commands answer locally even when a CLI provider is
-    // selected (a CLI turn can never classify them without spending plan
-    // tokens).
+    // re-sent).
     const modelEntry = getModel(modelId as ModelId);
     if (modelEntry && isCliProvider(modelEntry.provider)) {
       // UNTRUSTED-PROJECT GATE (v1 limit #3, risk 6 in section 8.7): a CLI
@@ -546,18 +498,6 @@ function extractLastUserText(messages: UIMessage[]): string | null {
       .slice(0, 2000);
   }
   return null;
-}
-
-/** True when the last user message carries ONLY text parts - the reflex
- *  must never hijack prompts with images, files, or data attachments. */
-function lastUserMessageIsTextOnly(messages: UIMessage[]): boolean {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "user") continue;
-    const parts = m.parts as ReadonlyArray<{ type: string }>;
-    return parts.every((p) => p.type === "text");
-  }
-  return false;
 }
 
 function formatEnvBlock(live: LiveSnapshot): string | null {

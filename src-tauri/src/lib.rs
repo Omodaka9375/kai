@@ -335,7 +335,7 @@ fn settings_panel_key(tab: Option<&str>) -> String {
     };
     if matches!(
         key.as_str(),
-        "general" | "shortcuts" | "models" | "agents" | "snippets" | "mcp" | "sandbox" | "security" | "vault" | "staff" | "voice" | "reflex" | "social" | "assistant" | "about"
+        "general" | "shortcuts" | "models" | "agents" | "snippets" | "mcp" | "sandbox" | "security" | "vault" | "staff" | "voice" | "social" | "assistant" | "about"
     ) {
         key
     } else {
@@ -357,7 +357,6 @@ fn settings_panel_title(key: &str) -> String {
         "vault" => "Vault",
         "staff" => "Staff",
         "voice" => "Voice",
-        "reflex" => "Local Reflex",
         "social" => "Social",
         "external" => "Assistant",
         "assistant" => "Assistant",
@@ -655,7 +654,6 @@ pub fn run() {
                     "settings-vault",
                     "settings-staff",
                     "settings-voice",
-                    "settings-reflex",
                     "settings-social",
                     "settings-assistant",
                     "settings-about",
@@ -1161,11 +1159,6 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
             modules::voice::voice_remove_local,
             modules::voice::voice_transcribe,
             modules::voice::voice_tts,
-            modules::reflex::reflex_status,
-            modules::reflex::reflex_setup,
-            modules::reflex::reflex_remove,
-            modules::reflex::reflex_ensure_running,
-            modules::reflex::reflex_classify,
             modules::memochain::memochain_status,
             modules::memochain::memochain_session_info,
             modules::memochain::memochain_fold,
@@ -1187,11 +1180,8 @@ app.manage(Mutex::new(None::<fs::env_probe::EnvInventory>));
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        // Reflex engine cleanup: kill the downloaded cactus serve child on
-        // any app-exit path so it never outlives KAI.
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                modules::reflex::reflex_shutdown();
                 // Kill every live CLI-agent child (claude-code / codex) so a
                 // closed KAI never orphans them.
                 if let Some(state) = app.try_state::<cli_agent::CliAgentState>() {

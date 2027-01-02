@@ -441,7 +441,7 @@ const REGISTRY: Record<string, ToolPresentation> = {
     remoteSurface: false,
   },
 
-  // ── Run #5 reflex-safe tools (2026-11-23) ─────────────────────────────
+  // ── Run #5 core session tools (2026-11-23) ─────────────────────────────
   // Zero-argument, every-instance reads + session lifecycle. All local
   // data or this-session state: no fencing needed (nothing remote), and
   // no side effects beyond stop/new session (both keep transcripts).

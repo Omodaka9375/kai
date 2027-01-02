@@ -12,7 +12,6 @@ export type SettingsTab =
   | "vault"
   | "staff"
   | "voice"
-  | "reflex"
   | "social"
   | "assistant"
   | "about";

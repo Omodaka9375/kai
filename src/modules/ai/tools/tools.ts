@@ -31,7 +31,7 @@ import { buildDomainTools } from "./domain";
 import { buildPersonaTools } from "./persona";
 import { buildSkillTools } from "./skills";
 import { buildVaultTools } from "./vault";
-import { buildReflexTools } from "./reflex";
+import { buildSessionTools } from "./session";
 import { buildIssueTools } from "./issues";
 import { buildPullRequestTools } from "./pullRequests";
 import { buildRemoteHostTools } from "./remoteHosts";
@@ -96,7 +96,7 @@ export function buildCoreTools(ctx: import("./context").ToolContext) {
     ...buildSocialTools(ctx),
     ...buildSkillTools(ctx),
     ...buildVaultTools(ctx),
-    ...buildReflexTools(ctx),
+    ...buildSessionTools(ctx),
     ...buildIssueTools(),
     ...buildPullRequestTools(),
     ...buildRemoteHostTools(),

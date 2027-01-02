@@ -1,23 +1,20 @@
 /**
- * REFLEX-SAFE core tools (2026-11-23, Run #5 needle expansion).
+ * Core zero-argument session tools (2026-11-23, Run #5 needle expansion).
  *
- * These exist so the LOCAL REFLEX fast path (kai-reflex on-device) can answer
- * zero-argument, every-instance KAI commands without a cloud round-trip:
- * time/date, stop the agent, start a fresh session, and the local
- * list-type reads (personas, sessions, skills).
+ * Every-instance KAI commands with no cloud dependency: time/date, stop
+ * the agent, start a fresh session, and the local list-type reads
+ * (personas, sessions).
  *
- * Contract (mirrors the settings/radio/reminder tiers):
+ * Contract:
  *  - ALL needsApproval: false - these are read-only or trivially
- *    reversible session-scoped actions; the reflex executor refuses
- *    anything approval-gated.
+ *    reversible session-scoped actions.
  *  - No filesystem, terminal, or project mutation. stop_agent cancels
  *    THIS session's run; new_session leaves the old transcript intact.
  *  - Every-instance: no MCP, no NAS, no network tools - anything that
- *    might not exist on another KAI install stays out (the reason the
- *    domain tools were NOT given to the reflex despite being keyless).
+ *    might not exist on another KAI install stays out.
  *  - The optional ctx.projectId / getSessionId indirection means a
- *    BACKGROUND session's reflex run acts on ITS own session, never the
- *    foreground one (same owning-session rule as the approval cards).
+ *    BACKGROUND session acts on ITS own session, never the foreground
+ *    one (same owning-session rule as the approval cards).
  */
 
 import { tool } from "ai";
@@ -35,9 +32,9 @@ import {
 import { activeProjectId } from "../store/projectRegistry";
 import { listProjectSessions } from "../lib/sessionLog";
 
-/** Local date formatting used by BOTH the tool result and the reflex
- *  summary line - one timezone source (the runtime locale), so the
- *  reflex's synthetic message can never disagree with the tool output. */
+/** Local date formatting used by the tool result - one timezone source
+ *  (the runtime locale), so the summary line can never disagree with the
+ *  tool output. */
 export function localDateTimeString(d: Date = new Date()): {
   date: string;
   time: string;
@@ -61,7 +58,7 @@ export function localDateTimeString(d: Date = new Date()): {
   };
 }
 
-export function buildReflexTools(ctx: ToolContext) {
+export function buildSessionTools(ctx: ToolContext) {
   return {
     get_time: tool({
       needsApproval: false,

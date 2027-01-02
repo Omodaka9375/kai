@@ -404,7 +404,6 @@ export function FileMenu({
           <MenuTile icon={LockKeyIcon} label={tr("Vault")} desc="Credential secrets" onSelect={() => void openSettingsWindow("vault")} />
           <MenuTile icon={UserGroupIcon} label={tr("Staff")} desc="Agents, skills & journals" onSelect={() => void openSettingsWindow("staff")} />
           <MenuTile icon={Mic01Icon} label={tr("Voice")} desc="Speech & TTS" onSelect={() => void openSettingsWindow("voice")} />
-          <MenuTile icon={AiScanIcon} label={tr("Local Reflex")} desc="On-device command classifier" onSelect={() => void openSettingsWindow("reflex")} />
           <MenuTile icon={UserMultiple02Icon} label={tr("Social")} desc="Gmail & X access" onSelect={() => void openSettingsWindow("social")} />
           <MenuTile icon={GlobeIcon} label={tr("Assistant")} desc="Telegram channels" onSelect={() => void openSettingsWindow("assistant")} />
         </div>

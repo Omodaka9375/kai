@@ -89,7 +89,6 @@ const NON_PATH_TOKENS = new Set([
   "facts.json",
   "weights.bin",
   "secrets.json",
-  "reflex_tools.json",
   "SKILL.md",
   "Info.plist",
   "tauri.conf.json",

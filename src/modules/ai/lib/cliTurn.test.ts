@@ -71,23 +71,6 @@ describe("cli turn wiring pins", () => {
     expect(agentSource.slice(i, i + 700)).toContain("through its CLI");
   });
 
-  it("transport.ts branches CLI turns and no-ops SDK continuations", () => {
-    expect(transportSource).toContain("cliTurnInFlight(sessionId)");
-    expect(transportSource).toContain("cliNoopStream()");
-    expect(transportSource).toContain("runCliTurnStream(modelId");
-    // ORDER (2026-12-21): the in-flight continuation guard runs BEFORE the
-    // reflex block (a continuation must never be re-sent), but the CLI SPAWN
-    // sits AFTER the reflex block: short desktop commands ("dark mode",
-    // "play groove salad") answer locally even when a subscription-CLI model
-    // is selected, instead of spawning the CLI for a toggle.
-    const guardPos = transportSource.indexOf("CLI continuation no-op");
-    const reflexPos = transportSource.indexOf("LOCAL REFLEX fast path");
-    const cliSpawnPos = transportSource.indexOf("SUBSCRIPTION-CLI turn path");
-    expect(guardPos).toBeGreaterThan(-1);
-    expect(reflexPos).toBeGreaterThan(guardPos);
-    expect(cliSpawnPos).toBeGreaterThan(reflexPos);
-  });
-
   it("noop stream emits the minimal chunk sequence and closes", async () => {
     const reader = cliNoopStream().getReader();
     const chunks: unknown[] = [];
