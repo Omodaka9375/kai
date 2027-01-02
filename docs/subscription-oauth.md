@@ -699,9 +699,9 @@ Option A is BUILT through A6. Phases map to commits:
   titles like `Run command (CLI)`, detail summary) + policy rows, and
   `AiToolApproval` renders the `{ label, detail }` input as a code block (not a
   JSON dump) with the shell analyzer run on CLI commands
-  (`cli/cliToolNames.ts` enumerates the names). Settings hides "Test model"
-  for CLI models (no LanguageModel to fit-check), and the picker chips read
-  `Claude CLI` / `Codex CLI`.
+  (`cli/cliToolNames.ts` enumerates the names). The picker chips read
+  `Claude CLI` / `Codex CLI`. (The Settings "Test model" button and the
+  whole fit-check dialog were removed 2027-01-02.)
 
 Remaining: live smoke test against real `claude`/`codex` logins (approval
 timeout behavior, permissions/requestApproval payloads, Windows shim

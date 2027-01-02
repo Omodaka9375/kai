@@ -60,7 +60,6 @@ import { invoke } from "@tauri-apps/api/core";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
-import TestTubeIcon from "@hugeicons/core-free-icons/TestTubeIcon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useState } from "react";
 import { ProviderIcon } from "../components/ProviderIcon";
@@ -69,7 +68,6 @@ import { isCliProvider } from "@/modules/ai/config/providers";
 import type { LocalCompatEndpoint } from "@/modules/ai/config";
 import { ProviderKeyCard } from "../components/ProviderKeyCard";
 import { SectionHeader } from "../components/SectionHeader";
-import { FitCheckDialog } from "../components/FitCheckDialog";
 
 import { useT } from "@/modules/theme/locales";
 type KeysMap = Record<string, string | null>;
@@ -77,7 +75,6 @@ type KeysMap = Record<string, string | null>;
 export function ModelsSection() {
   const tr = useT();
   const [keys, setKeys] = useState<KeysMap | null>(null);
-  const [fitOpen, setFitOpen] = useState(false);
   const defaultModel = usePreferencesStore((s) => s.defaultModelId);
   const swarmDefaultModel = usePreferencesStore((s) => s.swarmDefaultModelId);
   const openaiCompatModelId = usePreferencesStore(
@@ -122,7 +119,6 @@ export function ModelsSection() {
         defaultModel={defaultModel}
         keys={keys}
         openaiCompatModelId={openaiCompatModelId}
-        onTest={() => setFitOpen(true)}
       />
       <SwarmModelBlock swarmModel={swarmDefaultModel} keys={keys} />
 
@@ -173,12 +169,6 @@ export function ModelsSection() {
 
       <CostTrackerBlock />
 
-      <FitCheckDialog
-        open={fitOpen}
-        onOpenChange={setFitOpen}
-        modelId={defaultModel}
-        keys={keys}
-      />
     </div>
   );
 }
@@ -187,21 +177,14 @@ function DefaultModelBlock({
   defaultModel,
   keys,
   openaiCompatModelId,
-  onTest,
 }: {
   defaultModel: ModelId;
   keys: KeysMap;
   openaiCompatModelId: string;
-  onTest: () => void;
 }) {
   const tr = useT();
   const m = getModel(defaultModel);
   const [open, setOpen] = useState(false);
-  // Fit check builds a LanguageModel and runs KAI tool missions - CLI models
-  // have no LanguageModel (the CLI runs its own tool loop), so the test does
-  // not apply. Hide the button instead of letting it throw the "runs through
-  // its CLI" refusal.
-  const cliModel = isCliProvider(m.provider);
 
   const isAvailable = (modelId: string, providerId: ProviderId): boolean => {
     if (modelId === "openai-compatible-custom")
@@ -212,26 +195,7 @@ function DefaultModelBlock({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <Label>{tr("Default model")}</Label>
-        {cliModel ? (
-          <span
-            className="text-[10.5px] text-muted-foreground"
-            title={tr("Subscription-CLI models run the CLI's own tools and loop - there is no KAI fit check for them.")}
-          >
-            {tr("runs via the CLI")}{" "}</span>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 px-2 text-[11px]"
-            onClick={onTest}
-          >
-            <HugeiconsIcon icon={TestTubeIcon} size={13} strokeWidth={1.75} />
-            {tr("Test model")}{" "}</Button>
-        )}
-      </div>
+      <Label>{tr("Default model")}</Label>
       {/* SEARCHABLE (2026-11-16 report): this was the one model picker with
           NO search — a plain grouped dropdown where the OpenAI Compatible
           group sits near the bottom, so picking a local/custom endpoint

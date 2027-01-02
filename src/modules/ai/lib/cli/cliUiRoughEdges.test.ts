@@ -5,12 +5,11 @@ import { presentationFor } from "../toolPresentations";
 import { getToolActionInfo } from "../policy";
 
 /**
- * Subscription-CLI UI polish pins (2026-12-18): the three rough edges found
+ * Subscription-CLI UI polish pins (2026-12-18): the two rough edges found
  * while walking the user-facing flow end to end.
  *
  * 1. Approval cards showed the CLI's raw tool name + a JSON input dump.
- * 2. Settings "Test model" threw "runs through its CLI" on a CLI model.
- * 3. Model picker provider chips overflowed with the long provider labels.
+ * 2. Model picker provider chips overflowed with the long provider labels.
  */
 
 const here = new URL(".", import.meta.url);
@@ -20,10 +19,6 @@ const approvalSrc = readFileSync(
 );
 const pickerSrc = readFileSync(
   new URL("../../components/ModelPicker.tsx", here),
-  "utf8",
-);
-const modelsSectionSrc = readFileSync(
-  new URL("../../../../settings/sections/ModelsSection.tsx", here),
   "utf8",
 );
 
@@ -69,16 +64,6 @@ describe("CLI approval cards have friendly presentations", () => {
     expect(approvalSrc).toContain("Bash: TerminalIcon");
     expect(approvalSrc).toContain("Edit: FileEditIcon");
     expect(approvalSrc).toContain("Write: FilePlusIcon");
-  });
-});
-
-describe("Settings default-model block hides Fit check for CLI models", () => {
-  it("guards the Test model button on isCliProvider(provider)", () => {
-    expect(modelsSectionSrc).toContain("const cliModel = isCliProvider(m.provider);");
-    expect(modelsSectionSrc).toContain("cliModel ? (");
-    // The button stays in the else branch (API models keep Test model).
-    expect(modelsSectionSrc).toMatch(/onClick=\{onTest\}/);
-    expect(modelsSectionSrc).toContain("runs via the CLI");
   });
 });
 
