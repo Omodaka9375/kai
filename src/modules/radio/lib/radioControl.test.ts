@@ -101,7 +101,7 @@ describe("radioControl — fail-safe contract", () => {
       broke = true;
       throw new Error("bad subscriber");
     });
-    expect(() => radioPlay("bagel")).not.toThrow();
+    expect(() => radioPlay("lush")).not.toThrow();
     expect(broke).toBe(true);
     expect(getRadioSnapshot().status.state).toBe("connecting");
   });
