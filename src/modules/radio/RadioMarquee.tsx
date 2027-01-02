@@ -25,6 +25,7 @@ import {
   radioGetVolume,
   radioSetMuted,
   radioSetVolume,
+  radioWarmProxies,
 } from "./lib/radioControl";
 import { setRadioStationId } from "./radioPrefs";
 
@@ -78,6 +79,12 @@ export function RadioMarquee({
 
   // Restore the persisted station SELECTION once on mount (fail-safe in the
   // prefs lib). Deliberately does not play — see above.
+  // Toolbar mount = radio enabled: pre-warm every station's loopback proxy
+  // listener so the first play click goes to the local URL synchronously
+  // (no direct icecast attempt, no activation loss, no stall).
+  useEffect(() => {
+    radioWarmProxies();
+  }, []);
   useEffect(() => {
     let cancelled = false;
     import("./radioPrefs")

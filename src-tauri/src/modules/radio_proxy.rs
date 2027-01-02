@@ -10,8 +10,11 @@
 //! chunked HTTP/1.1 body sidesteps the loader entirely.
 //!
 //! Security posture: the destination is FIXED to *.somafm.com (our curated
-//! registry — not user/agent input), the listener binds 127.0.0.1 only,
-//! and exactly one proxy is alive at a time.
+//! registry — not user/agent input) and every listener binds 127.0.0.1 only.
+//! One listener per station URL (idempotent start): the frontend pre-warms
+//! them so a play click reuses an already-bound loopback port synchronously,
+//! which keeps the click's user activation for play(). A listener makes NO
+//! upstream connection until a client actually connects.
 
 use std::sync::Mutex;
 
@@ -20,12 +23,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 struct ProxyHandle {
-    #[allow(dead_code)] // kept for debugging; abort() is the operative field
     port: u16,
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
-static PROXY: Mutex<Option<ProxyHandle>> = Mutex::new(None);
+/// url → handle. Vec (not HashMap) so the static needs no lazy init; the
+/// registry holds one entry per curated station (12).
+static PROXIES: Mutex<Vec<(String, ProxyHandle)>> = Mutex::new(Vec::new());
 
 /// Only SomaFM hosts are proxyable — the registry is curated in-app; this is
 /// a fixed destination, not a general-purpose proxy (that's `net::`).
@@ -41,10 +45,20 @@ fn destination_allowed(url: &str) -> bool {
     }
 }
 
-/// Start (or replace) the stream proxy. Returns the local port.
+/// Start (or reuse) the stream proxy for one URL. Returns the local port.
+/// IDEMPOTENT per URL: a second call for the same URL returns the SAME port
+/// and leaves the existing listener untouched (the frontend pre-warms every
+/// station, so the play click never waits for a bind).
 pub async fn start(url: String) -> Result<u16, String> {
     if !destination_allowed(&url) {
         return Err("radio proxy: destination must be *.somafm.com (https)".into());
+    }
+    // Fast path: an idle listener for this exact URL already exists.
+    {
+        let guard = crate::modules::lock::mutex_lock(&PROXIES);
+        if let Some((_, h)) = guard.iter().find(|(u, _)| u == &url) {
+            return Ok(h.port);
+        }
     }
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -54,28 +68,30 @@ pub async fn start(url: String) -> Result<u16, String> {
         .map_err(|e| format!("radio proxy local_addr: {e}"))?
         .port();
 
-    // Swap handles under the lock; never held across an await above.
-    let mut guard = crate::modules::lock::mutex_lock(&PROXY);
-    if let Some(old) = guard.take() {
-        old.task.abort();
+    let mut guard = crate::modules::lock::mutex_lock(&PROXIES);
+    // Lost a race with a concurrent start for the same URL: drop this
+    // listener and report the winner's port.
+    if let Some((_, h)) = guard.iter().find(|(u, _)| u == &url) {
+        return Ok(h.port);
     }
+    let upstream = url.clone();
     let task = tauri::async_runtime::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
-            let url = url.clone();
+            let url = upstream.clone();
             tauri::async_runtime::spawn(async move {
                 serve(sock, url).await;
             });
         }
     });
-    *guard = Some(ProxyHandle { port, task });
+    guard.push((url, ProxyHandle { port, task }));
     Ok(port)
 }
 
-/// Stop the current proxy (if any). Idempotent.
+/// Stop every proxy (app shutdown). Idempotent.
 pub fn stop() {
-    let mut guard = crate::modules::lock::mutex_lock(&PROXY);
-    if let Some(old) = guard.take() {
-        old.task.abort();
+    let mut guard = crate::modules::lock::mutex_lock(&PROXIES);
+    for (_, h) in guard.drain(..) {
+        h.task.abort();
     }
 }
 
