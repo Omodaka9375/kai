@@ -318,10 +318,14 @@ export function makeChatSync(
             : localEp
               ? localEp.modelId
               : null;
+        // Per-ENDPOINT vision override wins; absent falls back to the
+        // shared compat preference (mirrors getCustomVisionOverride).
         const visionOverride =
-          selectedModelId === "openai-compatible-custom" || localEp
+          selectedModelId === "openai-compatible-custom"
             ? (prefs.openaiCompatibleVision ?? "auto")
-            : null;
+            : localEp
+              ? (localEp.vision ?? prefs.openaiCompatibleVision ?? "auto")
+              : null;
         return modelCanSee(
           selectedModelId,
           runtimeModelName,
@@ -391,11 +395,11 @@ export function makeChatSync(
     getCustomVisionOverride: () => {
       const prefs = usePreferencesStore.getState();
       const selectedModelId = deps.getSelectedModelId();
-      if (
-        selectedModelId === "openai-compatible-custom" ||
-        getLocalCompatEndpointForModel(selectedModelId)
-      )
+      const localEp = getLocalCompatEndpointForModel(selectedModelId);
+      if (selectedModelId === "openai-compatible-custom")
         return prefs.openaiCompatibleVision ?? "auto";
+      if (localEp)
+        return localEp.vision ?? prefs.openaiCompatibleVision ?? "auto";
       return null;
     },
     getSessionId: () => sessionId,
@@ -414,8 +418,9 @@ export function makeChatSync(
       if (selectedModelId === "openai-compatible-custom") {
         return prefs.openaiCompatibleThinkingMode ?? "off";
       }
-      if (getLocalCompatEndpointForModel(selectedModelId)) {
-        return prefs.openaiCompatibleThinkingMode ?? "off";
+      const localEp = getLocalCompatEndpointForModel(selectedModelId);
+      if (localEp) {
+        return localEp.thinkingMode ?? prefs.openaiCompatibleThinkingMode ?? "off";
       }
       return (
         prefs.modelThinkingModes[selectedModelId] ??

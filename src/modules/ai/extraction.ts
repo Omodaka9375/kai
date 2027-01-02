@@ -6,7 +6,11 @@
 //! text (dimensions + OCR when tesseract is available). The UI keeps the
 //! image part untouched — the transcript still shows the thumbnail.
 
-import { getModel, type VisionOverride } from "./config";
+import {
+  getModel,
+  getLocalCompatEndpointForModel,
+  type VisionOverride,
+} from "./config";
 import { native } from "./lib/native";
 import type { ModelMessage } from "ai";
 
@@ -41,7 +45,10 @@ export function modelTextOnly(
 ): boolean {
   const m = getModel(modelId as never);
   if (m.tags?.includes("vision")) return false;
-  if (m.id === "openai-compatible-custom") {
+  if (
+    m.id === "openai-compatible-custom" ||
+    getLocalCompatEndpointForModel(modelId) != null
+  ) {
     // Explicit user override beats both the registry and the name guess.
     if (visionOverride === "on") return false;
     if (visionOverride === "off") return true;

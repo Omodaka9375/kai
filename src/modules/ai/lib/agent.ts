@@ -1399,11 +1399,15 @@ const lastUserText = [...opts.uiMessages]
   .join(" ") ?? null;
 const routed = routeThinkingMode(pinnedThinkingMode, lastUserText);
 const thinkingMode: ThinkingMode = routed.mode;
-const modelTags = getModel(modelId).tags;
+  const modelTags = getModel(modelId).tags;
   const isReasoningModel = modelTags?.includes("reasoning");
   // Custom endpoints always allow thinking so users can control
-  // reasoning effort for their local models.
-  const isCustomEndpoint = modelId === "openai-compatible-custom";
+  // reasoning effort for their local models. "+ endpoint" (local-<id>)
+  // entries count too - their per-endpoint ThinkingMode override rides
+  // the shared compat thinking pref (chatRuntime getThinkingMode).
+  const isCustomEndpoint =
+    modelId === "openai-compatible-custom" ||
+    getLocalCompatEndpointForModel(modelId) != null;
   const thinkingProviderOpts: Record<string, Record<string, unknown>> = {};
   if (thinkingMode !== "off" && (isReasoningModel || isCustomEndpoint)) {
     switch (provider) {

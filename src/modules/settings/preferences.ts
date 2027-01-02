@@ -4,6 +4,7 @@ import {
   setMemoChainDefault,
   setMemoChainHotCeiling,
   registerLocalEndpoints,
+  localEndpointModelId,
 } from "@/modules/ai/config";
 import { create } from "zustand";
 import {
@@ -27,6 +28,13 @@ function syncContextOverrides(prefs: Preferences) {
  *  and getModel() resolve every "+ endpoint" entry. */
 function syncLocalEndpoints(prefs: Preferences) {
   registerLocalEndpoints(prefs.localCompatEndpoints ?? []);
+  // Per-endpoint context overrides ride the same customContextOverrides
+  // registry as the legacy slot's (agent.ts reads them via
+  // hasCustomContextLimit for the MemoChain fold policy).
+  for (const ep of prefs.localCompatEndpoints ?? []) {
+    if (!ep.id) continue;
+    setCustomContextLimit(localEndpointModelId(ep.id), ep.contextSize ?? 0);
+  }
 }
 
 /** Push the global MemoChain default into the config module so

@@ -21,6 +21,7 @@ import {
   MODELS,
   PROVIDERS,
   getModel,
+  localCompatEndpointModelInfos,
   providerNeedsKey,
   type ModelId,
   type ProviderId,
@@ -204,6 +205,7 @@ function DefaultModelBlock({
   const isAvailable = (modelId: string, providerId: ProviderId): boolean => {
     if (modelId === "openai-compatible-custom")
       return !!openaiCompatModelId.trim();
+    if (modelId.startsWith("local-")) return true; // own endpoint config
     return providerNeedsKey(providerId) ? !!keys[providerId] : true;
   };
 
@@ -261,7 +263,16 @@ function DefaultModelBlock({
             <CommandList>
               <CommandEmpty>{tr("No models found.")}</CommandEmpty>
               {PROVIDERS.map((p) => {
-                const models = MODELS.filter((x) => x.provider === p.id);
+                // Merge the user's "+ endpoint" entries into the
+                // OpenAI-compatible group so local/LAN models are pickable
+                // here too (same merged pool as the status-bar picker).
+                const models =
+                  p.id === "openai-compatible"
+                    ? [
+                        ...MODELS.filter((x) => x.provider === p.id),
+                        ...localCompatEndpointModelInfos(),
+                      ]
+                    : MODELS.filter((x) => x.provider === p.id);
                 if (models.length === 0) return null;
                 const hasKey = providerNeedsKey(p.id) ? !!keys[p.id] : true;
                 return (
@@ -336,6 +347,7 @@ function SwarmModelBlock({
   const isAvailable = (modelId: string, providerId: ProviderId): boolean => {
     if (modelId === "openai-compatible-custom")
       return true; // model name comes from the endpoint config
+    if (modelId.startsWith("local-")) return true; // own endpoint config
     return providerNeedsKey(providerId) ? !!keys[providerId] : true;
   };
 
@@ -399,7 +411,15 @@ function SwarmModelBlock({
                 </CommandItem>
               </CommandGroup>
               {PROVIDERS.map((p) => {
-                const models = MODELS.filter((x) => x.provider === p.id);
+                // Merge the user's "+ endpoint" entries (same merged pool
+                // as the Default model picker above).
+                const models =
+                  p.id === "openai-compatible"
+                    ? [
+                        ...MODELS.filter((x) => x.provider === p.id),
+                        ...localCompatEndpointModelInfos(),
+                      ]
+                    : MODELS.filter((x) => x.provider === p.id);
                 if (models.length === 0) return null;
                 return (
                   <CommandGroup key={p.id} heading={p.label}>
@@ -565,7 +585,9 @@ const LOCAL_SERVER_PRESETS = [
 
 /** Additional OpenAI-compatible endpoints (the "+" list). Each row is a
  *  separate picker entry, so several local/LAN servers can run side by side.
- *  Shared vision/thinking/context prefs above apply to all of them. */
+ *  Full card like the main Local/LAN block above: Test button, model-id
+ *  fetch, per-endpoint context / reasoning / vision overrides (absent =
+ *  fall back to the shared compat preferences). */
 function LocalCompatEndpointsBlock() {
   const tr = useT();
   const endpoints = usePreferencesStore((s) => s.localCompatEndpoints);
@@ -607,80 +629,203 @@ function LocalCompatEndpointsBlock() {
       <div className="flex items-center justify-between">
         <Label>{tr("More endpoints")}</Label>
         <Button type="button" variant="outline" size="sm" onClick={startAdd}>
-          {tr("+ Endpoint")}{" "}</Button>
+          {tr("+ Endpoint")}{" "}
+        </Button>
       </div>
 
       {endpoints.length === 0 && !draft && (
         <p className="text-xs text-muted-foreground">
-          {tr("Run more than one local or LAN server? Add each as its own endpoint; every entry shows up as its own model in the picker.")}{" "}</p>
+          {tr("Run more than one local or LAN server? Add each as its own endpoint; every entry shows up as its own model in the picker.")}{" "}
+        </p>
       )}
 
       {endpoints.map((ep) => (
-        <div
-          key={ep.id}
-          className="grid grid-cols-1 gap-2 rounded-lg border border-border/70 p-2 sm:grid-cols-[1fr_2fr_1fr_auto]"
+        <EndpointCard key={ep.id} ep={ep} onPatch={saveRow} onRemove={removeRow} />
+      ))}
+
+      {draft && (
+        <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
+          <FieldRow label={tr("Name")}>
+            <Input
+              aria-label={tr("Name")}
+              value={draft.name}
+              placeholder={tr("Name (e.g. LM Studio)")}
+              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              className="h-8 flex-1 font-mono text-[11.5px]"
+            />
+          </FieldRow>
+          <FieldRow label={tr("Base URL")}>
+            <div className="flex flex-1 gap-1.5">
+              <Input
+                aria-label={tr("Base URL")}
+                value={draft.baseURL}
+                placeholder="http://host:port/v1"
+                onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })}
+                spellCheck={false}
+                className="h-8 flex-1 font-mono text-[11.5px]"
+              />
+              <Button type="button" size="sm" onClick={() => void saveDraft()} className="h-8 px-3 text-[11px]">
+                {tr("Add")}{" "}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setDraft(null)}
+                className="h-8 px-3 text-[11px]"
+              >
+                {tr("Cancel")}{" "}
+              </Button>
+            </div>
+          </FieldRow>
+          <FieldRow label={tr("Model ID")}>
+            <Input
+              aria-label={tr("Model ID")}
+              value={draft.modelId}
+              placeholder={tr("model id")}
+              onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
+              spellCheck={false}
+              className="h-8 flex-1 font-mono text-[11.5px]"
+            />
+          </FieldRow>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One saved endpoint rendered as the full card (same fields as the main
+ *  Local/LAN block). Patches persist immediately per field. */
+function EndpointCard({
+  ep,
+  onPatch,
+  onRemove,
+}: {
+  ep: LocalCompatEndpoint;
+  onPatch: (id: string, patch: Partial<LocalCompatEndpoint>) => Promise<void>;
+  onRemove: (id: string) => Promise<void>;
+}) {
+  const tr = useT();
+  const [testStatus, setTestStatus] = useState<"idle" | "testing" | "ok" | "fail">("idle");
+
+  const test = async () => {
+    setTestStatus("testing");
+    try {
+      const status = await invoke<number>("lm_ping", { baseUrl: ep.baseURL });
+      setTestStatus(status > 0 ? "ok" : "fail");
+    } catch {
+      setTestStatus("fail");
+    }
+  };
+
+  const patch = (p: Partial<LocalCompatEndpoint>) => void onPatch(ep.id, p);
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <Input
+          aria-label={tr("Name")}
+          value={ep.name}
+          placeholder={tr("Name")}
+          onChange={(e) => patch({ name: e.target.value })}
+          className="h-8 w-56 max-w-full font-mono text-[11.5px]"
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => void onRemove(ep.id)}
+          className="h-8 px-3 text-[11px] text-muted-foreground hover:text-destructive"
         >
-          <Input
-            aria-label={tr("Name")}
-            value={ep.name}
-            placeholder={tr("Name")}
-            onChange={(e) => void saveRow(ep.id, { name: e.target.value })}
-          />
+          {tr("Remove")}{" "}
+        </Button>
+      </div>
+
+      <FieldRow label={tr("Base URL")}>
+        <div className="flex flex-1 gap-1.5">
           <Input
             aria-label={tr("Base URL")}
             value={ep.baseURL}
             placeholder="http://host:port/v1"
-            onChange={(e) => void saveRow(ep.id, { baseURL: e.target.value })}
-          />
-          <Input
-            aria-label={tr("Model id")}
-            value={ep.modelId}
-            placeholder={tr("model id")}
-            onChange={(e) => void saveRow(ep.id, { modelId: e.target.value })}
+            onChange={(e) => patch({ baseURL: e.target.value })}
+            spellCheck={false}
+            className="h-8 flex-1 font-mono text-[11.5px]"
           />
           <Button
-            type="button"
-            variant="ghost"
             size="sm"
-            onClick={() => void removeRow(ep.id)}
+            variant="outline"
+            onClick={() => void test()}
+            disabled={!ep.baseURL.trim()}
+            className="h-8 px-3 text-[11px]"
           >
-            {tr("Remove")}{" "}</Button>
+            {tr("Test")}{" "}
+          </Button>
         </div>
-      ))}
+      </FieldRow>
 
-      {draft && (
-        <div className="grid grid-cols-1 gap-2 rounded-lg border border-border p-2 sm:grid-cols-[1fr_2fr_1fr_auto]">
-          <Input
-            aria-label={tr("Name")}
-            value={draft.name}
-            placeholder={tr("Name (e.g. LM Studio)")}
-            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          />
-          <Input
-            aria-label={tr("Base URL")}
-            value={draft.baseURL}
-            placeholder="http://host:port/v1"
-            onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })}
-          />
-          <Input
-            aria-label={tr("Model id")}
-            value={draft.modelId}
-            placeholder={tr("model id")}
-            onChange={(e) => setDraft({ ...draft, modelId: e.target.value })}
-          />
-          <div className="flex gap-1">
-            <Button type="button" size="sm" onClick={() => void saveDraft()}>
-              {tr("Add")}{" "}</Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setDraft(null)}
-            >
-              {tr("Cancel")}{" "}</Button>
-          </div>
+      <FieldRow label={tr("Model ID")}>
+        <ModelIdWithFetch
+          value={ep.modelId}
+          onChange={(v) => patch({ modelId: v })}
+          onBlur={(v) => {
+            if (v !== ep.modelId) void onPatch(ep.id, { modelId: v });
+          }}
+          baseUrl={ep.baseURL}
+          placeholder={tr("model id")}
+        />
+      </FieldRow>
+
+      <FieldRow label={tr("Context (tokens)")}>
+        <ContextSizeRow
+          value={ep.contextSize ?? 0}
+          onCommit={(v) => patch({ contextSize: v })}
+        />
+      </FieldRow>
+
+      <FieldRow label={tr("Reasoning")}>
+        <div className="flex items-center gap-0.5">
+          {(["off", "low", "medium", "high", "xhigh"] as ThinkingMode[]).map(
+            (mode) => (
+              <Button
+                key={mode}
+                size="sm"
+                variant={ep.thinkingMode === mode ? "default" : "outline"}
+                onClick={() =>
+                  patch({ thinkingMode: mode === "off" ? undefined : mode })
+                }
+                className="h-7 px-2 text-[11px]"
+              >
+                {mode}
+              </Button>
+            ),
+          )}
         </div>
-      )}
+        <span className="text-[10px] text-muted-foreground">
+          {tr("Sends reasoning_effort - vLLM, Ollama, Z.AI, Fireworks, etc.")}{" "}
+        </span>
+      </FieldRow>
+
+      <FieldRow label={tr("Vision")}>
+        <div className="flex items-center gap-0.5">
+          {(["auto", "on", "off"] as VisionOverride[]).map((mode) => (
+            <Button
+              key={mode}
+              size="sm"
+              variant={
+                (ep.vision ?? "auto") === mode ? "default" : "outline"
+              }
+              onClick={() =>
+                patch({ vision: mode === "auto" ? undefined : mode })
+              }
+              className="h-7 px-2 text-[11px]"
+            >
+              {mode}
+            </Button>
+          ))}
+        </div>
+      </FieldRow>
+
+      <StatusLine status={testStatus} />
     </div>
   );
 }

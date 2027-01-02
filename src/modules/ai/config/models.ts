@@ -994,6 +994,14 @@ export type LocalCompatEndpoint = {
   baseURL: string;
   /** Model id the endpoint serves (sent as the OpenAI `model` param). */
   modelId: string;
+  /** Per-endpoint context override in tokens (0/absent = registry default). */
+  contextSize?: number;
+  /** Per-endpoint vision override. Absent = fall back to the shared
+   *  OpenAI-compatible Vision preference. */
+  vision?: VisionOverride;
+  /** Per-endpoint reasoning effort. Absent = fall back to the shared
+   *  OpenAI-compatible Reasoning preference. */
+  thinkingMode?: ThinkingMode;
 };
 
 export function localEndpointModelId(epId: string): string {
@@ -1042,6 +1050,29 @@ export function localCompatEndpointModelInfo(
 /** Picker pool for the current endpoint list (in persisted order). */
 export function localCompatEndpointModelInfos(): ModelInfo[] {
   return [...localEndpoints.values()].map(localCompatEndpointModelInfo);
+}
+
+/** Resolve the vision override for a picker model id: a per-ENDPOINT
+ *  override wins; absent falls back to the shared OpenAI-compatible
+ *  preference (the caller passes it - the config module stays
+ *  preference-free). null when the id is not a local-* endpoint. */
+export function localEndpointVisionOverride(
+  modelId: string,
+  fallback: VisionOverride,
+): VisionOverride | null {
+  const ep = getLocalCompatEndpointForModel(modelId);
+  if (!ep) return null;
+  return ep.vision ?? fallback;
+}
+
+/** Resolve the reasoning effort for a picker model id the same way. */
+export function localEndpointThinkingMode(
+  modelId: string,
+  fallback: ThinkingMode,
+): ThinkingMode | null {
+  const ep = getLocalCompatEndpointForModel(modelId);
+  if (!ep) return null;
+  return ep.thinkingMode ?? fallback;
 }
 
 // Stable fn: registered ONCE so getModel()/isKnownModelId() resolve endpoint

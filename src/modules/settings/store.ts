@@ -284,6 +284,16 @@ function sanitizeLocalCompatEndpoints(
       name: String(row.name ?? "").trim(),
       baseURL: String(row.baseURL ?? "").trim(),
       modelId: String(row.modelId ?? "").trim(),
+      ...(typeof row.contextSize === "number" && row.contextSize > 0
+        ? { contextSize: Math.round(row.contextSize) }
+        : {}),
+      ...(row.vision === "on" || row.vision === "off"
+        ? { vision: row.vision as VisionOverride }
+        : {}),
+      ...(typeof row.thinkingMode === "string" &&
+      ["off", "low", "medium", "high", "xhigh"].includes(row.thinkingMode)
+        ? { thinkingMode: row.thinkingMode as ThinkingMode }
+        : {}),
     };
     if (!ep.id || seen.has(ep.id)) continue;
     seen.add(ep.id);
