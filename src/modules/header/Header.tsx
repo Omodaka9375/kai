@@ -394,7 +394,7 @@ export function FileMenu({
         <div className="grid grid-cols-2 gap-1">
           <MenuTile icon={Settings01Icon} label={tr("General")} desc="Theme, behavior, startup" onSelect={() => void openSettingsWindow("general")} />
           <MenuTile icon={KeyboardIcon} label={tr("Shortcuts")} desc="Key bindings" onSelect={() => void openSettingsWindow("shortcuts")} />
-          <MenuTile icon={AiScanIcon} label={tr("API Keys")} desc="Providers & models" onSelect={() => void openSettingsWindow("models")} />
+          <MenuTile icon={AiScanIcon} label={tr("Providers")} desc="API keys & models" onSelect={() => void openSettingsWindow("models")} />
           <MenuTile icon={UserMultiple02Icon} label={tr("Agents")} desc="Sub-agent registry" onSelect={() => void openSettingsWindow("agents")} />
           <MenuTile icon={SparklesIcon} label={tr("Skills")} desc="Reusable agent skills" onSelect={() => void openSettingsWindow("snippets")} />
           <MenuTile icon={PuzzleIcon} label={tr("MCP Servers")} desc="External tool servers" onSelect={() => void openSettingsWindow("mcp")} />
