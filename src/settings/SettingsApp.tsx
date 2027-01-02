@@ -49,7 +49,7 @@ const TABS: TabDef[] =
     { id: "models", label: "Models", icon: AiScanIcon, component: ModelsSection },
     { id: "agents", label: "Agents", icon: UserMultiple02Icon, component: AgentsSection },
     { id: "snippets", label: "Skills", icon: SparklesIcon, component: SkillsSection },
-    { id: "mcp", label: "MCP Servers", icon: PuzzleIcon, component: McpSection },
+    { id: "mcp", label: "MCP", icon: PuzzleIcon, component: McpSection },
     { id: "sandbox", label: "Sandbox", icon: CubeIcon, component: SandboxSection },
     { id: "security", label: "Security", icon: Shield01Icon, component: SecuritySection },
     { id: "vault", label: "Vault", icon: LockKeyIcon, component: VaultSection },

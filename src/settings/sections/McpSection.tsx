@@ -48,14 +48,14 @@ export function McpSection() {
   return (
     <div className="flex flex-col gap-7">
       <SectionHeader
-        title={tr("MCP Servers")}
+        title={tr("MCP")}
         description={tr("Connect to external tool servers via the Model Context Protocol.")}
       />
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <div className="flex flex-col">
-            <Label>{tr("MCP Servers")}</Label>
+            <Label>{tr("MCP")}</Label>
             <span className="text-[10.5px] text-muted-foreground">
               {tr("Connect to external tool servers to expand the AI's capabilities.")}{" "}</span>
           </div>

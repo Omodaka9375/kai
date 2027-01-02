@@ -397,7 +397,7 @@ export function FileMenu({
           <MenuTile icon={AiScanIcon} label={tr("Providers")} desc="API keys & models" onSelect={() => void openSettingsWindow("models")} />
           <MenuTile icon={UserMultiple02Icon} label={tr("Agents")} desc="Sub-agent registry" onSelect={() => void openSettingsWindow("agents")} />
           <MenuTile icon={SparklesIcon} label={tr("Skills")} desc="Reusable agent skills" onSelect={() => void openSettingsWindow("snippets")} />
-          <MenuTile icon={PuzzleIcon} label={tr("MCP Servers")} desc="External tool servers" onSelect={() => void openSettingsWindow("mcp")} />
+          <MenuTile icon={PuzzleIcon} label={tr("MCP")} desc="External tool servers" onSelect={() => void openSettingsWindow("mcp")} />
           <MenuTile icon={Shield01Icon} label={tr("Sandbox")} desc="Shadow mode" onSelect={() => void openSettingsWindow("sandbox")} />
           <MenuTile icon={LockKeyIcon} label={tr("Security")} desc="Approvals & audit" onSelect={() => void openSettingsWindow("security")} />
           <MenuTile icon={LockKeyIcon} label={tr("Vault")} desc="Credential secrets" onSelect={() => void openSettingsWindow("vault")} />

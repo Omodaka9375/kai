@@ -351,7 +351,7 @@ fn settings_panel_title(key: &str) -> String {
         "models" => "Models",
         "agents" => "Agents",
         "snippets" => "Skills",
-        "mcp" => "MCP Servers",
+        "mcp" => "MCP",
         "sandbox" => "Sandbox",
         "security" => "Security",
         "vault" => "Vault",

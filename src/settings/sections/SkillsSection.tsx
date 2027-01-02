@@ -325,7 +325,7 @@ function SkillEditorDialog({
           </div>
           {mcpServers.length > 0 && (
             <div className="flex flex-col gap-1">
-              <Label>{tr("MCP Servers")}</Label>
+              <Label>{tr("MCP")}</Label>
               <div className="flex flex-wrap gap-1.5">
                 {mcpServers.map((s) => {
                   const active = draft.mcpServers.includes(s.id);
