@@ -800,9 +800,6 @@ function EndpointCard({
             ),
           )}
         </div>
-        <span className="text-[10px] text-muted-foreground">
-          {tr("Sends reasoning_effort - vLLM, Ollama, Z.AI, Fireworks, etc.")}{" "}
-        </span>
       </FieldRow>
 
       <FieldRow label={tr("Vision")}>
@@ -1010,8 +1007,6 @@ function OpenAICompatibleBlock({
               </Button>
             ))}
           </div>
-          <span className="text-[10px] text-muted-foreground">
-            {tr("Sends reasoning_effort — vLLM, Ollama, Z.AI, Fireworks, etc.")}{" "}</span>
         </FieldRow>
 
         <VisionRow
@@ -1135,8 +1130,6 @@ function VisionRow({
           </Button>
         ))}
       </div>
-      <span className="text-[10px] text-muted-foreground">
-        {tr("Auto detects from the name — set On/Off to force.")}{" "}</span>
     </FieldRow>
   );
 }
