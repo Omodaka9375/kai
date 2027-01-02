@@ -22,7 +22,6 @@ import {
 import type { Tab } from "@/modules/tabs";
 import { TabBar } from "@/modules/tabs";
 import AiScanIcon from "@hugeicons/core-free-icons/AiScanIcon";
-import FloppyDiskIcon from "@hugeicons/core-free-icons/FloppyDiskIcon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
 import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
 import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
@@ -359,10 +358,6 @@ function MenuTile({
 
 /** The rail supplies the trigger; the active project supplies these actions. */
 export function FileMenu({
-  onSave,
-  onSaveAll,
-  dirtyCount,
-  activeTab,
   children,
 }: FileMenuProps) {
   const tr = useT();
@@ -370,25 +365,6 @@ export function FileMenu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-80 rounded-2xl p-2">
-        <DropdownMenuLabel className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-          {tr("File")}{" "}</DropdownMenuLabel>
-        <div className="grid grid-cols-2 gap-1">
-          <MenuTile
-            icon={FloppyDiskIcon}
-            label={tr("Save")}
-            shortcut={IS_MAC ? "⌘S" : "Ctrl+S"}
-            disabled={!activeTab || activeTab.kind !== "editor" || !activeTab.dirty}
-            onSelect={onSave}
-          />
-          <MenuTile
-            icon={FloppyDiskIcon}
-            label={tr("Save All")}
-            shortcut={IS_MAC ? "⌘⇧S" : "Ctrl+Shift+S"}
-            disabled={dirtyCount < 2}
-            onSelect={onSaveAll}
-          />
-        </div>
-        <DropdownMenuSeparator className="my-1.5" />
         <DropdownMenuLabel className="px-2.5 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
           {tr("Settings")}{" "}</DropdownMenuLabel>
         <div className="grid grid-cols-2 gap-1">
