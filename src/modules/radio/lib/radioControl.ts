@@ -23,6 +23,16 @@ let sharedAudio: HTMLAudioElement | null = null;
 let snapshot: RadioSnapshot = { status: { state: "stopped" }, stationId: null };
 let stationIdRef: string | null = null;
 let playbackGeneration = 0;
+/**
+ * True while a play attempt is mid-flight (direct → possible proxy retry).
+ * The element-level error handler must NOT publish the raw "stream
+ * format/decode error" during that window: WebView2 rejects the direct
+ * icecast response by design, and the proxy retry that follows is the
+ * REAL answer. Publishing early shows the user an error the flow is
+ * already recovering from. Cleared on success ("playing"), on a terminal
+ * failure (proxy rejection, autoplay block), and on stop.
+ */
+let attemptInFlight = false;
 
 /** Fresh sessions start at a comfortable level — 100% is blaringly loud. */
 const DEFAULT_VOLUME = 0.4;
@@ -126,6 +136,11 @@ function getAudioEl(): HTMLAudioElement | null {
       if (mediaErr) {
         console.warn("[radio] element error event:", mediaErr.code, mediaErr.message);
       }
+      // Mid-attempt: the proxy retry owns the outcome now (see
+      // attemptInFlight). Publishing here would flash the raw direct-
+      // stream refusal (which WebView2 raises BY DESIGN on icecast)
+      // as a user-facing error while recovery is already running.
+      if (attemptInFlight) return;
       const why =
         mediaErr?.code === 2
           ? "network error — SomaFM may be blocked or offline"
@@ -142,6 +157,7 @@ function getAudioEl(): HTMLAudioElement | null {
       });
     };
     const toPlaying = () => {
+      attemptInFlight = false;
       const station = findStation(stationIdRef);
       if (station) {
         publish({
@@ -198,22 +214,26 @@ async function radioPlayAsync(id: string): Promise<void> {
     stationId: station.id,
   });
 
-  let usingProxy = false;
-  let active = true;
-  const stopWatching = () => {
-    active = false;
+  let retried = false;
+  const fail = (message: string) => {
+    attemptInFlight = false;
+    if (playbackGeneration !== generation) return;
+    publish({
+      status: { state: "error", station, message },
+      stationId: station.id,
+    });
   };
-  el.addEventListener("emptied", stopWatching, { once: true });
-  el.addEventListener("loadstart", stopWatching, { once: true });
 
+  // The one retry: WebView2's media loader refuses live icecast responses
+  // (HTTP/1.0-ish, no Content-Length, Connection: Close) by design - the
+  // Rust proxy re-serves the stream as clean chunked HTTP/1.1 which the
+  // loader accepts. Fires at most once per play attempt.
   const startProxy = () => {
-    if (!active || usingProxy || playbackGeneration !== generation) return;
-    usingProxy = true;
+    if (retried || playbackGeneration !== generation) return;
+    retried = true;
     void invoke<number>("radio_proxy_start", { url: station.streamUrl })
       .then((port) => {
         if (
-          !active ||
-          usingProxy === false ||
           playbackGeneration !== generation ||
           typeof port !== "number" ||
           port <= 0
@@ -227,26 +247,18 @@ async function radioPlayAsync(id: string): Promise<void> {
       })
       .catch((err: unknown) => {
         console.warn("[radio] proxy playback failed:", String(err));
-        if (active && playbackGeneration === generation) {
-          publish({
-            status: {
-              state: "error",
-              station,
-              message: `Stream unavailable (${String(err)})`,
-            },
-            stationId: station.id,
-          });
-        }
+        fail(`Stream unavailable (${String(err)})`);
       });
   };
 
-  el.addEventListener("error", startProxy, { once: true });
+  attemptInFlight = true;
   el.src = station.streamUrl;
   el.load();
   const p = el.play();
   if (p && typeof p.then === "function") {
     p.then(() => {
       if (playbackGeneration === generation) {
+        attemptInFlight = false;
         publish({
           status: { state: "playing", station },
           stationId: station.id,
@@ -255,24 +267,27 @@ async function radioPlayAsync(id: string): Promise<void> {
     }).catch((err: unknown) => {
       if (playbackGeneration !== generation) return;
       if (err instanceof DOMException && err.name === "NotAllowedError") {
-        publish({
-          status: {
-            state: "error",
-            station,
-            message: "Click play once to allow audio.",
-          },
-          stationId: station.id,
-        });
+        fail("Click play once to allow audio.");
         return;
       }
       startProxy();
     });
   }
+  // Safety net: if the direct attempt died via the element error path
+  // WITHOUT the play() promise rejecting (WebView2 quirk observed with
+  // live streams), retry through the proxy after a grace period. A
+  // station switch/stop bumps the generation and voids this timer.
+  setTimeout(() => {
+    if (attemptInFlight && !retried && playbackGeneration === generation) {
+      startProxy();
+    }
+  }, 3000);
 }
 
 /** Stop playback and tear down the stream connection. Fail-safe. */
 export function radioStop(): RadioSnapshot {
   playbackGeneration += 1;
+  attemptInFlight = false;
   stationIdRef = null;
   // Tear down the Rust-side proxy too (kills the upstream connection).
   try {
@@ -301,6 +316,7 @@ export function radioStop(): RadioSnapshot {
 /** Pause on app close — beforeunload path, wrapped. */
 export function radioShutdown(): void {
   playbackGeneration += 1;
+  attemptInFlight = false;
   try {
     sharedAudio?.pause();
   } catch {
