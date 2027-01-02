@@ -1109,9 +1109,12 @@ describe("persona participants", () => {
       new URL("./groupChatStore.ts", import.meta.url),
       "utf8",
     );
-    const personaModelIdx = store.indexOf("persona.modelId ?? state.selectedModelId");
+    const personaModelIdx = store.indexOf("persona.modelId ?? swarmDefault ?? state.selectedModelId");
     const personaLookupIdx = store.indexOf("BUILTIN_AGENTS.find((x) => x.id === agentId)");
     expect(personaModelIdx).toBeGreaterThan(-1);
+    // The swarm default pref sits BETWEEN the pin and the selected model:
+    // persona pin wins, then the user's swarm default, then selected model.
+    expect(store).toContain("swarmDefaultModelId");
     // The routing sits AFTER the persona object resolves (it reads the
     // persona's own field) and BEFORE the model build.
     const buildIdx = store.indexOf("buildLanguageModel(m.provider");

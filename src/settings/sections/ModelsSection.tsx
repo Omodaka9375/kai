@@ -44,6 +44,7 @@ import {
   MEMOCHAIN_HOT_CEILING_MIN,
   setCodeModeEnabled,
   setDefaultModel,
+  setSwarmDefaultModel,
   setLocalCompatEndpoints,
   setMemoChainEnabled,
   setMemoChainHotCeiling,
@@ -76,6 +77,7 @@ export function ModelsSection() {
   const [keys, setKeys] = useState<KeysMap | null>(null);
   const [fitOpen, setFitOpen] = useState(false);
   const defaultModel = usePreferencesStore((s) => s.defaultModelId);
+  const swarmDefaultModel = usePreferencesStore((s) => s.swarmDefaultModelId);
   const openaiCompatModelId = usePreferencesStore(
     (s) => s.openaiCompatibleModelId,
   );
@@ -120,6 +122,7 @@ export function ModelsSection() {
         openaiCompatModelId={openaiCompatModelId}
         onTest={() => setFitOpen(true)}
       />
+      <SwarmModelBlock swarmModel={swarmDefaultModel} keys={keys} />
 
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between">
@@ -305,6 +308,135 @@ function DefaultModelBlock({
                       <div className="px-2 pb-1 text-[9.5px] text-muted-foreground/60">
                         {tr("no key")}{" "}</div>
                     ) : null}
+                  </CommandGroup>
+                );
+              })}
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+/** Default model for swarm/group persona members without their own pin.
+ *  null = "Follow selected model" — the persona runs on whatever model the
+ *  app currently has selected (pre-existing behavior). */
+function SwarmModelBlock({
+  swarmModel,
+  keys,
+}: {
+  swarmModel: ModelId | null;
+  keys: KeysMap;
+}) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const sel = swarmModel ? getModel(swarmModel) : null;
+  const selProvider = sel?.provider ?? "openai-compatible";
+  const isAvailable = (modelId: string, providerId: ProviderId): boolean => {
+    if (modelId === "openai-compatible-custom")
+      return true; // model name comes from the endpoint config
+    return providerNeedsKey(providerId) ? !!keys[providerId] : true;
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Label>{tr("Swarm default model")}</Label>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            className="h-9 justify-between gap-2 px-2.5 text-[12px] font-normal"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {sel ? (
+                <>
+                  <ProviderIcon provider={selProvider} size={14} />
+                  <span className="truncate">{sel.label}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    · {sel.hint}
+                  </span>
+                </>
+              ) : (
+                <span className="truncate text-muted-foreground">
+                  {tr("Follow selected model")}
+                </span>
+              )}
+            </span>
+            <HugeiconsIcon
+              icon={ArrowDown01Icon}
+              size={12}
+              strokeWidth={2}
+              className="opacity-70"
+            />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" sideOffset={6} className="w-96 p-0">
+          <Command>
+            <CommandInput placeholder={tr("Search models…")} />
+            <CommandList>
+              <CommandEmpty>{tr("No models found.")}</CommandEmpty>
+              <CommandGroup heading={tr("Default")}>
+                <CommandItem
+                  value="follow-selected"
+                  keywords={["follow", "selected", "none"]}
+                  data-checked={swarmModel == null ? true : undefined}
+                  onSelect={() => {
+                    void setSwarmDefaultModel(null);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "flex items-center gap-2 text-[12px]",
+                    swarmModel == null && "bg-accent/50",
+                  )}
+                >
+                  <span className="flex-1">
+                    {tr("Follow selected model")}
+                    <span className="block text-[10px] text-muted-foreground">
+                      {tr("Swarm members without a pinned model follow the app's selected model.")}
+                    </span>
+                  </span>
+                </CommandItem>
+              </CommandGroup>
+              {PROVIDERS.map((p) => {
+                const models = MODELS.filter((x) => x.provider === p.id);
+                if (models.length === 0) return null;
+                return (
+                  <CommandGroup key={p.id} heading={p.label}>
+                    {models.map((mod) => {
+                      const available = isAvailable(mod.id, p.id);
+                      return (
+                        <CommandItem
+                          key={mod.id}
+                          value={mod.id}
+                          keywords={[
+                            mod.label,
+                            mod.description,
+                            mod.hint,
+                            p.label,
+                            ...(("tags" in mod ? mod.tags : undefined) ?? []),
+                          ]}
+                          disabled={!available}
+                          data-checked={mod.id === swarmModel ? true : undefined}
+                          onSelect={() => {
+                            if (!available) return;
+                            void setSwarmDefaultModel(mod.id as ModelId);
+                            setOpen(false);
+                          }}
+                          className={cn(
+                            "flex items-start gap-2 text-[12px]",
+                            mod.id === swarmModel && "bg-accent/50",
+                          )}
+                        >
+                          <span className="flex flex-1 flex-col">
+                            <span>{mod.label}</span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {mod.description}
+                            </span>
+                          </span>
+                        </CommandItem>
+                      );
+                    })}
                   </CommandGroup>
                 );
               })}

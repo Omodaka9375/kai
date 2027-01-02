@@ -49,6 +49,10 @@ export const EDITOR_THEME_LABELS: Record<EditorThemeId, string> = {
 export type Preferences = {
   theme: ThemePref;
   defaultModelId: ModelId;
+  /** Default model for swarm/group persona members with no pin of their
+   *  own (Settings -> Models -> Swarm default model). null = follow the
+   *  app's selected model (pre-existing behavior). */
+  swarmDefaultModelId: ModelId | null;
   editorTheme: EditorThemeId;
   customInstructions: string;
   autostart: boolean;
@@ -221,6 +225,7 @@ export type Preferences = {
 const STORE_PATH = "Kai-settings.json";
 const KEY_THEME = "theme";
 const KEY_DEFAULT_MODEL = "defaultModelId";
+const KEY_SWARM_DEFAULT_MODEL = "swarmDefaultModelId";
 const KEY_EDITOR_THEME = "editorTheme";
 const KEY_CUSTOM_INSTRUCTIONS = "customInstructions";
 const KEY_AUTOSTART = "autostart";
@@ -353,6 +358,7 @@ export const TERMINAL_SCROLLBACK_PRESETS = [
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: "system",
   defaultModelId: DEFAULT_MODEL_ID,
+  swarmDefaultModelId: null,
   editorTheme: "atomone",
   customInstructions: "",
   autostart: false,
@@ -449,6 +455,9 @@ export async function loadPreferences(): Promise<Preferences> {
     theme: get<ThemePref>(KEY_THEME) ?? DEFAULT_PREFERENCES.theme,
     defaultModelId:
       get<ModelId>(KEY_DEFAULT_MODEL) ?? DEFAULT_PREFERENCES.defaultModelId,
+    swarmDefaultModelId:
+      get<ModelId>(KEY_SWARM_DEFAULT_MODEL) ??
+      DEFAULT_PREFERENCES.swarmDefaultModelId,
     editorTheme:
       get<EditorThemeId>(KEY_EDITOR_THEME) ?? DEFAULT_PREFERENCES.editorTheme,
     customInstructions:
@@ -785,6 +794,10 @@ export async function setStandingAuthorityGrantProjects(
 
 export async function setDefaultModel(value: ModelId): Promise<void> {
   await writePref(KEY_DEFAULT_MODEL, value);
+}
+
+export async function setSwarmDefaultModel(value: ModelId | null): Promise<void> {
+  await writePref(KEY_SWARM_DEFAULT_MODEL, value);
 }
 
 export async function setEditorTheme(value: EditorThemeId): Promise<void> {
@@ -1185,6 +1198,7 @@ export async function onPreferencesChange(
   const map: Record<string, PrefKey> = {
     [KEY_THEME]: "theme",
     [KEY_DEFAULT_MODEL]: "defaultModelId",
+    [KEY_SWARM_DEFAULT_MODEL]: "swarmDefaultModelId",
     [KEY_EDITOR_THEME]: "editorTheme",
     [KEY_CUSTOM_INSTRUCTIONS]: "customInstructions",
     [KEY_AUTOSTART]: "autostart",
